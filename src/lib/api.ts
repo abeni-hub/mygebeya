@@ -118,6 +118,9 @@ function extractErrorMessage(data: unknown, fallback: string): { message: string
   if (typeof obj.detail === 'string' && obj.detail !== 'Validation failed.') {
     return { message: obj.detail, code };
   }
+  if (Array.isArray(obj.detail) && typeof obj.detail[0] === 'string') {
+    return { message: obj.detail[0], code };
+  }
   if (obj.errors && typeof obj.errors === 'object') {
     const firstVal = Object.values(obj.errors as Record<string, unknown>)[0];
     if (Array.isArray(firstVal) && typeof firstVal[0] === 'string') return { message: firstVal[0], code };

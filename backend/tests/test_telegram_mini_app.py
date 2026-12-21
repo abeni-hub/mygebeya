@@ -211,3 +211,68 @@ def test_reseller_self_registration_pending_approval_and_username_login(api_clie
     auto_tg = api_client.post('/api/v1/auth/telegram/', {'init_data': init_data}, format='json')
     assert auto_tg.status_code == 200
     assert auto_tg.data['user']['id'] == user_id
+
+
+@pytest.mark.django_db
+def test_self_registration_targets_populated_org_when_empty_superuser_org_exists(api_client):
+    from apps.accounts.models import User
+    from apps.branches.models import Branch
+    from apps.inventory.models import Product
+    from apps.organizations.models import Organization
+
+    empty_first_org = Organization.objects.create(name='Empty Early Shop', phone='+251900000001')
+    active_org = Organization.objects.create(name='Aurora Style House', phone='+251911100100')
+    shop_owner = User.objects.create_user(
+        phone='+251911100100',
+        email='owner@aurora.et',
+        full_name='Kidus Haile',
+        role=User.Role.OWNER,
+        organization=active_org,
+        password='OwnerPassword123!',
+    )
+    active_org.owner = shop_owner
+    active_org.save(update_fields=['owner'])
+    Branch.objects.create(organization=active_org, code='BR-01', name='Main Shop')
+    Product.objects.create(
+        organization=active_org,
+        code='PRD-01',
+        name='Fossil Watch',
+        wholesale_price='4500.00',
+    )
+
+    reg_res = api_client.post('/api/v1/auth/register/', {
+        'full_name': 'Hanna Tesfaye',
+        'phone': '+251911223344',
+        'town': 'Bole',
+        'telegram_username': '@hannapartner',
+        'password': 'PartnerPassword123!',
+    }, format='json')
+    assert reg_res.status_code == 201
+    reseller_id = reg_res.data['user']['id']
+    assert reg_res.data['user']['organization'] == active_org.id
+    assert reg_res.data['user']['organization'] != empty_first_org.id
+
+    # Pending login unwraps string detail cleanly
+    pending_login = api_client.post('/api/v1/auth/login/', {
+        'identifier': '0911223344',
+        'password': 'PartnerPassword123!',
+    }, format='json')
+    assert pending_login.status_code == 400
+    assert isinstance(pending_login.data['detail'], str)
+    assert 'pending owner approval' in pending_login.data['detail'].lower()
+
+    # Owner of Aurora Style House sees and approves the pending reseller
+    api_client.force_authenticate(user=shop_owner)
+    listed = api_client.get('/api/v1/users/?role=reseller')
+    assert listed.status_code == 200
+    assert any(u['id'] == reseller_id and u['is_active'] is False for u in listed.data['results'])
+    approved = api_client.post(f'/api/v1/users/{reseller_id}/activate/', {}, format='json')
+    assert approved.status_code == 200
+
+    # Reseller can sign in using local phone alias OR @telegram_username
+    api_client.force_authenticate(user=None)
+    phone_login = api_client.post('/api/v1/auth/login/', {
+        'identifier': '0911223344',
+        'password': 'PartnerPassword123!',
+    }, format='json')
+    assert phone_login.status_code == 200

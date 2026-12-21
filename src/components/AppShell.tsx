@@ -147,16 +147,19 @@ export function AppShell({
   setPage: (p: string) => void;
   children: React.ReactNode;
 }) {
-  const { role, notifications, currentResellerId, settings } = useStore();
+  const { role, notifications, resellers, currentResellerId, settings } = useStore();
   const [mobileOpen, setMobileOpen] = useState(false);
   const nav = role === 'owner' ? OWNER_NAV : role === 'stock-operator' ? OPERATOR_NAV : role === 'branch-staff' ? STAFF_NAV : RESELLER_NAV;
   const audience = role === 'reseller' ? 'reseller' : 'owner';
   const unread = notifications.filter(
     (n) => n.audience === audience && (role !== 'reseller' || n.resellerId === currentResellerId || n.resellerId === null) && !n.read,
   ).length;
-  const navWithBadges = nav.map((n) =>
-    n.id === 'notifications' && unread > 0 ? { ...n, badge: unread } : n,
-  );
+  const pendingResellersCount = role === 'owner' ? resellers.filter((r) => r.status === 'inactive').length : 0;
+  const navWithBadges = nav.map((n) => {
+    if (n.id === 'notifications' && unread > 0) return { ...n, badge: unread };
+    if (n.id === 'resellers' && pendingResellersCount > 0) return { ...n, badge: pendingResellersCount };
+    return n;
+  });
 
   const go = (id: string) => {
     setPage(id);

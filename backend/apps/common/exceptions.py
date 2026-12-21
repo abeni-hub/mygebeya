@@ -26,8 +26,11 @@ def custom_exception_handler(exc, context):
     if response is not None:
         code = getattr(exc, 'default_code', 'error')
         if isinstance(response.data, dict) and 'detail' in response.data:
+            detail = response.data['detail']
+            if isinstance(detail, list) and detail:
+                detail = str(detail[0])
             response.data = {
-                'detail': response.data['detail'],
+                'detail': detail,
                 'code': code,
             }
         elif isinstance(response.data, dict):

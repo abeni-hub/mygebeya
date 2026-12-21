@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -15,6 +15,38 @@ from .models import ResellerProfile, User
 
 def _clean_telegram_username(value: str | None) -> str:
     return (value or '').strip().lstrip('@')
+
+
+def _phone_candidates(value: str) -> list[str]:
+    clean = value.strip().replace(' ', '')
+    if not clean:
+        return []
+    candidates = [clean]
+    if clean.startswith('0') and len(clean) == 10 and clean[1:].isdigit():
+        candidates.append(f'+251{clean[1:]}')
+    elif clean.startswith('+251') and len(clean) == 13 and clean[4:].isdigit():
+        candidates.append(f'0{clean[4:]}')
+    elif clean.startswith('251') and len(clean) == 12 and clean[3:].isdigit():
+        candidates.extend([f'+{clean}', f'0{clean[3:]}'])
+    return list(dict.fromkeys(candidates))
+
+
+def _resolve_default_organization() -> Organization | None:
+    """Prefer the active shop that already holds catalog/owner data over an empty secondary org."""
+    return (
+        Organization.objects.filter(is_active=True)
+        .annotate(
+            product_count=Count('products', distinct=True),
+            active_owner_count=Count(
+                'users',
+                filter=Q(users__role=User.Role.OWNER, users__is_active=True),
+                distinct=True,
+            ),
+            branch_count=Count('branches', distinct=True),
+        )
+        .order_by('-product_count', '-active_owner_count', '-branch_count', 'created_at')
+        .first()
+    )
 
 
 class ResellerProfileSerializer(serializers.ModelSerializer):
@@ -110,8 +142,9 @@ class LoginSerializer(serializers.Serializer):
             raise serializers.ValidationError({'identifier': 'Phone, email, or Telegram username is required.'})
 
         identifier = identifier.strip()
+        phones = _phone_candidates(identifier)
         tg_username = _clean_telegram_username(identifier)
-        lookup = Q(phone=identifier) | Q(email__iexact=identifier)
+        lookup = Q(phone__in=phones) | Q(email__iexact=identifier)
         if tg_username:
             lookup |= Q(telegram_username__iexact=tg_username) | Q(telegram_identity__username__iexact=tg_username)
 
@@ -172,7 +205,7 @@ class ResellerRegisterSerializer(serializers.Serializer):
 
         if not phone:
             raise serializers.ValidationError({'phone': 'Phone number is required.'})
-        if User.objects.filter(phone=phone).exists():
+        if User.objects.filter(phone__in=_phone_candidates(phone)).exists():
             raise serializers.ValidationError({'phone': 'An account with this phone number already exists.'})
         if email and User.objects.filter(email__iexact=email).exists():
             raise serializers.ValidationError({'email': 'An account with this email already exists.'})
@@ -184,7 +217,7 @@ class ResellerRegisterSerializer(serializers.Serializer):
                 {'telegram_username': 'This Telegram username is already registered. Please sign in.'}
             )
 
-        org = Organization.objects.order_by('created_at').first()
+        org = _resolve_default_organization()
         if not org:
             raise serializers.ValidationError({'detail': 'Shop organization is not configured yet.'})
 

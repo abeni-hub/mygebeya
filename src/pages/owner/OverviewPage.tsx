@@ -24,8 +24,9 @@ import { ProductFormDialog } from './ProductForm';
 
 export default function OverviewPage({ setPage }: { setPage: (p: string) => void }) {
   const store = useStore();
-  const { products, sales, reservations, resellers, settings, initialLoading, saveProduct, branches, movements, transfers } = store;
+  const { products, sales, reservations, resellers, settings, initialLoading, saveProduct, setResellerStatus, branches, movements, transfers } = store;
   const [productFormOpen, setProductFormOpen] = useState(false);
+  const [approvingResellerId, setApprovingResellerId] = useState<string | null>(null);
 
   if (initialLoading) {
     return (
@@ -42,6 +43,7 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
   const soldOut = products.filter((p) => p.status === 'sold-out');
   const pendingReservations = reservations.filter((r) => r.status === 'pending');
   const activeResellers = resellers.filter((r) => r.status === 'active');
+  const pendingResellers = resellers.filter((r) => r.status === 'inactive');
   const outstanding = store.settlements
     .filter((s) => s.status !== 'paid')
     .flatMap((s) =>
@@ -96,6 +98,52 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         <StatCard label="Outstanding payouts" value={formatETB(outstanding)} sub="Owed to resellers" icon={<ShoppingCart size={18} />} tone={outstanding > 0 ? 'warn' : 'good'} />
         <StatCard label="Total points awarded" value={formatNumber(totalPoints)} sub="Across all resellers" icon={<Gift size={18} />} />
       </div>
+
+      {pendingResellers.length > 0 && (
+        <SectionCard
+          title={`Pending reseller approvals (${pendingResellers.length})`}
+          description="Self-registered or deactivated resellers waiting for owner approval before they can sign in."
+          className="mb-6 border-amber-200 bg-amber-50/40"
+          actions={
+            <button type="button" className="btn-secondary btn-sm" onClick={() => setPage('resellers')}>
+              View all resellers
+            </button>
+          }
+          bodyClassName="p-0"
+        >
+          <ul className="divide-y divide-amber-100">
+            {pendingResellers.map((r) => (
+              <li key={r.id} className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-neutral-900 truncate">{r.name}</p>
+                  <p className="text-xs text-neutral-600 truncate">
+                    {r.phone}
+                    {r.telegramUsername ? ` · @${r.telegramUsername.replace(/^@+/, '')}` : ''}
+                    {r.town ? ` · ${r.town}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm shrink-0"
+                  disabled={approvingResellerId === r.id}
+                  onClick={async () => {
+                    setApprovingResellerId(r.id);
+                    try {
+                      await setResellerStatus(r.id, 'active');
+                    } catch {
+                      /* toast handled by store */
+                    } finally {
+                      setApprovingResellerId(null);
+                    }
+                  }}
+                >
+                  {approvingResellerId === r.id ? 'Approving...' : 'Approve'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </SectionCard>
+      )}
 
       <div className="grid lg:grid-cols-2 gap-5 mb-6">
         <SectionCard title="Branch stock overview" description="Units currently held at each branch." bodyClassName="p-0">

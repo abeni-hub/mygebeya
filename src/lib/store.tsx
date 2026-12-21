@@ -253,6 +253,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [initialLoading, setInitialLoading] = useState(false);
   const loadedUserIdRef = useRef<string | null>(null);
+  const lastSyncAtRef = useRef<number>(0);
 
   const [roleOverride, setRoleOverride] = useState<Role | null>(null);
   const [currentResellerId, setCurrentResellerId] = useState('');
@@ -272,6 +273,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadWorkspaceData = useCallback(async (user: ApiUser, showSkeleton = true) => {
+    lastSyncAtRef.current = Date.now();
     if (showSkeleton) setInitialLoading(true);
     try {
       const canViewInventoryOps = user.role !== 'reseller';
@@ -384,6 +386,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (currentUser) {
       await loadWorkspaceData(currentUser, false);
     }
+  }, [currentUser, loadWorkspaceData]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastSyncAtRef.current < 20_000) return;
+      void loadWorkspaceData(currentUser, false);
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [currentUser, loadWorkspaceData]);
 
   useEffect(() => {
