@@ -12,9 +12,6 @@ const BLANK = {
   name: '',
   brand: '',
   newBrand: '',
-  model: '',
-  variant: '',
-  barcode: '',
   description: '',
   category: 'Watches' as ProductCategory,
   photos: [] as Product['photos'],
@@ -77,9 +74,6 @@ export function ProductFormDialog({
         name: initial.name,
         brand: initial.brand,
         newBrand: '',
-        model: initial.model ?? '',
-        variant: initial.variant ?? '',
-        barcode: initial.barcode ?? '',
         description: initial.description,
         category: initial.category,
         photos: initial.photos.map((ph) => ({ ...ph })),
@@ -103,13 +97,8 @@ export function ProductFormDialog({
   const effectiveBrand = form.brand === '__new__' ? form.newBrand.trim() : form.brand;
 
   const similar = useMemo(
-    () => findSimilarProducts(products, { brand: effectiveBrand, model: form.model, variant: form.variant, excludeId: initial?.id }),
-    [products, effectiveBrand, form.model, form.variant, initial?.id],
-  );
-
-  const codePreview = useMemo(
-    () => (initial?.code ? initial.code : effectiveBrand ? generateProductCode(effectiveBrand) : ''),
-    [initial?.code, effectiveBrand],
+    () => findSimilarProducts(products, { brand: effectiveBrand, model: initial?.model, variant: initial?.variant, excludeId: initial?.id }),
+    [products, effectiveBrand, initial?.model, initial?.variant, initial?.id],
   );
 
   const submit = async () => {
@@ -134,15 +123,14 @@ export function ProductFormDialog({
         : null;
 
     const brand = effectiveBrand;
-    const model = form.model.trim();
     const product: Product = {
       id: initial?.id ?? uid('PRD').toUpperCase(),
       name: form.name.trim(),
       brand,
-      model: model || undefined,
-      variant: form.variant.trim() || undefined,
+      model: initial?.model,
+      variant: initial?.variant,
       code: initial?.code ?? generateProductCode(brand),
-      barcode: form.barcode.trim() || undefined,
+      barcode: initial?.barcode,
       description: form.description.trim() || 'No description provided.',
       category: form.category,
       photos: form.photos,
@@ -185,7 +173,7 @@ export function ProductFormDialog({
       }
     >
       <div className="space-y-5">
-        <FormSection title="Product identity" description="Brand, model, variant, and reseller catalog title.">
+        <FormSection title="Product identity" description="Brand, category, and reseller catalog title.">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Field label="Brand *" hint="Pick an existing brand or create a new one.">
               <select className="input" value={form.brand} onChange={(e) => set('brand', e.target.value)}>
@@ -208,12 +196,6 @@ export function ProductFormDialog({
                 <input className="input" value={form.newBrand} onChange={(e) => set('newBrand', e.target.value)} placeholder="e.g. Casio" />
               </Field>
             )}
-            <Field label="Model (optional)" hint="Leave empty if the official model is unknown.">
-              <input className="input" value={form.model} onChange={(e) => set('model', e.target.value)} placeholder="e.g. Grant Chronograph" />
-            </Field>
-            <Field label="Variant (optional)" hint="Colour, size, or distinguishing style.">
-              <input className="input" value={form.variant} onChange={(e) => set('variant', e.target.value)} placeholder="e.g. Black, 42mm" />
-            </Field>
           </div>
 
           <Field label="Catalog name *" hint="Visible to resellers when browsing and selling.">
@@ -301,17 +283,6 @@ export function ProductFormDialog({
               </div>
             </div>
           )}
-        </FormSection>
-
-        <FormSection title="Catalog identifiers">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <Field label="Product code" hint={initial ? 'Existing SKU code.' : 'Generated automatically when saved.'}>
-              <input className="input font-mono text-sm" value={codePreview} disabled placeholder="Generated automatically" />
-            </Field>
-            <Field label="Manufacturer barcode (optional)">
-              <input className="input font-mono text-sm" value={form.barcode} onChange={(e) => set('barcode', e.target.value)} placeholder="e.g. 7612345678900" />
-            </Field>
-          </div>
         </FormSection>
 
         {similar.length > 0 && (
