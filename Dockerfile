@@ -7,7 +7,8 @@ RUN npm ci
 ARG VITE_API_BASE_URL=https://api.mygebeya.ahm4techsolution.com/api/v1
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 
-COPY . .
+COPY index.html vite.config.ts tailwind.config.js postcss.config.js tsconfig.json tsconfig.app.json tsconfig.node.json ./
+COPY src/ ./src/
 RUN npm run build
 
 FROM nginx:1.27-alpine

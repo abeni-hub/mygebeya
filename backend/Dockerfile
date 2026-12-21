@@ -10,10 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements/ /app/requirements/
+COPY backend/requirements/ /app/requirements/
 RUN pip install --no-cache-dir -r /app/requirements/prod.txt
 
-COPY . /app/
+COPY backend/ /app/
 RUN mkdir -p /app/staticfiles /app/media
 
 EXPOSE 8000
