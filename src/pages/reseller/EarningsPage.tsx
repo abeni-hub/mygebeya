@@ -49,10 +49,10 @@ export default function EarningsPage() {
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <StatCard label="Gross earnings" value={formatETB(grossMargin)} sub="All completed sales" icon={<Wallet size={18} />} tone="good" />
         <StatCard label="Paid out" value={formatETB(paidTotal)} sub="From settlements" icon={<Wallet size={18} />} />
-        <StatCard label="Pending adjustments" value={formatETB(pendingAdj)} sub="Awaiting owner approval" icon={<Wallet size={18} />} tone={pendingAdj >= 0 ? 'good' : 'warn'} />
+        <StatCard label="Pending adjustments" value={formatETB(pendingAdj)} sub="Awaiting approval" icon={<Wallet size={18} />} tone={pendingAdj >= 0 ? 'good' : 'warn'} />
         <StatCard label="Completed sales" value={mySales.length} sub="Lifetime" icon={<Wallet size={18} />} />
       </div>
 
@@ -63,12 +63,12 @@ export default function EarningsPage() {
           ) : (
             <ul className="divide-y divide-neutral-100">
               {weeks.map(([wk, v]) => (
-                <li key={wk} className="px-5 py-3 flex items-center justify-between">
-                  <div>
+                <li key={wk} className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <p className="text-sm font-medium">{wk}</p>
                     <p className="text-xs text-neutral-400">{v.count} sale{v.count > 1 ? 's' : ''}</p>
                   </div>
-                  <span className="font-bold text-emerald-700">{formatETB(v.earnings)}</span>
+                  <span className="font-bold text-emerald-700 shrink-0">{formatETB(v.earnings)}</span>
                 </li>
               ))}
             </ul>
@@ -81,12 +81,12 @@ export default function EarningsPage() {
           ) : (
             <ul className="divide-y divide-neutral-100">
               {myAdjustments.map((a) => (
-                <li key={a.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">{a.label}</p>
+                <li key={a.id} className="px-4 sm:px-5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium break-words">{a.label}</p>
                     <p className="text-xs text-neutral-400">{a.weekKey} · {a.type}</p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0 ml-auto">
                     <p className={`text-sm font-bold ${a.type === 'bonus' ? 'text-emerald-700' : 'text-red-600'}`}>
                       {a.type === 'bonus' ? '+' : '-'}{formatETB(a.amount)}
                     </p>
@@ -106,12 +106,12 @@ export default function EarningsPage() {
           return (
             <ul className="divide-y divide-neutral-100">
               {payments.map((p) => (
-                <li key={p.id} className="px-5 py-3 flex items-center justify-between">
-                  <div>
+                <li key={p.id} className="px-4 sm:px-5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">{p.week} · {p.kind} payment</p>
-                    <p className="text-xs text-neutral-400">{formatDate(p.paidAt)}{p.note ? ` · ${p.note}` : ''}</p>
+                    <p className="text-xs text-neutral-400 break-words">{formatDate(p.paidAt)}{p.note ? ` · ${p.note}` : ''}</p>
                   </div>
-                  <span className="font-bold text-emerald-700">{formatETB(p.amount)}</span>
+                  <span className="font-bold text-emerald-700 shrink-0 ml-auto">{formatETB(p.amount)}</span>
                 </li>
               ))}
             </ul>

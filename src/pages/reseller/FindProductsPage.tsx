@@ -3,9 +3,9 @@ import { ChevronLeft, ChevronRight, MapPin, PackageCheck, Search, Sparkles, Star
 import { useStore } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, Skeleton } from '@/components/ui';
 import { AvailabilityBadge, Badge } from '@/components/Badges';
-import { Dialog } from '@/components/Dialog';
+import { Dialog, FormActions } from '@/components/Dialog';
 import { ProductSaleDialog } from './RecordSale';
-import { brandList, matchesProductQuery, productTitle } from '@/lib/product';
+import { brandList, matchesProductQuery, primaryPhotoOf, productTitle } from '@/lib/product';
 import { cn, formatETB, formatDate } from '@/lib/format';
 import { PRODUCT_CATEGORIES, type Product } from '@/types';
 
@@ -35,11 +35,11 @@ export function SwipeableGallery({ product }: { product: Product }) {
   const [index, setIndex] = useState(0);
   const [touchStart, setTouchStart] = useState<number | null>(null);
   const photos = product.photos;
-  if (photos.length === 0) return <div className="aspect-square rounded-xl bg-neutral-100" />;
+  if (photos.length === 0) return <div className="aspect-square max-h-80 w-full rounded-xl bg-neutral-100" />;
   const go = (dir: 1 | -1) => setIndex((i) => Math.min(photos.length - 1, Math.max(0, i + dir)));
   return (
     <div
-      className="relative select-none"
+      className="relative select-none max-w-md mx-auto w-full"
       onTouchStart={(e) => setTouchStart(e.touches[0].clientX)}
       onTouchEnd={(e) => {
         if (touchStart === null) return;
@@ -48,10 +48,12 @@ export function SwipeableGallery({ product }: { product: Product }) {
         setTouchStart(null);
       }}
     >
-      <div className="flex overflow-hidden rounded-xl border border-neutral-200 aspect-square">
-        <div className="flex transition-transform duration-300 ease-out" style={{ transform: `translateX(-${index * 100}%)` }}>
+      <div className="overflow-hidden rounded-xl border border-neutral-200 aspect-square w-full bg-neutral-100">
+        <div className="flex w-full h-full transition-transform duration-300 ease-out" style={{ transform: `translateX(-${index * 100}%)` }}>
           {photos.map((ph) => (
-            <img key={ph.id} src={ph.url} alt={ph.angle ? `${ph.alt} — ${ph.angle} view` : ph.alt} className="w-full h-full object-cover shrink-0" draggable={false} />
+            <div key={ph.id} className="w-full h-full shrink-0 basis-full">
+              <img src={ph.url} alt={ph.angle ? `${ph.alt} — ${ph.angle} view` : ph.alt} className="w-full h-full object-cover" draggable={false} />
+            </div>
           ))}
         </div>
       </div>
@@ -116,8 +118,9 @@ export default function FindProductsPage() {
 
   const brands = useMemo(() => brandList(products), [products]);
 
-  const submitReservation = (quantity: number, customerName: string, customerPhone: string, note: string) => {
-    if (reserving) requestReservation(reserving.id, quantity, customerName, customerPhone, note);
+  const submitReservation = async (quantity: number, customerName: string, customerPhone: string, note: string) => {
+    if (!reserving) return;
+    await requestReservation(reserving.id, quantity, customerName, customerPhone, note);
     setReserving(null);
   };
 
@@ -125,8 +128,8 @@ export default function FindProductsPage() {
     <div>
       <PageHeader title="Find Products" description="Browse the shop's catalog with wholesale prices and reward points." />
 
-      <div className="flex flex-col sm:flex-row gap-2 mb-5">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search by name..." className="flex-1" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex gap-2 mb-5">
+        <SearchInput value={query} onChange={setQuery} placeholder="Search by name..." className="sm:col-span-2 lg:flex-1" />
         <Select value={category} onChange={setCategory} ariaLabel="Filter by category" options={[{ value: 'all', label: 'All categories' }, ...PRODUCT_CATEGORIES.map((c) => ({ value: c, label: c }))]} />
         <Select value={brand} onChange={setBrand} ariaLabel="Filter by brand" options={[{ value: 'all', label: 'All brands' }, ...brands.map((b) => ({ value: b, label: b }))]} />
         <Select value={availability} onChange={setAvailability} ariaLabel="Filter by availability" options={[{ value: 'all', label: 'All availability' }, { value: 'available', label: 'Available' }, { value: 'sold-out', label: 'Sold out' }]} />
@@ -154,12 +157,26 @@ export default function FindProductsPage() {
       )}
 
       {/* Product detail modal */}
-      <Dialog open={!!detail} onClose={() => setDetail(null)} title={detail ? productTitle(detail) : ''} description={detail ? `${detail.category} · Added ${formatDate(detail.createdAt)}` : ''} wide>
+      <Dialog
+        open={!!detail}
+        onClose={() => setDetail(null)}
+        title={detail ? productTitle(detail) : ''}
+        description={detail ? `${detail.category} · Added ${formatDate(detail.createdAt)}` : ''}
+        wide
+        footer={
+          detail && detail.status === 'available' ? (
+            <FormActions>
+              <button className="btn-secondary" onClick={() => { setReserving(detail); setDetail(null); }}>Request reservation</button>
+              <button className="btn-primary" onClick={() => { setSaleProduct(detail); setDetail(null); }}>Record a sale</button>
+            </FormActions>
+          ) : undefined
+        }
+      >
         {detail && (
           <div className="space-y-5">
             <SwipeableGallery product={detail} />
-            <p className="text-sm text-neutral-600 leading-relaxed">{detail.description}</p>
-            <div className="grid grid-cols-3 gap-3">
+            <p className="text-sm text-neutral-600 leading-relaxed break-words">{detail.description}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
                 <p className="text-xs text-neutral-500">Wholesale price</p>
                 <p className="font-bold text-brand-800">{formatETB(detail.wholesalePrice)}</p>
@@ -179,19 +196,13 @@ export default function FindProductsPage() {
                 ? `Exact stock: ${detail.quantity} unit${detail.quantity === 1 ? '' : 's'} available across branches.`
                 : 'Exact quantity not shared by the owner — the item is available unless marked sold out.'}
             </p>
-            {detail.status === 'available' && (
-              <div className="flex flex-col sm:flex-row justify-end gap-2">
-                <button className="btn-secondary" onClick={() => { setReserving(detail); setDetail(null); }}>Request reservation</button>
-                <button className="btn-primary" onClick={() => { setSaleProduct(detail); setDetail(null); }}>Record a sale</button>
-              </div>
-            )}
           </div>
         )}
       </Dialog>
 
       {/* Reservation request dialog */}
       <Dialog open={!!reserving} onClose={() => setReserving(null)} title="Request reservation" description={reserving ? `Hold ${productTitle(reserving)}${reserving.variant ? ` (${reserving.variant})` : ''} — code ${reserving.code} — for a customer.` : ''}>
-        <ReservationForm onSubmit={submitReservation} />
+        <ReservationForm onSubmit={submitReservation} onCancel={() => setReserving(null)} />
       </Dialog>
 
       {saleProduct && (
@@ -213,11 +224,12 @@ export function ProductCard({
   onReserve: () => void;
 }) {
   const lastPiece = p.stockMode === 'exact' && p.quantity === 1;
+  const thumb = primaryPhotoOf(p);
   return (
     <div className="card overflow-hidden flex flex-col hover:shadow-pop transition-shadow group">
-      <button className="relative block aspect-square overflow-hidden bg-neutral-100" onClick={onView} aria-label={`View ${productTitle(p)}`}>
-        {p.photos[0] && (
-          <img src={p.photos[0].url} alt={p.photos[0].alt} className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" />
+      <button className="relative block aspect-square overflow-hidden bg-neutral-100 w-full" onClick={onView} aria-label={`View ${productTitle(p)}`}>
+        {thumb && (
+          <img src={thumb.url} alt={thumb.alt} className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" />
         )}
         <div className="absolute top-3 left-3 flex flex-col gap-1.5 items-start">
           {p.status === 'available' ? <Badge tone="green"><PackageCheck size={12} /> Available</Badge> : <Badge tone="red">Sold out</Badge>}
@@ -239,7 +251,7 @@ export function ProductCard({
         <p className="text-[11px] text-neutral-400 font-mono mt-1.5">{p.code}</p>
         <p className="text-xs text-neutral-500 mt-1.5 line-clamp-2 leading-relaxed flex-1">{p.description}</p>
         <div className="mt-2"><BranchAvailability product={p} compact /></div>
-        <div className="mt-3 flex items-center justify-between">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-[11px] text-neutral-400">Wholesale</p>
             <p className="font-bold text-brand-800">{formatETB(p.wholesalePrice)}</p>
@@ -257,22 +269,38 @@ export function ProductCard({
   );
 }
 
-function ReservationForm({ onSubmit }: { onSubmit: (qty: number, name: string, phone: string, note: string) => void }) {
+function ReservationForm({
+  onSubmit,
+  onCancel,
+}: {
+  onSubmit: (qty: number, name: string, phone: string, note: string) => Promise<void> | void;
+  onCancel: () => void;
+}) {
   const [quantity, setQuantity] = useState(1);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const submit = () => {
+  const submit = async () => {
+    if (saving) return;
     if (!name.trim()) return setError('Customer name is required.');
-    onSubmit(quantity, name.trim(), phone.trim(), note.trim());
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit(quantity, name.trim(), phone.trim(), note.trim());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to send reservation.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-neutral-500">Customer details are optional for a simple interest check — but a name is needed to hold the item.</p>
-      <div className="grid grid-cols-2 gap-4">
+      <p className="text-sm text-neutral-500">Customer details are optional for a quick inquiry — a name is needed to hold stock.</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="label">Quantity</label>
           <input className="input" type="number" min={1} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))} />
@@ -291,8 +319,11 @@ function ReservationForm({ onSubmit }: { onSubmit: (qty: number, name: string, p
         <textarea className="input min-h-[70px] py-2" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything the owner should know..." />
       </div>
       {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <button className="btn-primary" onClick={submit}>Send request</button>
+      <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-neutral-100">
+        <button type="button" className="btn-secondary" disabled={saving} onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
+          {saving ? 'Sending...' : 'Send request'}
+        </button>
       </div>
     </div>
   );

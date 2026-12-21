@@ -26,6 +26,7 @@ import {
   Warehouse,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
+import { ResponsiveDrawer } from '@/components/Dialog';
 import { cn, initials } from '@/lib/format';
 import type { Role } from '@/types';
 
@@ -114,7 +115,7 @@ function AccountMenu() {
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 mt-2 w-60 card p-2 z-50 shadow-pop" role="menu">
+          <div className="absolute right-0 mt-2 w-60 max-w-[calc(100vw-1.5rem)] card p-2 z-50 shadow-pop" role="menu">
             <div className="px-3 py-2 border-b border-neutral-100 mb-1">
               <p className="text-sm font-semibold truncate">{displayName}</p>
               <p className="text-xs text-neutral-500 truncate">{currentUser?.phone || currentUser?.email}</p>
@@ -164,19 +165,19 @@ export function AppShell({
   };
 
   const SidebarInner = (
-    <div className="flex h-full flex-col">
-      <button className="flex items-center gap-2.5 px-5 h-16 border-b border-neutral-100 text-left" onClick={() => go(role === 'reseller' ? 'home' : role === 'owner' ? 'overview' : role === 'stock-operator' ? 'quick-register' : 'branches')}>
-        <span className="w-9 h-9 rounded-xl bg-brand-600 text-white grid place-items-center">
+    <div className="flex h-full flex-col min-w-0">
+      <button className="flex items-center gap-2.5 px-5 h-16 border-b border-neutral-100 text-left shrink-0 min-w-0" onClick={() => go(role === 'reseller' ? 'home' : role === 'owner' ? 'overview' : role === 'stock-operator' ? 'quick-register' : 'branches')}>
+        <span className="w-9 h-9 rounded-xl bg-brand-600 text-white grid place-items-center shrink-0">
           <Boxes size={18} />
         </span>
-        <span>
-          <span className="block font-display font-bold leading-tight">{settings.shopName || 'StockHub'}</span>
-          <span className="block text-[11px] text-neutral-400">
+        <span className="min-w-0">
+          <span className="block font-display font-bold leading-tight truncate">{settings.shopName || 'StockHub'}</span>
+          <span className="block text-[11px] text-neutral-400 truncate">
             {role === 'reseller' ? 'Reseller workspace' : role === 'stock-operator' ? 'Stock operator workspace' : role === 'branch-staff' ? 'Branch staff workspace' : 'Owner & staff workspace'}
           </span>
         </span>
       </button>
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5" aria-label="Main">
+      <nav className="flex-1 overflow-y-auto overscroll-contain px-3 py-4 space-y-0.5" aria-label="Main">
         {navWithBadges.map((item) => (
           <button
             key={item.id}
@@ -203,25 +204,20 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen flex">
+    <div className="min-h-screen flex w-full">
       {/* Desktop sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 border-r border-neutral-200 bg-white fixed inset-y-0 z-30">
         {SidebarInner}
       </aside>
 
       {/* Mobile drawer */}
-      {mobileOpen && (
-        <div className="lg:hidden fixed inset-0 z-50">
-          <div className="absolute inset-0 bg-neutral-900/40" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-72 bg-white shadow-pop">
-            {SidebarInner}
-          </aside>
-        </div>
-      )}
+      <ResponsiveDrawer open={mobileOpen} onClose={() => setMobileOpen(false)} title="Navigation">
+        {SidebarInner}
+      </ResponsiveDrawer>
 
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
-        <header className="sticky top-0 z-20 h-16 bg-white/90 backdrop-blur border-b border-neutral-200 flex items-center gap-3 px-4 sm:px-6">
-          <button className="lg:hidden btn-ghost btn-sm" onClick={() => setMobileOpen(true)} aria-label="Open menu">
+      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen">
+        <header className="sticky top-0 z-30 h-14 sm:h-16 bg-white/95 backdrop-blur border-b border-neutral-200 flex items-center gap-2 sm:gap-3 px-3 sm:px-6">
+          <button className="lg:hidden btn-ghost btn-sm shrink-0" onClick={() => setMobileOpen(true)} aria-label="Open menu">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
@@ -231,19 +227,23 @@ export function AppShell({
             <span className="truncate">{settings.shopName || 'StockHub'}</span>
           </div>
           <div className="flex-1 sm:flex-none" />
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {role === 'reseller' && (
-              <button className="btn-primary btn-sm h-9" onClick={() => go('record-sale')}>
-                <Plus size={15} /> Record sale
+              <button className="btn-primary btn-sm h-9 px-2.5 sm:px-3" onClick={() => go('record-sale')}>
+                <Plus size={15} />
+                <span className="hidden sm:inline">Record sale</span>
+                <span className="sm:hidden">Sell</span>
               </button>
             )}
             {(role === 'stock-operator' || role === 'branch-staff') && (
-              <button className="btn-primary btn-sm h-9" onClick={() => go('quick-register')}>
-                <Plus size={15} /> Quick register
+              <button className="btn-primary btn-sm h-9 px-2.5 sm:px-3" onClick={() => go('quick-register')}>
+                <Plus size={15} />
+                <span className="hidden sm:inline">Quick register</span>
+                <span className="sm:hidden">Add</span>
               </button>
             )}
             <button
-              className="relative btn-ghost btn-sm h-9 w-9 p-0"
+              className="relative btn-ghost btn-sm h-9 w-9 p-0 shrink-0"
               onClick={() => go('notifications')}
               aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`}
             >
@@ -258,7 +258,9 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 w-full max-w-[1440px] mx-auto">{children}</main>
+        <main className="flex-1 min-w-0 px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-[calc(5.5rem+var(--tg-safe-bottom,0px))] lg:pb-10 w-full max-w-[1440px] mx-auto">
+          {children}
+        </main>
 
         {/* Mobile bottom nav */}
         <nav
@@ -271,13 +273,13 @@ export function AppShell({
               key={item.id}
               onClick={() => go(item.id)}
               className={cn(
-                'flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium relative',
+                'min-w-0 px-1 flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-medium relative',
                 page === item.id ? 'text-brand-700' : 'text-neutral-500',
               )}
               aria-current={page === item.id ? 'page' : undefined}
             >
               {item.icon}
-              {item.label.split(' ')[0]}
+              <span className="truncate max-w-full">{item.label.split(' ')[0]}</span>
               {item.badge ? <span className="absolute top-2 right-1/4 w-2 h-2 rounded-full bg-red-500" /> : null}
             </button>
           ))}

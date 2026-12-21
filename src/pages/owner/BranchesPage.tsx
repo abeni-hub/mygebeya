@@ -12,8 +12,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { PageHeader, SectionCard, StatCard, SearchInput, Field } from '@/components/ui';
-import { Dialog } from '@/components/Dialog';
+import { PageHeader, SectionCard, StatCard, SearchInput } from '@/components/ui';
+import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { Badge } from '@/components/Badges';
 import { cn, formatDateTime, relativeTime, uid } from '@/lib/format';
 import { productTitle, productSubtitle } from '@/lib/product';
@@ -36,8 +36,10 @@ export default function BranchesPage() {
   const [tab, setTab] = useState<'branches' | 'transfers' | 'history'>('branches');
   const [search, setSearch] = useState('');
   const [branchDialog, setBranchDialog] = useState<Branch | null>(null);
+  const [branchStatusTarget, setBranchStatusTarget] = useState<Branch | null>(null);
   const [arrivalFor, setArrivalFor] = useState<string | null>(null);
   const [transferFrom, setTransferFrom] = useState<string | null>(null);
+  const [busyTransferId, setBusyTransferId] = useState<string | null>(null);
 
   const branchStock = useMemo(() => {
     const map = new Map<string, { units: number; listings: number; low: number }>();
@@ -76,7 +78,7 @@ export default function BranchesPage() {
         title="Branches & Stock"
         description="Per-branch balances, stock transfers between branches, and the full movement history."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button className="btn-secondary" onClick={() => setBranchDialog({ id: '', name: '', area: '', phone: '', staffName: '', active: true, createdAt: new Date().toISOString().slice(0, 10) })}>
               <Plus size={16} /> Add branch
             </button>
@@ -137,7 +139,7 @@ export default function BranchesPage() {
                   </div>
 
                   <div className="text-xs text-neutral-500 space-y-1">
-                    <p className="flex items-center gap-1.5"><Phone size={12} /> {b.phone} · Staff: {b.staffName}</p>
+                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5"><Phone size={12} className="shrink-0" /> {b.phone || '—'} · Staff: {b.staffName || '—'}</p>
                     {stock.low > 0 && (
                       <p className="text-amber-700 flex items-center gap-1.5">
                         <ArrowUpRight size={12} /> {stock.low} listing{stock.low > 1 ? 's' : ''} low at this branch
@@ -175,7 +177,7 @@ export default function BranchesPage() {
                   {role === 'owner' && (
                     <div className="flex gap-2">
                       <button className="btn-ghost btn-sm flex-1" onClick={() => setBranchDialog(b)}>Edit</button>
-                      <button className="btn-ghost btn-sm flex-1 text-red-600" onClick={() => setBranchActive(b.id, !b.active)}>
+                      <button className="btn-ghost btn-sm flex-1 text-red-600" onClick={() => setBranchStatusTarget(b)}>
                         {b.active ? 'Deactivate' : 'Activate'}
                       </button>
                     </div>
@@ -215,22 +217,44 @@ export default function BranchesPage() {
                     </p>
                     {t.note && <p className="text-xs text-neutral-400 mt-1">{t.note}</p>}
                   </div>
-                  <div className="flex flex-col items-end gap-2 sm:w-56 w-full">
+                  <div className="flex flex-col items-start sm:items-end gap-2 sm:w-56 w-full">
                     <p className="text-[11px] text-neutral-400">
                       {t.status === 'received' && t.receivedAt ? `Received ${relativeTime(t.receivedAt)}` : `Requested ${relativeTime(t.createdAt)}`}
                     </p>
                     {t.status === 'pending' && (
                       <div className="flex gap-2 w-full">
-                        <button className="btn-secondary btn-sm flex-1" onClick={() => setTransferStatus(t.id, 'approved')}>
+                        <button
+                          className="btn-secondary btn-sm flex-1"
+                          disabled={busyTransferId === t.id}
+                          onClick={async () => {
+                            setBusyTransferId(t.id);
+                            try { await setTransferStatus(t.id, 'approved'); } catch { /* toast handled by store */ } finally { setBusyTransferId(null); }
+                          }}
+                        >
                           <CheckCircle2 size={14} /> Approve
                         </button>
-                        <button className="btn-ghost btn-sm text-red-600" onClick={() => setTransferStatus(t.id, 'cancelled')}>
+                        <button
+                          className="btn-ghost btn-sm text-red-600"
+                          disabled={busyTransferId === t.id}
+                          aria-label="Cancel transfer"
+                          onClick={async () => {
+                            setBusyTransferId(t.id);
+                            try { await setTransferStatus(t.id, 'cancelled'); } catch { /* toast handled by store */ } finally { setBusyTransferId(null); }
+                          }}
+                        >
                           <XCircle size={14} />
                         </button>
                       </div>
                     )}
                     {t.status === 'approved' && (
-                      <button className="btn-primary btn-sm w-full" onClick={() => setTransferStatus(t.id, 'received')}>
+                      <button
+                        className="btn-primary btn-sm w-full"
+                        disabled={busyTransferId === t.id}
+                        onClick={async () => {
+                          setBusyTransferId(t.id);
+                          try { await setTransferStatus(t.id, 'received'); } catch { /* toast handled by store */ } finally { setBusyTransferId(null); }
+                        }}
+                      >
                         <CheckCircle2 size={14} /> Confirm receipt
                       </button>
                     )}
@@ -292,12 +316,28 @@ export default function BranchesPage() {
         <BranchDialog
           initial={branchDialog}
           onClose={() => setBranchDialog(null)}
-          onSave={(b) => {
-            saveBranch(b);
+          onSave={async (b) => {
+            await saveBranch(b);
             setBranchDialog(null);
           }}
         />
       )}
+
+      <ConfirmDeleteDialog
+        open={!!branchStatusTarget}
+        onClose={() => setBranchStatusTarget(null)}
+        title={branchStatusTarget?.active ? 'Deactivate branch' : 'Activate branch'}
+        description={
+          branchStatusTarget?.active
+            ? `Deactivate "${branchStatusTarget.name}"? Existing stock and movement history remain preserved.`
+            : `Reactivate "${branchStatusTarget?.name ?? ''}" for new stock arrivals and transfers?`
+        }
+        confirmLabel={branchStatusTarget?.active ? 'Deactivate' : 'Activate'}
+        tone={branchStatusTarget?.active ? 'danger' : 'primary'}
+        onConfirm={async () => {
+          if (branchStatusTarget) await setBranchActive(branchStatusTarget.id, !branchStatusTarget.active);
+        }}
+      />
 
       {/* Record arrival */}
       {arrivalFor && (
@@ -306,8 +346,8 @@ export default function BranchesPage() {
           branches={branches}
           products={products.map((p) => ({ id: p.id, code: p.code, label: `${productTitle(p)}${p.variant ? ` (${p.variant})` : ''} — ${p.code}` }))}
           onClose={() => setArrivalFor(null)}
-          onSubmit={(input) => {
-            recordArrival(input);
+          onSubmit={async (input) => {
+            await recordArrival(input);
             setArrivalFor(null);
             setTab('history');
           }}
@@ -321,8 +361,8 @@ export default function BranchesPage() {
           branches={branches}
           products={products.map((p) => ({ id: p.id, code: p.code, label: `${productTitle(p)}${p.variant ? ` (${p.variant})` : ''} — ${p.code}` }))}
           onClose={() => setTransferFrom(null)}
-          onSubmit={(input) => {
-            requestTransfer(input);
+          onSubmit={async (input) => {
+            await requestTransfer(input);
             setTransferFrom(null);
             setTab('transfers');
           }}
@@ -332,32 +372,51 @@ export default function BranchesPage() {
   );
 }
 
-function BranchDialog({ initial, onClose, onSave }: { initial: Branch; onClose: () => void; onSave: (b: Branch) => void }) {
+function BranchDialog({ initial, onClose, onSave }: { initial: Branch; onClose: () => void; onSave: (b: Branch) => Promise<void> | void }) {
   const isNew = !initial.id;
   const [form, setForm] = useState(initial);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const set = <K extends keyof Branch>(k: K, v: Branch[K]) => setForm((f) => ({ ...f, [k]: v }));
 
-  const submit = () => {
+  const submit = async () => {
+    if (saving) return;
     if (!form.name.trim()) return setError('Branch name is required.');
     if (!form.area.trim()) return setError('Area is required.');
-    onSave({ ...form, id: isNew ? uid('BR').toUpperCase() : form.id });
+    setError('');
+    setSaving(true);
+    try {
+      await onSave({ ...form, id: isNew ? uid('BR').toUpperCase() : form.id });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save branch.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Dialog open onClose={onClose} title={isNew ? 'Add branch' : `Edit ${initial.name}`} description="Branches hold their own stock balances.">
+    <Dialog
+      open
+      onClose={() => !saving && onClose()}
+      title={isNew ? 'Add branch' : `Edit ${initial.name}`}
+      description="Branches hold their own stock balances."
+      footer={
+        <FormActions>
+          <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>Cancel</button>
+          <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
+            {saving ? 'Saving...' : isNew ? 'Add branch' : 'Save changes'}
+          </button>
+        </FormActions>
+      }
+    >
       <div className="space-y-4">
         <Field label="Branch name"><input className="input" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Bole Branch" /></Field>
         <Field label="Area"><input className="input" value={form.area} onChange={(e) => set('area', e.target.value)} placeholder="e.g. Bole Medhanialem, Addis Ababa" /></Field>
-        <div className="grid sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Phone"><input className="input" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="+251 ..." /></Field>
           <Field label="Staff name"><input className="input" value={form.staffName} onChange={(e) => set('staffName', e.target.value)} placeholder="e.g. Rediet Assefa" /></Field>
         </div>
         {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
-        <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
-          <button className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={submit}>{isNew ? 'Add branch' : 'Save changes'}</button>
-        </div>
       </div>
     </Dialog>
   );
@@ -374,7 +433,7 @@ function ArrivalDialog({
   branches: Branch[];
   products: { id: string; code: string; label: string }[];
   onClose: () => void;
-  onSubmit: (input: { productId: string; branchId: string; quantity: number; unitPrice: number; note: string }) => void;
+  onSubmit: (input: { productId: string; branchId: string; quantity: number; unitPrice: number; note: string }) => Promise<void> | void;
 }) {
   const branch = branches.find((b) => b.id === branchId);
   const [productId, setProductId] = useState(products[0]?.id ?? '');
@@ -382,15 +441,38 @@ function ArrivalDialog({
   const [unitPrice, setUnitPrice] = useState(0);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const submit = () => {
+  const submit = async () => {
+    if (saving) return;
     if (!productId) return setError('Pick a product.');
     if (quantity <= 0) return setError('Quantity must be at least 1.');
-    onSubmit({ productId, branchId, quantity, unitPrice, note });
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit({ productId, branchId, quantity, unitPrice, note });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to record arrival.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Dialog open onClose={onClose} title="Record stock arrival" description={`New stock received at ${branch?.name ?? 'branch'}.`}>
+    <Dialog
+      open
+      onClose={() => !saving && onClose()}
+      title="Record stock arrival"
+      description={`New stock received at ${branch?.name ?? 'branch'}.`}
+      footer={
+        <FormActions>
+          <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>Cancel</button>
+          <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
+            {saving ? 'Saving...' : 'Record arrival'}
+          </button>
+        </FormActions>
+      }
+    >
       <div className="space-y-4">
         <Field label="Product">
           <select className="input" value={productId} onChange={(e) => setProductId(e.target.value)}>
@@ -399,16 +481,12 @@ function ArrivalDialog({
             ))}
           </select>
         </Field>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Quantity received"><input className="input" type="number" min={1} value={quantity} onChange={(e) => setQuantity(Number(e.target.value))} /></Field>
           <Field label="Unit cost (optional)"><input className="input" type="number" min={0} value={unitPrice || ''} onChange={(e) => setUnitPrice(Number(e.target.value))} placeholder="ETB" /></Field>
         </div>
         <Field label="Note (optional)"><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Weekly delivery" /></Field>
         {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
-        <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
-          <button className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={submit}>Record arrival</button>
-        </div>
       </div>
     </Dialog>
   );
@@ -425,24 +503,47 @@ function TransferDialog({
   branches: Branch[];
   products: { id: string; code: string; label: string }[];
   onClose: () => void;
-  onSubmit: (input: { productId: string; fromBranchId: string; toBranchId: string; quantity: number; note: string }) => void;
+  onSubmit: (input: { productId: string; fromBranchId: string; toBranchId: string; quantity: number; note: string }) => Promise<void> | void;
 }) {
   const [productId, setProductId] = useState(products[0]?.id ?? '');
   const [toBranchId, setToBranchId] = useState(branches.find((b) => b.id !== fromBranchId)?.id ?? '');
   const [quantity, setQuantity] = useState(1);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const otherBranches = branches.filter((b) => b.id !== fromBranchId);
 
-  const submit = () => {
+  const submit = async () => {
+    if (saving) return;
     if (!productId) return setError('Pick a product.');
     if (!toBranchId) return setError('Pick a destination branch.');
     if (quantity <= 0) return setError('Quantity must be at least 1.');
-    onSubmit({ productId, fromBranchId, toBranchId, quantity, note });
+    setError('');
+    setSaving(true);
+    try {
+      await onSubmit({ productId, fromBranchId, toBranchId, quantity, note });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to request transfer.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Dialog open onClose={onClose} title="Request stock transfer" description="Balances change only when the destination branch confirms receipt.">
+    <Dialog
+      open
+      onClose={() => !saving && onClose()}
+      title="Request stock transfer"
+      description="Balances change only when the destination branch confirms receipt."
+      footer={
+        <FormActions>
+          <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>Cancel</button>
+          <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
+            {saving ? 'Submitting...' : 'Request transfer'}
+          </button>
+        </FormActions>
+      }
+    >
       <div className="space-y-4">
         <Field label="Product">
           <select className="input" value={productId} onChange={(e) => setProductId(e.target.value)}>
@@ -451,7 +552,7 @@ function TransferDialog({
             ))}
           </select>
         </Field>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="From"><input className="input" value={branches.find((b) => b.id === fromBranchId)?.name ?? ''} disabled /></Field>
           <Field label="To branch">
             <select className="input" value={toBranchId} onChange={(e) => setToBranchId(e.target.value)}>
@@ -464,10 +565,6 @@ function TransferDialog({
         <Field label="Quantity to move"><input className="input" type="number" min={1} value={quantity} onChange={(e) => setQuantity(Number(e.target.value))} /></Field>
         <Field label="Note (optional)"><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Weekend market demand" /></Field>
         {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
-        <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
-          <button className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={submit}>Request transfer</button>
-        </div>
       </div>
     </Dialog>
   );

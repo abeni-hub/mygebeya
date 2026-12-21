@@ -17,6 +17,10 @@ export function productTitle(p: Product): string {
   return p.model ? `${p.brand} ${p.model}` : `${p.brand} ${p.name}`;
 }
 
+export function primaryPhotoOf(p: Pick<Product, 'photos'>) {
+  return p.photos.find((ph) => ph.isMain) ?? p.photos[0];
+}
+
 /** Small text under the title: variant or the original name when a model exists. */
 export function productSubtitle(p: Product): string {
   if (p.variant) return p.variant;

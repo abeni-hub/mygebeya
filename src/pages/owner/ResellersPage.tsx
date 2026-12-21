@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Phone, UserPlus, Users, View } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { PageHeader, SearchInput, EmptyState, StatCard, SectionCard } from '@/components/ui';
+import { PageHeader, SearchInput, EmptyState, StatCard, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge } from '@/components/Badges';
-import { Dialog, Field } from '@/components/Dialog';
+import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { formatETB, formatDate, initials, weekKeyOf } from '@/lib/format';
 import { formatTelegramHandle } from '@/lib/api';
 import type { Reseller } from '@/types';
@@ -56,9 +56,17 @@ function ResellerDialog({
   return (
     <Dialog
       open
-      onClose={onClose}
+      onClose={() => !saving && onClose()}
       title={isNew ? 'Add reseller' : `Edit ${initial?.name}`}
       description={isNew ? 'Create an active reseller login for this shop.' : 'Update the reseller profile details.'}
+      footer={
+        <FormActions>
+          <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>Cancel</button>
+          <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
+            <UserPlus size={15} /> {saving ? 'Saving...' : isNew ? 'Add reseller' : 'Save changes'}
+          </button>
+        </FormActions>
+      }
     >
       <div className="space-y-4">
         <Field label="Full name">
@@ -79,12 +87,6 @@ function ResellerDialog({
           </Field>
         )}
         {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
-        <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
-          <button className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={saving} onClick={() => void submit()}>
-            <UserPlus size={15} /> {saving ? 'Saving...' : isNew ? 'Add reseller' : 'Save changes'}
-          </button>
-        </div>
       </div>
     </Dialog>
   );
@@ -108,13 +110,27 @@ function ResellerDetailDialog({
   const recent = rs.slice(0, 5);
 
   return (
-    <Dialog open onClose={onClose} title={reseller.name} description={`${reseller.town} · Joined ${formatDate(reseller.joinedAt)}`} wide>
+    <Dialog
+      open
+      onClose={onClose}
+      title={reseller.name}
+      description={`${reseller.town || 'Partner'} · Joined ${formatDate(reseller.joinedAt)}`}
+      wide
+      footer={
+        <FormActions>
+          <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+          <button type="button" className="btn-primary" onClick={() => { onEdit(reseller); onClose(); }}>
+            <Pencil size={15} /> Edit reseller
+          </button>
+        </FormActions>
+      }
+    >
       <div className="space-y-5">
-        <div className="flex items-center gap-4">
-          <span className="w-14 h-14 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-lg font-bold">{initials(reseller.name)}</span>
-          <div className="text-sm">
-            <p className="flex items-center gap-1.5 text-neutral-600">
-              <Phone size={13} /> {reseller.phone}
+        <div className="flex items-center gap-4 min-w-0">
+          <span className="w-14 h-14 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-lg font-bold shrink-0">{initials(reseller.name)}</span>
+          <div className="text-sm min-w-0">
+            <p className="flex flex-wrap items-center gap-1.5 text-neutral-600 break-words">
+              <Phone size={13} className="shrink-0" /> {reseller.phone}
               {reseller.telegramUsername && (
                 <span className="text-xs text-neutral-500">· {formatTelegramHandle(reseller.telegramUsername)}</span>
               )}
@@ -124,7 +140,7 @@ function ResellerDetailDialog({
             </div>
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
             <p className="text-xs text-neutral-500">Completed sales</p>
             <p className="font-bold">{rs.length} <span className="text-xs font-normal text-neutral-400">({units} units)</span></p>
@@ -153,12 +169,6 @@ function ResellerDetailDialog({
             </ul>
           )}
         </div>
-        <div className="flex justify-end gap-2">
-          <button className="btn-secondary" onClick={onClose}>Close</button>
-          <button className="btn-primary" onClick={() => { onEdit(reseller); onClose(); }}>
-            <Pencil size={15} /> Edit reseller
-          </button>
-        </div>
       </div>
     </Dialog>
   );
@@ -170,6 +180,8 @@ export default function ResellersPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Reseller | null>(null);
   const [detail, setDetail] = useState<Reseller | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<Reseller | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const stats = useMemo(
     () =>
@@ -235,61 +247,127 @@ export default function ResellersPage() {
         <div className="card"><EmptyState icon={<Users size={28} />} title="No resellers found" /></div>
       ) : (
         <SectionCard title={`${filtered.length} resellers`} bodyClassName="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px]">
-              <thead className="bg-neutral-50">
-                <tr>
-                  <th className="table-th">Reseller</th>
-                  <th className="table-th">Contact</th>
-                  <th className="table-th">Joined</th>
-                  <th className="table-th">Sales</th>
-                  <th className="table-th">Revenue</th>
-                  <th className="table-th">Points</th>
-                  <th className="table-th">Status</th>
-                  <th className="table-th text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((r) => (
-                  <tr key={r.id} className="hover:bg-neutral-50/60">
-                    <td className="table-td">
-                      <button className="flex items-center gap-3 text-left" onClick={() => setDetail(r)}>
-                        <span className="w-9 h-9 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-xs font-bold">{initials(r.name)}</span>
-                        <div>
-                          <p className="font-medium">{r.name}</p>
-                          <p className="text-xs text-neutral-400">{r.town}</p>
-                        </div>
-                      </button>
-                    </td>
-                    <td className="table-td text-sm">
-                      <p>{r.phone}</p>
-                      {r.telegramUsername && (
-                        <p className="text-xs text-neutral-400">{formatTelegramHandle(r.telegramUsername)}</p>
-                      )}
-                    </td>
-                    <td className="table-td text-sm">{formatDate(r.joinedAt)}</td>
-                    <td className="table-td text-sm tabular-nums">{r.saleCount} ({r.units} units)</td>
-                    <td className="table-td font-semibold">{formatETB(r.totalSales)}</td>
-                    <td className="table-td text-sm tabular-nums">{r.points}</td>
-                    <td className="table-td">
-                      {r.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
-                    </td>
-                    <td className="table-td text-right">
-                      <div className="flex gap-1 justify-end items-center">
-                        <button className="btn-ghost btn-sm" onClick={() => setDetail(r)} aria-label={`View ${r.name}`}><View size={14} /></button>
-                        <button className="btn-ghost btn-sm" onClick={() => { setEditing(r); setDialogOpen(true); }} aria-label={`Edit ${r.name}`}><Pencil size={14} /></button>
-                        <button
-                          className={r.status === 'active' ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'}
-                          onClick={() => setResellerStatus(r.id, r.status === 'active' ? 'inactive' : 'active')}
-                        >
-                          {r.status === 'active' ? 'Deactivate' : 'Approve'}
-                        </button>
-                      </div>
-                    </td>
+          <div className="md:hidden divide-y divide-neutral-100">
+            {filtered.map((r) => (
+              <ResponsiveDataCard key={r.id}>
+                <div className="flex items-start gap-3">
+                  <span className="w-10 h-10 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-xs font-bold shrink-0">
+                    {initials(r.name)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <button className="font-medium text-sm text-left hover:text-brand-700 truncate max-w-full" onClick={() => setDetail(r)}>
+                      {r.name}
+                    </button>
+                    <p className="text-xs text-neutral-500 truncate">
+                      {r.phone}{r.telegramUsername ? ` · ${formatTelegramHandle(r.telegramUsername)}` : ''}
+                    </p>
+                    {r.town && <p className="text-xs text-neutral-400 truncate">{r.town}</p>}
+                  </div>
+                  <div className="shrink-0">
+                    {r.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs pt-1">
+                  <div>
+                    <p className="text-neutral-400">Sales</p>
+                    <p className="font-medium">{r.saleCount} ({r.units})</p>
+                  </div>
+                  <div>
+                    <p className="text-neutral-400">Revenue</p>
+                    <p className="font-semibold">{formatETB(r.totalSales)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-neutral-400">Points</p>
+                    <p className="font-medium">{r.points} pts</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 justify-end pt-1">
+                  <button className="btn-ghost btn-sm" onClick={() => setDetail(r)}>View</button>
+                  <button className="btn-ghost btn-sm" onClick={() => { setEditing(r); setDialogOpen(true); }}>Edit</button>
+                  <button
+                    className={r.status === 'active' ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'}
+                    disabled={busyId === r.id}
+                    onClick={async () => {
+                      if (r.status === 'active') {
+                        setDeactivateTarget(r);
+                      } else {
+                        setBusyId(r.id);
+                        try { await setResellerStatus(r.id, 'active'); } catch { /* toast handled by store */ } finally { setBusyId(null); }
+                      }
+                    }}
+                  >
+                    {r.status === 'active' ? 'Deactivate' : busyId === r.id ? 'Approving...' : 'Approve'}
+                  </button>
+                </div>
+              </ResponsiveDataCard>
+            ))}
+          </div>
+
+          <div className="hidden md:block">
+            <ResponsiveTable>
+              <table className="w-full min-w-[820px]">
+                <thead className="bg-neutral-50">
+                  <tr>
+                    <th className="table-th">Reseller</th>
+                    <th className="table-th">Contact</th>
+                    <th className="table-th">Joined</th>
+                    <th className="table-th">Sales</th>
+                    <th className="table-th">Revenue</th>
+                    <th className="table-th">Points</th>
+                    <th className="table-th">Status</th>
+                    <th className="table-th text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {filtered.map((r) => (
+                    <tr key={r.id} className="hover:bg-neutral-50/60">
+                      <td className="table-td">
+                        <button className="flex items-center gap-3 text-left" onClick={() => setDetail(r)}>
+                          <span className="w-9 h-9 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-xs font-bold">{initials(r.name)}</span>
+                          <div>
+                            <p className="font-medium">{r.name}</p>
+                            <p className="text-xs text-neutral-400">{r.town}</p>
+                          </div>
+                        </button>
+                      </td>
+                      <td className="table-td text-sm">
+                        <p>{r.phone}</p>
+                        {r.telegramUsername && (
+                          <p className="text-xs text-neutral-400">{formatTelegramHandle(r.telegramUsername)}</p>
+                        )}
+                      </td>
+                      <td className="table-td text-sm">{formatDate(r.joinedAt)}</td>
+                      <td className="table-td text-sm tabular-nums">{r.saleCount} ({r.units} units)</td>
+                      <td className="table-td font-semibold">{formatETB(r.totalSales)}</td>
+                      <td className="table-td text-sm tabular-nums">{r.points}</td>
+                      <td className="table-td">
+                        {r.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
+                      </td>
+                      <td className="table-td text-right">
+                        <div className="flex gap-1 justify-end items-center">
+                          <button className="btn-ghost btn-sm" onClick={() => setDetail(r)} aria-label={`View ${r.name}`}><View size={14} /></button>
+                          <button className="btn-ghost btn-sm" onClick={() => { setEditing(r); setDialogOpen(true); }} aria-label={`Edit ${r.name}`}><Pencil size={14} /></button>
+                          <button
+                            className={r.status === 'active' ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'}
+                            disabled={busyId === r.id}
+                            onClick={async () => {
+                              if (r.status === 'active') {
+                                setDeactivateTarget(r);
+                              } else {
+                                setBusyId(r.id);
+                                try { await setResellerStatus(r.id, 'active'); } catch { /* toast handled by store */ } finally { setBusyId(null); }
+                              }
+                            }}
+                          >
+                            {r.status === 'active' ? 'Deactivate' : busyId === r.id ? 'Approving...' : 'Approve'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ResponsiveTable>
           </div>
         </SectionCard>
       )}
@@ -301,6 +379,16 @@ export default function ResellersPage() {
         reseller={detail}
         onClose={() => setDetail(null)}
         onEdit={(r) => { setEditing(r); setDialogOpen(true); }}
+      />
+      <ConfirmDeleteDialog
+        open={!!deactivateTarget}
+        onClose={() => setDeactivateTarget(null)}
+        title="Deactivate reseller"
+        description={`Deactivate ${deactivateTarget?.name ?? 'this reseller'}? They will no longer be able to sign in or record sales, while all historical sales, points, and settlements remain preserved.`}
+        confirmLabel="Deactivate"
+        onConfirm={async () => {
+          if (deactivateTarget) await setResellerStatus(deactivateTarget.id, 'inactive');
+        }}
       />
     </div>
   );

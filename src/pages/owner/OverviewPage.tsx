@@ -84,16 +84,16 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <StatCard label="Total products" value={products.length} sub={`${available.length} available`} icon={<Package size={18} />} />
         <StatCard label="Available products" value={available.length} sub="Ready to sell" icon={<PackageCheck size={18} />} tone="good" />
         <StatCard label="Sold-out products" value={soldOut.length} sub="Need restocking" icon={<PackageX size={18} />} tone="bad" />
-        <StatCard label="Pending reservations" value={pendingReservations.length} sub="Awaiting your approval" icon={<Clock size={18} />} tone="warn" />
+        <StatCard label="Pending reservations" value={pendingReservations.length} sub="Awaiting approval" icon={<Clock size={18} />} tone="warn" />
         <StatCard label="Today's sales" value={today.length} sub={formatETB(today.reduce((s, x) => s + x.unitPrice * x.quantity, 0))} icon={<Receipt size={18} />} />
         <StatCard label="Branches" value={branches.filter((b) => b.active).length} sub={`${arrivalsToday.length} arrivals today`} icon={<MapPin size={18} />} />
         <StatCard label="Pending transfers" value={pendingTransfers.length} sub="Between branches" icon={<Truck size={18} />} tone={pendingTransfers.length ? 'warn' : 'good'} />
         <StatCard label="Active resellers" value={activeResellers.length} sub={`of ${resellers.length} registered`} icon={<Users size={18} />} />
-        <StatCard label="Outstanding payments" value={formatETB(outstanding)} sub="Owed to resellers" icon={<ShoppingCart size={18} />} tone={outstanding > 0 ? 'warn' : 'good'} />
+        <StatCard label="Outstanding payouts" value={formatETB(outstanding)} sub="Owed to resellers" icon={<ShoppingCart size={18} />} tone={outstanding > 0 ? 'warn' : 'good'} />
         <StatCard label="Total points awarded" value={formatNumber(totalPoints)} sub="Across all resellers" icon={<Gift size={18} />} />
       </div>
 
@@ -153,11 +153,11 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
 
       <div className="grid lg:grid-cols-3 gap-5 mb-6">
         <SectionCard title="Quick actions" description="Common tasks, one tap away." className="lg:col-span-1">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {quickActions.map((a) => (
-              <button key={a.label} onClick={a.onClick} className="flex items-center gap-2.5 rounded-lg border border-neutral-200 px-3 py-3 text-sm font-medium text-neutral-700 hover:bg-neutral-50 hover:border-brand-300 hover:text-brand-800 transition-colors text-left">
-                <span className="text-brand-600">{a.icon}</span>
-                {a.label}
+              <button key={a.label} onClick={a.onClick} className="flex items-center gap-2.5 rounded-lg border border-neutral-200 px-3 py-3 text-sm font-medium text-neutral-700 hover:bg-neutral-50 hover:border-brand-300 hover:text-brand-800 transition-colors text-left min-w-0">
+                <span className="text-brand-600 shrink-0">{a.icon}</span>
+                <span className="truncate">{a.label}</span>
               </button>
             ))}
           </div>

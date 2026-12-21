@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Check, ShoppingCart, X } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { PageHeader, SearchInput, Select, EmptyState } from '@/components/ui';
+import { PageHeader, SearchInput, Select, EmptyState, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { OrderBadge, ReservationBadge } from '@/components/Badges';
+import { ConfirmDeleteDialog } from '@/components/Dialog';
+import { primaryPhotoOf } from '@/lib/product';
 import { cn, formatETB, formatDateTime, relativeTime } from '@/lib/format';
-import type { Reservation } from '@/types';
+import type { Order, Reservation } from '@/types';
 
 type Tab = 'reservations' | 'orders';
 type ResFilter = 'all' | 'pending' | 'approved' | 'rejected' | 'expired';
@@ -14,6 +16,8 @@ export default function OrdersPage() {
   const [tab, setTab] = useState<Tab>('reservations');
   const [query, setQuery] = useState('');
   const [resFilter, setResFilter] = useState<ResFilter>('all');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [cancelOrder, setCancelOrder] = useState<Order | null>(null);
 
   const filteredReservations = useMemo(() => {
     return reservations
@@ -46,6 +50,17 @@ export default function OrdersPage() {
     expired: reservations.filter((r) => r.status === 'expired').length,
   };
 
+  const handleSetReservation = async (id: string, status: Reservation['status']) => {
+    setBusyId(id);
+    try {
+      await setReservationStatus(id, status);
+    } catch {
+      // Toast handled by store
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <div>
       <PageHeader
@@ -54,11 +69,15 @@ export default function OrdersPage() {
       />
 
       <div className="flex flex-col sm:flex-row gap-2 mb-5">
-        <div className="flex rounded-lg border border-neutral-300 bg-white p-1 w-fit">
+        <div className="grid grid-cols-2 sm:inline-flex rounded-lg border border-neutral-300 bg-white p-1 w-full sm:w-fit shrink-0">
           {(['reservations', 'orders'] as Tab[]).map((t) => (
             <button
               key={t}
-              className={cn('px-4 h-8 rounded-md text-sm font-medium transition-colors', tab === t ? 'bg-brand-600 text-white' : 'text-neutral-600 hover:text-neutral-900')}
+              type="button"
+              className={cn(
+                'px-3 sm:px-4 h-8 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap truncate',
+                tab === t ? 'bg-brand-600 text-white' : 'text-neutral-600 hover:text-neutral-900',
+              )}
               onClick={() => setTab(t)}
             >
               {t === 'reservations' ? 'Reservations' : 'Confirmed orders'}
@@ -88,110 +107,154 @@ export default function OrdersPage() {
         ) : (
           <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
             {filteredReservations.map((r) => (
-              <ReservationCard key={r.id} r={r} onSet={setReservationStatus} products={products} resellers={resellers} />
+              <ReservationCard key={r.id} r={r} busy={busyId === r.id} onSet={handleSetReservation} products={products} resellers={resellers} />
             ))}
           </div>
         )
       ) : filteredOrders.length === 0 ? (
         <div className="card"><EmptyState icon={<ShoppingCart size={28} />} title="No confirmed orders" description="Orders appear here once a sale is recorded." /></div>
       ) : (
-        <div className="card overflow-x-auto">
-          <table className="w-full min-w-[720px]">
-            <thead className="bg-neutral-50">
-              <tr>
-                <th className="table-th">Order</th>
-                <th className="table-th">Product</th>
-                <th className="table-th">Reseller</th>
-                <th className="table-th">Customer</th>
-                <th className="table-th">Qty × Price</th>
-                <th className="table-th">Total</th>
-                <th className="table-th">Status</th>
-                <th className="table-th text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredOrders.map((o) => {
-                const product = products.find((p) => p.id === o.productId);
-                const reseller = resellers.find((r) => r.id === o.resellerId);
-                return (
-                  <tr key={o.id}>
-                    <td className="table-td font-medium">{o.id}</td>
-                    <td className="table-td">{product?.name ?? '—'}</td>
-                    <td className="table-td">{reseller?.name ?? '—'}</td>
-                    <td className="table-td">
-                      <p>{o.customerName}</p>
-                      <p className="text-xs text-neutral-400">{o.customerPhone}</p>
-                    </td>
-                    <td className="table-td">{o.quantity} × {formatETB(o.unitPrice)}</td>
-                    <td className="table-td font-semibold">{formatETB(o.quantity * o.unitPrice)}</td>
-                    <td className="table-td"><OrderBadge status={o.status} /></td>
-                    <td className="table-td text-right">
-                      {o.status === 'confirmed' ? (
-                        <button
-                          className="btn-danger btn-sm"
-                          onClick={() => setOrderStatus(o.id, 'cancelled')}
-                        >
-                          <X size={13} /> Cancel
-                        </button>
-                      ) : (
-                        <span className="text-xs text-neutral-400">—</span>
-                      )}
-                    </td>
+        <div className="card overflow-hidden">
+          <div className="md:hidden divide-y divide-neutral-100">
+            {filteredOrders.map((o) => {
+              const product = products.find((p) => p.id === o.productId);
+              const reseller = resellers.find((r) => r.id === o.resellerId);
+              return (
+                <ResponsiveDataCard key={o.id}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-sm truncate">{product?.name ?? '—'}</p>
+                      <p className="text-xs text-neutral-500 truncate">{o.customerName} · {o.customerPhone || 'no phone'}</p>
+                    </div>
+                    <OrderBadge status={o.status} />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
+                    <span>{reseller?.name ?? '—'} · {o.quantity} × {formatETB(o.unitPrice)}</span>
+                    <span className="font-bold text-sm text-neutral-900">{formatETB(o.quantity * o.unitPrice)}</span>
+                  </div>
+                  {o.status === 'confirmed' && (
+                    <div className="flex justify-end pt-1">
+                      <button className="btn-danger btn-sm" onClick={() => setCancelOrder(o)}>
+                        <X size={13} /> Cancel order
+                      </button>
+                    </div>
+                  )}
+                </ResponsiveDataCard>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block">
+            <ResponsiveTable>
+              <table className="w-full min-w-[720px]">
+                <thead className="bg-neutral-50">
+                  <tr>
+                    <th className="table-th">Order</th>
+                    <th className="table-th">Product</th>
+                    <th className="table-th">Reseller</th>
+                    <th className="table-th">Customer</th>
+                    <th className="table-th">Qty × Price</th>
+                    <th className="table-th">Total</th>
+                    <th className="table-th">Status</th>
+                    <th className="table-th text-right">Actions</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                </thead>
+                <tbody>
+                  {filteredOrders.map((o) => {
+                    const product = products.find((p) => p.id === o.productId);
+                    const reseller = resellers.find((r) => r.id === o.resellerId);
+                    return (
+                      <tr key={o.id}>
+                        <td className="table-td font-medium">{o.id}</td>
+                        <td className="table-td">{product?.name ?? '—'}</td>
+                        <td className="table-td">{reseller?.name ?? '—'}</td>
+                        <td className="table-td">
+                          <p>{o.customerName}</p>
+                          <p className="text-xs text-neutral-400">{o.customerPhone}</p>
+                        </td>
+                        <td className="table-td">{o.quantity} × {formatETB(o.unitPrice)}</td>
+                        <td className="table-td font-semibold">{formatETB(o.quantity * o.unitPrice)}</td>
+                        <td className="table-td"><OrderBadge status={o.status} /></td>
+                        <td className="table-td text-right">
+                          {o.status === 'confirmed' ? (
+                            <button className="btn-danger btn-sm" onClick={() => setCancelOrder(o)}>
+                              <X size={13} /> Cancel
+                            </button>
+                          ) : (
+                            <span className="text-xs text-neutral-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </ResponsiveTable>
+          </div>
         </div>
       )}
+
+      <ConfirmDeleteDialog
+        open={!!cancelOrder}
+        onClose={() => setCancelOrder(null)}
+        title="Cancel order"
+        description={`Cancel order for ${cancelOrder?.customerName ?? 'this customer'} (${cancelOrder ? formatETB(cancelOrder.quantity * cancelOrder.unitPrice) : ''})? Historical records stay preserved and stock is safely restored.`}
+        confirmLabel="Cancel order"
+        onConfirm={async () => {
+          if (cancelOrder) await setOrderStatus(cancelOrder.id, 'cancelled');
+        }}
+      />
     </div>
   );
 }
 
 function ReservationCard({
   r,
+  busy,
   onSet,
   products,
   resellers,
 }: {
   r: Reservation;
+  busy: boolean;
   onSet: (id: string, status: Reservation['status']) => void;
   products: ReturnType<typeof useStore>['products'];
   resellers: ReturnType<typeof useStore>['resellers'];
 }) {
   const product = products.find((p) => p.id === r.productId);
   const reseller = resellers.find((x) => x.id === r.resellerId);
+  const thumb = product ? primaryPhotoOf(product) : undefined;
   return (
     <div className="card p-4 flex flex-col">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex gap-3 min-w-0">
-          {product?.photos[0] ? (
-            <img src={product.photos[0].url} alt="" className="w-11 h-11 rounded-lg object-cover border border-neutral-200 shrink-0" />
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex gap-3 min-w-0 flex-1">
+          {thumb ? (
+            <img src={thumb.url} alt="" className="w-11 h-11 rounded-lg object-cover border border-neutral-200 shrink-0" />
           ) : (
             <div className="w-11 h-11 rounded-lg bg-neutral-100 shrink-0" />
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold truncate">{product?.name ?? 'Unknown product'}</p>
-            <p className="text-xs text-neutral-500">{r.quantity} unit{r.quantity > 1 ? 's' : ''} · {reseller?.name}</p>
+            <p className="text-xs text-neutral-500 truncate">{r.quantity} unit{r.quantity > 1 ? 's' : ''} · {reseller?.name}</p>
           </div>
         </div>
-        <ReservationBadge status={r.status} />
+        <div className="shrink-0"><ReservationBadge status={r.status} /></div>
       </div>
       <div className="mt-3 text-sm">
-        <p className="font-medium">{r.customerName}</p>
+        <p className="font-medium break-words">{r.customerName}</p>
         <p className="text-xs text-neutral-500">{r.customerPhone}</p>
-        {r.note && <p className="text-xs text-neutral-500 mt-1.5 italic">“{r.note}”</p>}
+        {r.note && <p className="text-xs text-neutral-500 mt-1.5 italic break-words">“{r.note}”</p>}
       </div>
-      <div className="mt-3 pt-3 border-t border-neutral-100 flex items-center justify-between text-xs text-neutral-400">
+      <div className="mt-3 pt-3 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-1 text-xs text-neutral-400">
         <span>Requested {relativeTime(r.createdAt)}</span>
         <span>Expires {formatDateTime(r.expiresAt)}</span>
       </div>
       {r.status === 'pending' && (
         <div className="mt-3 flex gap-2">
-          <button className="btn-primary btn-sm flex-1" onClick={() => onSet(r.id, 'approved')}>
+          <button className="btn-primary btn-sm flex-1" disabled={busy} onClick={() => onSet(r.id, 'approved')}>
             <Check size={14} /> Approve
           </button>
-          <button className="btn-danger btn-sm flex-1" onClick={() => onSet(r.id, 'rejected')}>
+          <button className="btn-danger btn-sm flex-1" disabled={busy} onClick={() => onSet(r.id, 'rejected')}>
             <X size={14} /> Reject
           </button>
         </div>

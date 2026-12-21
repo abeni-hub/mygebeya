@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Phone, MapPin, CalendarDays, Wallet, Gift, Send } from 'lucide-react';
 import { useStore, resellerEarningsOf } from '@/lib/store';
 import { PageHeader, SectionCard, StatCard } from '@/components/ui';
 import { Badge } from '@/components/Badges';
+import { ConfirmDeleteDialog } from '@/components/Dialog';
+import { formatTelegramHandle } from '@/lib/api';
 import { formatDate, formatETB, initials } from '@/lib/format';
 
 export default function ProfilePage() {
@@ -16,6 +18,7 @@ export default function ProfilePage() {
     toggleTelegramNotifications,
     unlinkTelegram,
   } = useStore();
+  const [unlinkOpen, setUnlinkOpen] = useState(false);
   const me = resellers.find((r) => r.id === currentResellerId);
   if (!me) return null;
   const mySales = sales.filter((s) => s.resellerId === currentResellerId && s.status === 'completed');
@@ -27,20 +30,23 @@ export default function ProfilePage() {
     <div>
       <PageHeader title="Profile" description="Your reseller account with the shop." />
 
-      <div className="card p-6 flex flex-col sm:flex-row items-start sm:items-center gap-5 mb-6">
-        <span className="w-16 h-16 rounded-2xl bg-brand-600 text-white grid place-items-center text-xl font-bold">{initials(me.name)}</span>
-        <div className="flex-1">
-          <h2 className="text-lg font-bold">{me.name}</h2>
+      <div className="card p-4 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5 mb-6">
+        <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-brand-600 text-white grid place-items-center text-xl font-bold shrink-0">{initials(me.name)}</span>
+        <div className="flex-1 min-w-0">
+          <h2 className="text-lg font-bold break-words">{me.name}</h2>
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-neutral-600">
-            <span className="flex items-center gap-1.5"><Phone size={14} className="text-neutral-400" /> {me.phone}</span>
-            {me.town && <span className="flex items-center gap-1.5"><MapPin size={14} className="text-neutral-400" /> {me.town}</span>}
-            <span className="flex items-center gap-1.5"><CalendarDays size={14} className="text-neutral-400" /> Joined {formatDate(me.joinedAt)}</span>
+            <span className="flex items-center gap-1.5"><Phone size={14} className="text-neutral-400 shrink-0" /> {me.phone}</span>
+            {me.telegramUsername && (
+              <span className="flex items-center gap-1.5"><Send size={14} className="text-neutral-400 shrink-0" /> {formatTelegramHandle(me.telegramUsername)}</span>
+            )}
+            {me.town && <span className="flex items-center gap-1.5"><MapPin size={14} className="text-neutral-400 shrink-0" /> {me.town}</span>}
+            <span className="flex items-center gap-1.5"><CalendarDays size={14} className="text-neutral-400 shrink-0" /> Joined {formatDate(me.joinedAt)}</span>
           </div>
         </div>
-        {me.status === 'active' ? <Badge tone="green">Active reseller</Badge> : <Badge tone="gray">Inactive</Badge>}
+        {me.status === 'active' ? <Badge tone="green">Active reseller</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
       </div>
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <StatCard label="Completed sales" value={mySales.length} />
         <StatCard label="Total earnings" value={formatETB(earnings)} tone="good" />
         <StatCard label="Current points" value={points} tone="good" />
@@ -60,23 +66,23 @@ export default function ProfilePage() {
         <SectionCard title="Telegram Mini App" description="Manage your linked Telegram identity and bot alerts.">
           {tg?.linked ? (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-neutral-700 flex items-center gap-2">
-                  <Send size={15} className="text-brand-600" />
-                  {tg.username ? `@${tg.username}` : 'Telegram account linked'}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm text-neutral-700 flex items-center gap-2 min-w-0">
+                  <Send size={15} className="text-brand-600 shrink-0" />
+                  <span className="truncate">{tg.username ? `@${tg.username}` : 'Telegram account linked'}</span>
                 </span>
                 <Badge tone="green">Linked</Badge>
               </div>
-              <label className="flex items-center justify-between rounded-lg border border-neutral-200 px-3.5 py-3 text-sm cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3.5 py-3 text-sm cursor-pointer">
                 <span>Receive Telegram bot notifications</span>
                 <input
                   type="checkbox"
-                  className="accent-brand-600 w-4 h-4"
+                  className="accent-brand-600 w-4 h-4 shrink-0"
                   checked={tg.notifications_enabled}
                   onChange={(e) => void toggleTelegramNotifications(e.target.checked)}
                 />
               </label>
-              <button className="btn-danger btn-sm" onClick={() => void unlinkTelegram()}>
+              <button className="btn-danger btn-sm" onClick={() => setUnlinkOpen(true)}>
                 Unlink Telegram account
               </button>
             </div>
@@ -87,6 +93,17 @@ export default function ProfilePage() {
           )}
         </SectionCard>
       </div>
+
+      <ConfirmDeleteDialog
+        open={unlinkOpen}
+        onClose={() => setUnlinkOpen(false)}
+        title="Unlink Telegram account"
+        description="Unlink Telegram from your account? Automatic one-tap login inside Telegram and bot alerts will stop until you sign in and link again."
+        confirmLabel="Unlink Telegram"
+        onConfirm={async () => {
+          await unlinkTelegram();
+        }}
+      />
     </div>
   );
 }

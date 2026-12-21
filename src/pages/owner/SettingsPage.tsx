@@ -7,12 +7,25 @@ import type { AppSettings as SettingsData } from '@/types';
 export default function SettingsPage() {
   const { settings, updateSettings } = useStore();
   const [form, setForm] = useState<SettingsData>(settings);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setForm(settings);
   }, [settings]);
 
   const set = <K extends keyof SettingsData>(k: K, v: SettingsData[K]) => setForm({ ...form, [k]: v });
+
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await updateSettings(form);
+    } catch {
+      // Toast handled by store
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div>
@@ -100,8 +113,8 @@ export default function SettingsPage() {
       </div>
 
       <div className="mt-5 flex justify-end">
-        <button className="btn-primary" onClick={() => updateSettings(form)}>
-          <Save size={16} /> Save settings
+        <button className="btn-primary w-full sm:w-auto" disabled={saving} onClick={() => void save()}>
+          <Save size={16} /> {saving ? 'Saving...' : 'Save settings'}
         </button>
       </div>
     </div>

@@ -1,14 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { CalendarCheck, CheckCircle2, Wallet } from 'lucide-react';
 import { useStore, settlementLineFor, resellerEarningsOf } from '@/lib/store';
-import { PageHeader, SectionCard, EmptyState, StatCard, Select } from '@/components/ui';
-import { Field } from '@/components/Dialog';
+import { PageHeader, SectionCard, EmptyState, StatCard, Select, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { SettlementBadge } from '@/components/Badges';
-import { Dialog } from '@/components/Dialog';
+import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { formatETB, formatDate, weekKeyOf, weekRange } from '@/lib/format';
 import type { Settlement } from '@/types';
 
-// Recent Monday-based weeks to pick from.
 function recentWeeks(count = 8): string[] {
   const keys: string[] = [];
   const d = new Date();
@@ -20,11 +18,13 @@ function recentWeeks(count = 8): string[] {
 }
 
 export default function SettlementsPage() {
-  const { settlements, resellers, sales, adjustments, pointsLedger, createSettlement, approveSettlement, recordPayment } = useStore();
+  const { settlements, resellers, products, sales, adjustments, pointsLedger, createSettlement, approveSettlement, recordPayment } = useStore();
   const [selectedWeek, setSelectedWeek] = useState(() => weekKeyOf(new Date()));
   const [payTarget, setPayTarget] = useState<{ line: ReturnType<typeof settlementLineFor>; settlement: Settlement } | null>(null);
   const [payAmount, setPayAmount] = useState(0);
   const [payNote, setPayNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [approveTarget, setApproveTarget] = useState<Settlement | null>(null);
 
   const weeks = recentWeeks();
   const settlement = settlements.find((s) => s.weekKey === selectedWeek) ?? null;
@@ -50,11 +50,18 @@ export default function SettlementsPage() {
     setPayTarget({ line, settlement });
   };
 
-  const submitPay = () => {
-    if (!payTarget) return;
-    const due = payTarget.line.resellerEarnings + payTarget.line.adjustmentsTotal - paidFor(payTarget.settlement, payTarget.line.resellerId);
-    recordPayment(payTarget.settlement.id, payTarget.line.resellerId, payAmount, payAmount >= due ? 'full' : 'partial', payNote);
-    setPayTarget(null);
+  const submitPay = async () => {
+    if (!payTarget || saving) return;
+    setSaving(true);
+    try {
+      const due = payTarget.line.resellerEarnings + payTarget.line.adjustmentsTotal - paidFor(payTarget.settlement, payTarget.line.resellerId);
+      await recordPayment(payTarget.settlement.id, payTarget.line.resellerId, payAmount, payAmount >= due ? 'full' : 'partial', payNote);
+      setPayTarget(null);
+    } catch {
+      // Toast handled by store
+    } finally {
+      setSaving(false);
+    }
   };
 
   const weekSales = sales.filter((s) => s.weekKey === selectedWeek && s.status === 'completed');
@@ -66,21 +73,22 @@ export default function SettlementsPage() {
         description="Review the week's sales per reseller, approve the totals, and record payments."
         actions={
           <Select
+            className="w-full sm:w-auto"
             value={selectedWeek}
             onChange={setSelectedWeek}
             ariaLabel="Select settlement period"
             options={weeks.map((w) => {
               const r = weekRange(w);
-              return { value: w, label: `${w}  (${formatDate(r.start)} – ${formatDate(r.end)})` };
+              return { value: w, label: `${w} (${formatDate(r.start)} – ${formatDate(r.end)})` };
             })}
           />
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <StatCard label="Period" value={`${formatDate(range.start)} – ${formatDate(range.end)}`} sub={selectedWeek} icon={<CalendarCheck size={18} />} />
         <StatCard label="Completed sales" value={weekSales.length} sub={`${weekSales.reduce((s, x) => s + x.quantity, 0)} units`} icon={<CheckCircle2 size={18} />} />
-        <StatCard label="Wholesale due to you" value={formatETB(weekSales.reduce((s, x) => s + x.wholesalePrice * x.quantity, 0))} icon={<Wallet size={18} />} />
+        <StatCard label="Wholesale due" value={formatETB(weekSales.reduce((s, x) => s + x.wholesalePrice * x.quantity, 0))} icon={<Wallet size={18} />} />
         <StatCard
           label="Status"
           value={settlement ? settlement.status.replace('-', ' ') : 'Not generated'}
@@ -90,16 +98,23 @@ export default function SettlementsPage() {
       </div>
 
       {!settlement ? (
-        <SectionCard title="Reseller totals" description="Preview from live sales data, then generate the settlement.">
+        <SectionCard title="Reseller totals" description="Preview from live sales data, then generate the settlement." bodyClassName="p-0">
           <ResellerLines
             lines={previewLines}
             payments={[]}
             mode="preview"
             onPay={() => {}}
           />
-          <div className="mt-4 flex justify-end">
-            <button className="btn-primary" onClick={() => createSettlement(selectedWeek)}>
-              <CalendarCheck size={16} /> Generate draft settlement
+          <div className="p-4 sm:p-5 border-t border-neutral-100 flex justify-end">
+            <button
+              className="btn-primary w-full sm:w-auto"
+              disabled={saving || previewLines.length === 0}
+              onClick={async () => {
+                setSaving(true);
+                try { await createSettlement(selectedWeek); } catch { /* toast handled by store */ } finally { setSaving(false); }
+              }}
+            >
+              <CalendarCheck size={16} /> {saving ? 'Generating...' : 'Generate draft settlement'}
             </button>
           </div>
         </SectionCard>
@@ -117,20 +132,20 @@ export default function SettlementsPage() {
             onPay={(line) => openPay(line)}
           />
           {settlement.status === 'draft' && (
-            <div className="px-5 py-4 border-t border-neutral-100 flex justify-end">
-              <button className="btn-primary" onClick={() => approveSettlement(settlement.id)}>
+            <div className="px-4 sm:px-5 py-4 border-t border-neutral-100 flex justify-end">
+              <button className="btn-primary w-full sm:w-auto" onClick={() => setApproveTarget(settlement)}>
                 <CheckCircle2 size={16} /> Approve settlement
               </button>
             </div>
           )}
           {settlement.payments.length > 0 && (
-            <div className="px-5 py-4 border-t border-neutral-100">
+            <div className="px-4 sm:px-5 py-4 border-t border-neutral-100">
               <h3 className="text-sm font-semibold mb-2">Payment history</h3>
               <ul className="space-y-1.5 text-sm">
                 {settlement.payments.map((p) => (
-                  <li key={p.id} className="flex justify-between text-neutral-600">
-                    <span>{resellers.find((r) => r.id === p.resellerId)?.name} · {formatDate(p.paidAt)} {p.note && `· ${p.note}`}</span>
-                    <span className="font-semibold text-neutral-800">{formatETB(p.amount)}</span>
+                  <li key={p.id} className="flex flex-wrap justify-between gap-2 text-neutral-600">
+                    <span className="min-w-0 break-words">{resellers.find((r) => r.id === p.resellerId)?.name} · {formatDate(p.paidAt)} {p.note && `· ${p.note}`}</span>
+                    <span className="font-semibold text-neutral-800 shrink-0">{formatETB(p.amount)}</span>
                   </li>
                 ))}
               </ul>
@@ -141,36 +156,68 @@ export default function SettlementsPage() {
 
       {weekSales.length > 0 && (
         <SectionCard title="Completed sales in this period" bodyClassName="p-0" className="mt-5">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px]">
-              <thead className="bg-neutral-50">
-                <tr>
-                  <th className="table-th">Sale</th>
-                  <th className="table-th">Reseller</th>
-                  <th className="table-th">Product</th>
-                  <th className="table-th">Qty</th>
-                  <th className="table-th">Total</th>
-                  <th className="table-th">Reseller earns</th>
-                </tr>
-              </thead>
-              <tbody>
-                {weekSales.map((s) => (
-                  <tr key={s.id}>
-                    <td className="table-td font-medium">{s.id}</td>
-                    <td className="table-td">{resellers.find((r) => r.id === s.resellerId)?.name}</td>
-                    <td className="table-td">{s.productId}</td>
-                    <td className="table-td">{s.quantity}</td>
-                    <td className="table-td font-semibold">{formatETB(s.unitPrice * s.quantity)}</td>
-                    <td className="table-td">{formatETB(resellerEarningsOf(s))}</td>
+          <div className="md:hidden divide-y divide-neutral-100">
+            {weekSales.map((s) => (
+              <ResponsiveDataCard key={s.id}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-medium text-sm truncate">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</p>
+                    <p className="text-xs text-neutral-500">{resellers.find((r) => r.id === s.resellerId)?.name ?? '—'} · Qty {s.quantity}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-semibold text-sm">{formatETB(s.unitPrice * s.quantity)}</p>
+                    <p className="text-xs text-neutral-500">Earns {formatETB(resellerEarningsOf(s))}</p>
+                  </div>
+                </div>
+              </ResponsiveDataCard>
+            ))}
+          </div>
+
+          <div className="hidden md:block">
+            <ResponsiveTable>
+              <table className="w-full min-w-[680px]">
+                <thead className="bg-neutral-50">
+                  <tr>
+                    <th className="table-th">Sale</th>
+                    <th className="table-th">Reseller</th>
+                    <th className="table-th">Product</th>
+                    <th className="table-th">Qty</th>
+                    <th className="table-th">Total</th>
+                    <th className="table-th">Reseller earns</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {weekSales.map((s) => (
+                    <tr key={s.id}>
+                      <td className="table-td font-medium">{s.id}</td>
+                      <td className="table-td">{resellers.find((r) => r.id === s.resellerId)?.name}</td>
+                      <td className="table-td">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</td>
+                      <td className="table-td">{s.quantity}</td>
+                      <td className="table-td font-semibold">{formatETB(s.unitPrice * s.quantity)}</td>
+                      <td className="table-td">{formatETB(resellerEarningsOf(s))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ResponsiveTable>
           </div>
         </SectionCard>
       )}
 
-      <Dialog open={!!payTarget} onClose={() => setPayTarget(null)} title="Record payment" description={`Paying ${resellers.find((r) => r.id === payTarget?.line.resellerId)?.name}.`}>
+      <Dialog
+        open={!!payTarget}
+        onClose={() => !saving && setPayTarget(null)}
+        title="Record payment"
+        description={`Paying ${resellers.find((r) => r.id === payTarget?.line.resellerId)?.name ?? 'reseller'}.`}
+        footer={
+          <FormActions>
+            <button type="button" className="btn-secondary" disabled={saving} onClick={() => setPayTarget(null)}>Cancel</button>
+            <button type="button" className="btn-primary" disabled={saving} onClick={() => void submitPay()}>
+              <Wallet size={15} /> {saving ? 'Recording...' : 'Record payment'}
+            </button>
+          </FormActions>
+        }
+      >
         {payTarget && (
           <div className="space-y-4">
             <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 text-sm">
@@ -182,13 +229,21 @@ export default function SettlementsPage() {
               <input className="input" type="number" min={0} value={payAmount} onChange={(e) => setPayAmount(Number(e.target.value))} />
             </Field>
             <Field label="Note (optional)"><input className="input" value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="e.g. Paid via telebirr" /></Field>
-            <div className="flex justify-end gap-2">
-              <button className="btn-secondary" onClick={() => setPayTarget(null)}>Cancel</button>
-              <button className="btn-primary" onClick={submitPay}><Wallet size={15} /> Record payment</button>
-            </div>
           </div>
         )}
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={!!approveTarget}
+        onClose={() => setApproveTarget(null)}
+        title="Approve weekly settlement"
+        description={`Approve settlement ${approveTarget?.weekKey ?? ''}? Totals are locked in and payouts can be recorded afterward.`}
+        confirmLabel="Approve settlement"
+        tone="primary"
+        onConfirm={async () => {
+          if (approveTarget) await approveSettlement(approveTarget.id);
+        }}
+      />
     </div>
   );
 }
@@ -210,47 +265,84 @@ function ResellerLines({
   }
   const paidFor = (resellerId: string) => payments.filter((p) => p.resellerId === resellerId).reduce((s, p) => s + p.amount, 0);
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[760px]">
-        <thead className="bg-neutral-50">
-          <tr>
-            <th className="table-th">Reseller</th>
-            <th className="table-th">Sales</th>
-            <th className="table-th">Wholesale due to owner</th>
-            <th className="table-th">Reseller earnings</th>
-            <th className="table-th">Adjustments</th>
-            <th className="table-th">Points</th>
-            {mode !== 'preview' && <th className="table-th">Paid</th>}
-            <th className="table-th text-right">{mode === 'draft' ? '' : 'Actions'}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {lines.map((l) => {
-            const r = resellers.find((x) => x.id === l.resellerId);
-            const paid = paidFor(l.resellerId);
-            const due = l.resellerEarnings + l.adjustmentsTotal - paid;
-            return (
-              <tr key={l.resellerId}>
-                <td className="table-td font-medium">{r?.name ?? l.resellerId}</td>
-                <td className="table-td">{l.salesCount}</td>
-                <td className="table-td font-semibold">{formatETB(l.salesTotal)}</td>
-                <td className="table-td font-semibold">{formatETB(l.resellerEarnings)}</td>
-                <td className="table-td">{l.adjustmentsTotal === 0 ? '—' : formatETB(l.adjustmentsTotal)}</td>
-                <td className="table-td">{l.pointsEarned}</td>
-                {mode !== 'preview' && <td className="table-td">{formatETB(paid)}{due > 0 && <span className="text-amber-600 text-xs"> · {formatETB(due)} left</span>}</td>}
-                <td className="table-td text-right">
+    <>
+      <div className="md:hidden divide-y divide-neutral-100">
+        {lines.map((l) => {
+          const r = resellers.find((x) => x.id === l.resellerId);
+          const paid = paidFor(l.resellerId);
+          const due = l.resellerEarnings + l.adjustmentsTotal - paid;
+          return (
+            <ResponsiveDataCard key={l.resellerId}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm truncate">{r?.name ?? l.resellerId}</p>
+                  <p className="text-xs text-neutral-500">{l.salesCount} sales · {l.pointsEarned} pts</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-bold text-sm">{formatETB(l.resellerEarnings)}</p>
+                  <p className="text-[11px] text-neutral-400">Wholesale {formatETB(l.salesTotal)}</p>
+                </div>
+              </div>
+              {mode !== 'preview' && (
+                <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                  <span className="text-neutral-600">
+                    Paid {formatETB(paid)}{due > 0 && <span className="text-amber-600"> · {formatETB(due)} left</span>}
+                  </span>
                   {mode === 'live' && due > 0 && (
-                    <button className="btn-secondary btn-sm" onClick={() => onPay(l)}><Wallet size={13} /> Record payment</button>
+                    <button className="btn-secondary btn-sm" onClick={() => onPay(l)}><Wallet size={13} /> Pay</button>
                   )}
-                  {mode === 'draft' && <span className="text-xs text-neutral-400">Approve to pay</span>}
-                  {mode === 'live' && due <= 0 && <span className="text-xs text-emerald-600 font-medium">Settled</span>}
-                  {mode === 'preview' && <span className="text-xs text-neutral-400">—</span>}
-                </td>
+                  {mode === 'live' && due <= 0 && <span className="text-emerald-600 font-medium">Settled</span>}
+                </div>
+              )}
+            </ResponsiveDataCard>
+          );
+        })}
+      </div>
+
+      <div className="hidden md:block">
+        <ResponsiveTable>
+          <table className="w-full min-w-[760px]">
+            <thead className="bg-neutral-50">
+              <tr>
+                <th className="table-th">Reseller</th>
+                <th className="table-th">Sales</th>
+                <th className="table-th">Wholesale due to owner</th>
+                <th className="table-th">Reseller earnings</th>
+                <th className="table-th">Adjustments</th>
+                <th className="table-th">Points</th>
+                {mode !== 'preview' && <th className="table-th">Paid</th>}
+                <th className="table-th text-right">{mode === 'draft' ? '' : 'Actions'}</th>
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+            </thead>
+            <tbody>
+              {lines.map((l) => {
+                const r = resellers.find((x) => x.id === l.resellerId);
+                const paid = paidFor(l.resellerId);
+                const due = l.resellerEarnings + l.adjustmentsTotal - paid;
+                return (
+                  <tr key={l.resellerId}>
+                    <td className="table-td font-medium">{r?.name ?? l.resellerId}</td>
+                    <td className="table-td">{l.salesCount}</td>
+                    <td className="table-td font-semibold">{formatETB(l.salesTotal)}</td>
+                    <td className="table-td font-semibold">{formatETB(l.resellerEarnings)}</td>
+                    <td className="table-td">{l.adjustmentsTotal === 0 ? '—' : formatETB(l.adjustmentsTotal)}</td>
+                    <td className="table-td">{l.pointsEarned}</td>
+                    {mode !== 'preview' && <td className="table-td">{formatETB(paid)}{due > 0 && <span className="text-amber-600 text-xs"> · {formatETB(due)} left</span>}</td>}
+                    <td className="table-td text-right">
+                      {mode === 'live' && due > 0 && (
+                        <button className="btn-secondary btn-sm" onClick={() => onPay(l)}><Wallet size={13} /> Record payment</button>
+                      )}
+                      {mode === 'draft' && <span className="text-xs text-neutral-400">Approve to pay</span>}
+                      {mode === 'live' && due <= 0 && <span className="text-xs text-emerald-600 font-medium">Settled</span>}
+                      {mode === 'preview' && <span className="text-xs text-neutral-400">—</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </ResponsiveTable>
+      </div>
+    </>
   );
 }

@@ -281,9 +281,9 @@ export async function unlinkTelegramAccount(): Promise<void> {
   await apiRequest('/auth/telegram/unlink/', { method: 'POST', body: JSON.stringify({}) });
 }
 
-export async function uploadProductPhoto(productId: string, photo: ProductPhoto, index: number): Promise<void> {
+export async function uploadProductPhoto(productId: string, photo: ProductPhoto, index: number): Promise<string> {
   if (!photo.file) {
-    await apiRequest('/product-images/', {
+    const created = await apiRequest<{ id: string }>('/product-images/', {
       method: 'POST',
       body: JSON.stringify({
         product: productId,
@@ -294,7 +294,7 @@ export async function uploadProductPhoto(productId: string, photo: ProductPhoto,
         is_primary: index === 0 || Boolean(photo.isMain),
       }),
     });
-    return;
+    return created.id;
   }
   const file = photo.file;
   const mimeType = file.type || 'image/jpeg';
@@ -335,6 +335,22 @@ export async function uploadProductPhoto(productId: string, photo: ProductPhoto,
       body: form,
     });
   }
+  return presign.id;
+}
+
+export async function reorderProductImages(productId: string, imageIds: string[]): Promise<void> {
+  if (imageIds.length === 0) return;
+  await apiRequest('/product-images/reorder/', {
+    method: 'POST',
+    body: JSON.stringify({ product: productId, image_ids: imageIds }),
+  });
+}
+
+export async function setPrimaryProductImage(imageId: string): Promise<void> {
+  await apiRequest(`/product-images/${imageId}/set-primary/`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
 }
 
 export async function logoutSession(): Promise<void> {

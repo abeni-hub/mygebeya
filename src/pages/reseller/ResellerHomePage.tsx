@@ -4,6 +4,7 @@ import { useStore, resellerEarningsOf } from '@/lib/store';
 import { PageHeader, StatCard, SectionCard, EmptyState } from '@/components/ui';
 import { ReservationBadge, DeliveryStatusBadge } from '@/components/Badges';
 import { formatETB, formatNumber, relativeTime, weekKeyOf, weekRange, formatDate } from '@/lib/format';
+import { primaryPhotoOf } from '@/lib/product';
 import { ProductSaleDialog } from './RecordSale';
 import type { Product } from '@/types';
 
@@ -43,7 +44,7 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <StatCard label="Products available" value={available.length} sub="Ready to sell now" icon={<PackageCheck size={18} />} />
         <StatCard label="My sales" value={mySales.length} sub={`${mySales.reduce((s, x) => s + x.quantity, 0)} units total`} icon={<Receipt size={18} />} />
         <StatCard label="Pending orders" value={pending.length} sub="Reservations awaiting approval" icon={<Clock size={18} />} tone={pending.length ? 'warn' : 'default'} />
@@ -75,14 +76,15 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
             <ul className="divide-y divide-neutral-100 max-h-[320px] overflow-y-auto">
               {mySales.slice(0, 6).map((s) => {
                 const product = products.find((p) => p.id === s.productId);
+                const thumb = product ? primaryPhotoOf(product) : undefined;
                 return (
-                  <li key={s.id} className="flex items-center gap-3 px-5 py-3">
-                    {product?.photos[0] && <img src={product.photos[0].url} alt="" className="w-10 h-10 rounded-lg object-cover border border-neutral-200" />}
+                  <li key={s.id} className="flex flex-wrap sm:flex-nowrap items-center gap-3 px-4 sm:px-5 py-3">
+                    {thumb && <img src={thumb.url} alt="" className="w-10 h-10 rounded-lg object-cover border border-neutral-200 shrink-0" />}
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium truncate">{product?.name ?? s.productId} ×{s.quantity}</p>
                       <p className="text-xs text-neutral-500">{s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)}</p>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right shrink-0 ml-auto">
                       <p className="text-sm font-semibold">{formatETB(resellerEarningsOf(s))}</p>
                       <DeliveryStatusBadge status={s.deliveryStatus} />
                     </div>
@@ -100,8 +102,8 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
         ) : (
           <ul className="divide-y divide-neutral-100">
             {myReservations.slice(0, 5).map((r) => (
-              <li key={r.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
+              <li key={r.id} className="px-4 sm:px-5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium truncate">{products.find((p) => p.id === r.productId)?.name ?? r.productId} · {r.quantity} unit{r.quantity > 1 ? 's' : ''}</p>
                   <p className="text-xs text-neutral-500">{r.customerName} · {relativeTime(r.createdAt)}</p>
                 </div>

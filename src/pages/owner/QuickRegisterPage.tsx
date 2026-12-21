@@ -1,20 +1,13 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, Package, Plus, RotateCcw, Save, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Package, Plus, RotateCcw, Save } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, SectionCard } from '@/components/ui';
 import { Field } from '@/components/Dialog';
-import { cn, formatETB, uid } from '@/lib/format';
+import { ImageUploadGallery } from '@/components/ImageUploadGallery';
+import { formatETB, uid } from '@/lib/format';
 import { findSimilarProducts, generateProductCode, productTitle } from '@/lib/product';
 import { SAMPLE_PHOTOS } from './ProductForm';
-import { PHOTO_ANGLES, type PhotoAngle, type Product, type ProductCategory } from '@/types';
-
-interface DraftPhoto {
-  id: string;
-  url: string;
-  alt: string;
-  angle: PhotoAngle;
-  file?: File;
-}
+import type { Product, ProductCategory, ProductPhoto } from '@/types';
 
 const BLANK = {
   name: '',
@@ -30,7 +23,7 @@ export default function QuickRegisterPage() {
   const { products, branches, currentBranchId, role, settings, saveProduct, pushToast } = useStore();
 
   const [form, setForm] = useState({ ...BLANK });
-  const [photos, setPhotos] = useState<DraftPhoto[]>([]);
+  const [photos, setPhotos] = useState<ProductPhoto[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Product | null>(null);
@@ -53,30 +46,6 @@ export default function QuickRegisterPage() {
 
   const set = <K extends keyof typeof BLANK>(key: K, value: (typeof BLANK)[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-  const addFiles = (files: FileList | null) => {
-    if (!files) return;
-    setPhotos((prev) => [
-      ...prev,
-      ...Array.from(files).map((file, idx) => ({
-        id: uid('PH'),
-        url: URL.createObjectURL(file),
-        alt: file.name,
-        angle: (prev.length === 0 && idx === 0 ? 'Front' : 'Other') as PhotoAngle,
-        file,
-      })),
-    ]);
-  };
-
-  const addPhoto = (url: string, alt: string) => {
-    if (photos.some((p) => p.url === url)) return;
-    setPhotos((prev) => [...prev, { id: uid('PH'), url, alt, angle: prev.length === 0 ? 'Front' : 'Other' }]);
-  };
-
-  const removePhoto = (id: string) => setPhotos((prev) => prev.filter((p) => p.id !== id));
-
-  const setAngle = (id: string, angle: PhotoAngle) =>
-    setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, angle } : p)));
-
   const reset = () => {
     setForm({ ...BLANK });
     setPhotos([]);
@@ -84,6 +53,7 @@ export default function QuickRegisterPage() {
   };
 
   const save = async () => {
+    if (saving) return;
     if (!form.name.trim()) return setError('Give the product a name — even a short one works.');
     if (form.price <= 0) return setError('Enter the selling price (must be greater than zero).');
     if (photos.length === 0) return setError('Add at least one photo — take or pick a picture of the item.');
@@ -101,7 +71,7 @@ export default function QuickRegisterPage() {
       code: generateProductCode(brand),
       description: form.description.trim() || 'Registered quickly at the branch. Details can be completed later.',
       category: form.category,
-      photos: photos.map((p) => ({ id: p.id, url: p.url, alt: p.alt, angle: p.angle, isMain: p.angle === 'Front', file: p.file })),
+      photos,
       wholesalePrice: Number(form.price),
       points: Number(form.points) || 0,
       quantity,
@@ -128,15 +98,15 @@ export default function QuickRegisterPage() {
   if (saved) {
     return (
       <div className="max-w-xl mx-auto">
-        <div className="card p-8 text-center animate-fade-up">
+        <div className="card p-6 sm:p-8 text-center animate-fade-up">
           <div className="w-14 h-14 rounded-full bg-brand-50 text-brand-700 grid place-items-center mx-auto">
             <CheckCircle2 size={28} />
           </div>
           <h2 className="mt-4 text-xl font-display font-bold">Product registered</h2>
-          <p className="text-sm text-neutral-500 mt-1">
+          <p className="text-sm text-neutral-500 mt-1 break-words">
             {productTitle(saved)} · <span className="font-mono">{saved.code}</span>
           </p>
-          <div className="mt-4 grid grid-cols-3 gap-2 text-sm">
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
             <div className="rounded-lg bg-neutral-50 border border-neutral-100 py-2.5">
               <p className="font-semibold">{formatETB(saved.wholesalePrice)}</p>
               <p className="text-[11px] text-neutral-400">price</p>
@@ -164,7 +134,7 @@ export default function QuickRegisterPage() {
   }
 
   return (
-    <div className="max-w-xl mx-auto pb-24">
+    <div className="max-w-xl mx-auto pb-20 lg:pb-24">
       <PageHeader
         title="Quick register"
         description={
@@ -201,77 +171,19 @@ export default function QuickRegisterPage() {
           </div>
         </SectionCard>
 
-        <SectionCard title="Photos" description="Add a few angles — label each so resellers know what they are looking at.">
-          {photos.length > 0 && (
-            <div className="grid grid-cols-2 gap-3 mb-4">
-              {photos.map((p) => (
-                <div key={p.id} className="rounded-xl border border-neutral-200 overflow-hidden">
-                  <div className="relative">
-                    <img src={p.url} alt={p.alt} className="w-full aspect-square object-cover" />
-                    <button
-                      className="absolute top-1.5 right-1.5 bg-white/90 rounded-full p-1 text-neutral-700 hover:text-red-600 shadow"
-                      onClick={() => removePhoto(p.id)}
-                      aria-label={`Remove ${p.angle} photo`}
-                    >
-                      <X size={14} />
-                    </button>
-                    {p.angle === 'Front' && (
-                      <span className="absolute bottom-1.5 left-1.5 rounded-md bg-brand-600 text-white text-[10px] font-semibold px-1.5 py-0.5">
-                        Main photo
-                      </span>
-                    )}
-                  </div>
-                  <select
-                    className="w-full text-xs border-0 border-t border-neutral-100 py-2 px-2 bg-white focus:ring-0"
-                    value={p.angle}
-                    onChange={(e) => setAngle(p.id, e.target.value as PhotoAngle)}
-                    aria-label={`Angle for ${p.alt}`}
-                  >
-                    {PHOTO_ANGLES.map((a) => (
-                      <option key={a} value={a}>{a}</option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="rounded-lg border border-dashed border-neutral-300 p-3 space-y-3">
-            <label className="btn-primary btn-sm w-fit cursor-pointer">
-              <Camera size={14} /> Take or upload photos
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                className="hidden"
-                onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
-              />
-            </label>
-            <details>
-              <summary className="text-xs text-neutral-500 cursor-pointer select-none">
-                Or pick a sample catalog photo
-              </summary>
-              <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5 mt-2">
-                {SAMPLE_PHOTOS.map((s) => (
-                  <button
-                    key={s.url}
-                    type="button"
-                    className={cn(
-                      'aspect-square rounded-md overflow-hidden border transition',
-                      photos.some((p) => p.url === s.url) ? 'border-brand-600 ring-2 ring-brand-500 opacity-60' : 'border-neutral-200 hover:ring-2 hover:ring-brand-500',
-                    )}
-                    onClick={() => addPhoto(s.url, s.alt)}
-                    aria-label={`Add photo ${s.alt}`}
-                  >
-                    <img src={s.url} alt={s.alt} className="w-full h-full object-cover" />
-                  </button>
-                ))}
-              </div>
-            </details>
-          </div>
+        <SectionCard title="Photos" description="Select primary image, set angle, and reorder photos.">
+          <ImageUploadGallery
+            photos={photos}
+            onChange={setPhotos}
+            samplePhotos={SAMPLE_PHOTOS}
+            showAnglePicker
+            uploadLabel="Take or upload photos"
+            uploadVariant="primary"
+          />
         </SectionCard>
 
         <SectionCard title="Price & stock" description="Where is this stock, and how many units came in?">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Selling price (ETB)" hint="What resellers pay per unit.">
               <input className="input" type="number" min={0} value={form.price || ''} onChange={(e) => set('price', Number(e.target.value))} placeholder="e.g. 4500" />
             </Field>
@@ -306,8 +218,8 @@ export default function QuickRegisterPage() {
         {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
       </div>
 
-      {/* Sticky save bar — always reachable on mobile */}
-      <div className="fixed bottom-16 lg:bottom-0 inset-x-0 lg:left-64 z-20 px-4 py-3 bg-white/95 backdrop-blur border-t border-neutral-200" style={{ paddingBottom: 'calc(0.75rem + var(--tg-safe-bottom, 0px))' }}>
+      {/* Sticky save bar — sits cleanly above mobile bottom nav and Telegram safe-area */}
+      <div className="fixed bottom-[var(--mobile-nav-height)] lg:bottom-0 inset-x-0 lg:left-64 z-20 px-4 py-3 bg-white/95 backdrop-blur border-t border-neutral-200 lg:pb-[max(0.75rem,var(--tg-safe-bottom,0px))]">
         <div className="max-w-xl mx-auto flex items-center gap-3">
           <div className="min-w-0 flex-1 text-sm">
             {form.name.trim() ? (

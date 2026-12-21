@@ -3,6 +3,7 @@ import { Package, ShoppingCart } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, EmptyState } from '@/components/ui';
 import { OrderBadge, ReservationBadge, SaleStatusBadge, DeliveryStatusBadge, Badge } from '@/components/Badges';
+import { primaryPhotoOf } from '@/lib/product';
 import { cn, formatETB, relativeTime } from '@/lib/format';
 
 type Tab = 'reservations' | 'orders' | 'sales';
@@ -19,7 +20,7 @@ export default function ActivitiesPage() {
     <div>
       <PageHeader title="My Activities" description="Your reservation requests, confirmed orders and recorded sales." />
 
-      <div className="flex rounded-lg border border-neutral-300 bg-white p-1 w-fit mb-5">
+      <div className="grid grid-cols-3 sm:inline-flex rounded-lg border border-neutral-300 bg-white p-1 w-full sm:w-fit mb-5">
         {([
           ['reservations', `Reservations (${myReservations.length})`],
           ['orders', `Orders (${myOrders.length})`],
@@ -27,7 +28,11 @@ export default function ActivitiesPage() {
         ] as [Tab, string][]).map(([t, label]) => (
           <button
             key={t}
-            className={cn('px-4 h-8 rounded-md text-sm font-medium transition-colors', tab === t ? 'bg-brand-600 text-white' : 'text-neutral-600 hover:text-neutral-900')}
+            type="button"
+            className={cn(
+              'px-2 sm:px-4 h-8 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap truncate',
+              tab === t ? 'bg-brand-600 text-white' : 'text-neutral-600 hover:text-neutral-900',
+            )}
             onClick={() => setTab(t)}
           >
             {label}
@@ -42,14 +47,15 @@ export default function ActivitiesPage() {
           <div className="space-y-2">
             {myReservations.map((r) => {
               const p = products.find((x) => x.id === r.productId);
+              const thumb = p ? primaryPhotoOf(p) : undefined;
               return (
-                <div key={r.id} className="card p-4 flex items-center gap-3">
-                  {p?.photos[0] && <img src={p.photos[0].url} alt="" className="w-12 h-12 rounded-lg object-cover border border-neutral-200" />}
+                <div key={r.id} className="card p-4 flex flex-wrap sm:flex-nowrap items-center gap-3">
+                  {thumb && <img src={thumb.url} alt="" className="w-12 h-12 rounded-lg object-cover border border-neutral-200 shrink-0" />}
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold truncate">{p?.name ?? r.productId} · {r.quantity} unit{r.quantity > 1 ? 's' : ''}</p>
-                    <p className="text-xs text-neutral-500">{r.customerName || 'Customer'} · {r.customerPhone || 'no phone'} · {relativeTime(r.createdAt)}</p>
+                    <p className="text-xs text-neutral-500 break-words">{r.customerName || 'Customer'} · {r.customerPhone || 'no phone'} · {relativeTime(r.createdAt)}</p>
                   </div>
-                  <ReservationBadge status={r.status} />
+                  <div className="shrink-0 ml-auto"><ReservationBadge status={r.status} /></div>
                 </div>
               );
             })}
@@ -64,14 +70,15 @@ export default function ActivitiesPage() {
           <div className="space-y-2">
             {myOrders.map((o) => {
               const p = products.find((x) => x.id === o.productId);
+              const thumb = p ? primaryPhotoOf(p) : undefined;
               return (
-                <div key={o.id} className="card p-4 flex items-center gap-3">
-                  {p?.photos[0] && <img src={p.photos[0].url} alt="" className="w-12 h-12 rounded-lg object-cover border border-neutral-200" />}
+                <div key={o.id} className="card p-4 flex flex-wrap sm:flex-nowrap items-center gap-3">
+                  {thumb && <img src={thumb.url} alt="" className="w-12 h-12 rounded-lg object-cover border border-neutral-200 shrink-0" />}
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold truncate">{p?.name ?? o.productId} · {o.quantity} × {formatETB(o.unitPrice)}</p>
-                    <p className="text-xs text-neutral-500">{o.customerName} · {o.customerAddress || 'Pickup'} · {relativeTime(o.createdAt)}</p>
+                    <p className="text-xs text-neutral-500 break-words">{o.customerName} · {o.customerAddress || 'Pickup'} · {relativeTime(o.createdAt)}</p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0 ml-auto">
                     <p className="text-sm font-bold">{formatETB(o.quantity * o.unitPrice)}</p>
                     <OrderBadge status={o.status} />
                   </div>
@@ -89,16 +96,17 @@ export default function ActivitiesPage() {
           <div className="space-y-2">
             {mySales.map((s) => {
               const p = products.find((x) => x.id === s.productId);
+              const thumb = p ? primaryPhotoOf(p) : undefined;
               return (
-                <div key={s.id} className="card p-4 flex items-center gap-3">
-                  {p?.photos[0] && <img src={p.photos[0].url} alt="" className="w-12 h-12 rounded-lg object-cover border border-neutral-200" />}
+                <div key={s.id} className="card p-4 flex flex-wrap sm:flex-nowrap items-center gap-3">
+                  {thumb && <img src={thumb.url} alt="" className="w-12 h-12 rounded-lg object-cover border border-neutral-200 shrink-0" />}
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold truncate">{p?.name ?? s.productId} · {s.quantity} × {formatETB(s.unitPrice)}</p>
-                    <p className="text-xs text-neutral-500">{s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)} · <span className="uppercase tracking-wide">{s.deliveryMethod}</span></p>
+                    <p className="text-xs text-neutral-500 break-words">{s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)} · <span className="uppercase tracking-wide">{s.deliveryMethod}</span></p>
                   </div>
-                  <div className="text-right space-y-1">
+                  <div className="text-right space-y-1 shrink-0 ml-auto">
                     <p className="text-sm font-bold">{formatETB(s.unitPrice * s.quantity)}</p>
-                    <div className="flex gap-1 justify-end">
+                    <div className="flex flex-wrap gap-1 justify-end">
                       <SaleStatusBadge status={s.status} />
                       {s.deliveryMethod === 'delivery' && <DeliveryStatusBadge status={s.deliveryStatus} />}
                     </div>

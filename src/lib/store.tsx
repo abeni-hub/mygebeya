@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type {
@@ -54,6 +55,8 @@ import {
   getRefreshToken,
   loginWithPassword,
   logoutSession,
+  reorderProductImages,
+  setPrimaryProductImage,
   unlinkTelegramAccount,
   updateTelegramNotifications,
   uploadProductPhoto,
@@ -249,6 +252,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [initialLoading, setInitialLoading] = useState(false);
+  const loadedUserIdRef = useRef<string | null>(null);
 
   const [roleOverride, setRoleOverride] = useState<Role | null>(null);
   const [currentResellerId, setCurrentResellerId] = useState('');
@@ -267,8 +271,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const loadWorkspaceData = useCallback(async (user: ApiUser) => {
-    setInitialLoading(true);
+  const loadWorkspaceData = useCallback(async (user: ApiUser, showSkeleton = true) => {
+    if (showSkeleton) setInitialLoading(true);
     try {
       const canViewInventoryOps = user.role !== 'reseller';
       const [
@@ -359,7 +363,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Failed to load workspace data.');
     } finally {
-      setInitialLoading(false);
+      if (showSkeleton) setInitialLoading(false);
     }
   }, [pushToast]);
 
@@ -371,12 +375,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCurrentResellerId(user.id);
     }
     setAuthChecked(true);
-    await loadWorkspaceData(user);
+    const isFirstLoad = loadedUserIdRef.current !== user.id;
+    loadedUserIdRef.current = user.id;
+    await loadWorkspaceData(user, isFirstLoad);
   }, [loadWorkspaceData]);
 
   const refreshData = useCallback(async () => {
     if (currentUser) {
-      await loadWorkspaceData(currentUser);
+      await loadWorkspaceData(currentUser, false);
     }
   }, [currentUser, loadWorkspaceData]);
 
@@ -411,6 +417,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await logoutSession();
+    loadedUserIdRef.current = null;
     setSignedOut(true);
     setCurrentUser(null);
     setRoleOverride(null);
@@ -465,11 +472,46 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             await apiRequest(`/product-images/${oldPh.id}/`, { method: 'DELETE' });
           }
         }
-        const existingUrls = new Set(existing?.photos.map((ph) => ph.url) ?? []);
+        const orderedIds: string[] = [];
+        let primaryUuid: string | null = null;
         for (let idx = 0; idx < p.photos.length; idx++) {
           const ph = p.photos[idx];
-          if (ph.file || !existingUrls.has(ph.url)) {
-            await uploadProductPhoto(p.id, ph, idx);
+          let resolvedId: string;
+          if (!ph.file && isUuid(ph.id)) {
+            resolvedId = ph.id;
+            const prevPh = existing?.photos.find((oldPh) => oldPh.id === ph.id);
+            if (prevPh && ph.angle && prevPh.angle !== ph.angle) {
+              await apiRequest(`/product-images/${ph.id}/`, {
+                method: 'PATCH',
+                body: JSON.stringify({ angle: ph.angle }),
+              });
+            }
+          } else {
+            resolvedId = await uploadProductPhoto(p.id, ph, idx);
+          }
+          orderedIds.push(resolvedId);
+          if (ph.isMain) primaryUuid = resolvedId;
+        }
+        if (orderedIds.length > 0) {
+          await reorderProductImages(p.id, orderedIds);
+          await setPrimaryProductImage(primaryUuid ?? orderedIds[0]);
+        }
+        if (p.stockMode === 'exact' && p.branchStock.length > 0) {
+          for (const bs of p.branchStock) {
+            const prevQty = existing?.branchStock.find((x) => x.branchId === bs.branchId)?.quantity ?? 0;
+            const delta = bs.quantity - prevQty;
+            if (delta !== 0) {
+              await apiRequest('/stock-movements/adjust/', {
+                method: 'POST',
+                body: JSON.stringify({
+                  product: p.id,
+                  branch: bs.branchId,
+                  delta,
+                  kind: 'adjustment',
+                  note: 'Product edit stock adjustment',
+                }),
+              });
+            }
           }
         }
       } else {
@@ -493,8 +535,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             note: 'Initial stock',
           }),
         });
+        const uploadedIds: string[] = [];
+        let primaryUuid: string | null = null;
         for (let idx = 0; idx < p.photos.length; idx++) {
-          await uploadProductPhoto(created.id, p.photos[idx], idx);
+          const ph = p.photos[idx];
+          const newId = await uploadProductPhoto(created.id, ph, idx);
+          uploadedIds.push(newId);
+          if (ph.isMain) primaryUuid = newId;
+        }
+        if (uploadedIds.length > 0) {
+          await reorderProductImages(created.id, uploadedIds);
+          await setPrimaryProductImage(primaryUuid ?? uploadedIds[0]);
         }
       }
       await refreshData();

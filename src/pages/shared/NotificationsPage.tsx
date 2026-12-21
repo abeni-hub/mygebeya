@@ -44,11 +44,11 @@ export default function NotificationsPage({ audience }: { audience: 'owner' | 'r
                 <Bell size={16} />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold flex items-center gap-2">
-                  {n.title}
-                  {!n.read && <span className="w-2 h-2 rounded-full bg-brand-600" aria-label="Unread" />}
+                <p className="text-sm font-semibold flex flex-wrap items-center gap-2 break-words">
+                  <span>{n.title}</span>
+                  {!n.read && <span className="w-2 h-2 rounded-full bg-brand-600 shrink-0" aria-label="Unread" />}
                 </p>
-                <p className="text-sm text-neutral-600 mt-0.5">{n.body}</p>
+                <p className="text-sm text-neutral-600 mt-0.5 break-words">{n.body}</p>
                 <p className="text-xs text-neutral-400 mt-1">{relativeTime(n.createdAt)}</p>
               </div>
             </button>

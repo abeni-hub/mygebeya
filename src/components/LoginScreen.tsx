@@ -29,6 +29,7 @@ export function LoginScreen({
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [identifier, setIdentifier] = useState(prefilledHandle);
+  const [touchedId, setTouchedId] = useState(false);
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -46,13 +47,13 @@ export function LoginScreen({
   useEffect(() => {
     const handle = formatTelegramHandle(telegramPrefill?.username);
     if (handle) {
-      setIdentifier((prev) => prev || handle);
+      if (!touchedId) setIdentifier(handle);
       setRegUsername((prev) => prev || handle);
     }
     if (telegramPrefill?.firstName) {
       setRegName((prev) => prev || telegramPrefill.firstName || '');
     }
-  }, [telegramPrefill?.username, telegramPrefill?.firstName]);
+  }, [telegramPrefill?.username, telegramPrefill?.firstName, touchedId]);
 
   useEffect(() => {
     if (banner) setNotice({ kind: 'info', text: banner });
@@ -185,7 +186,7 @@ export function LoginScreen({
                   id="login-identifier"
                   className="input pl-9"
                   value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
+                  onChange={(e) => { setTouchedId(true); setIdentifier(e.target.value); }}
                   placeholder="e.g. @username, +251911100100, or email"
                   autoComplete="username"
                 />

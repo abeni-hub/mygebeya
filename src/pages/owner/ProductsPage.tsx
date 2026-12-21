@@ -3,19 +3,20 @@ import { LayoutGrid, MapPin, Package, PackageX, Pencil, Plus, Rows3, Trash2, Vie
 import type { Product } from '@/types';
 import { PRODUCT_CATEGORIES } from '@/types';
 import { useStore } from '@/lib/store';
-import { PageHeader, SearchInput, Select, EmptyState } from '@/components/ui';
+import { PageHeader, SearchInput, Select, EmptyState, ResponsiveTable } from '@/components/ui';
 import { Badge, AvailabilityBadge } from '@/components/Badges';
-import { Dialog } from '@/components/Dialog';
+import { ConfirmDeleteDialog, Dialog, FormActions } from '@/components/Dialog';
 import { ProductFormDialog } from './ProductForm';
-import { brandList, matchesProductQuery, productSubtitle, productTitle } from '@/lib/product';
+import { brandList, matchesProductQuery, primaryPhotoOf, productSubtitle, productTitle } from '@/lib/product';
 import { cn, formatETB, formatDate } from '@/lib/format';
 
 function ProductThumb({ p, size = 'md' }: { p: Product; size?: 'md' | 'lg' }) {
   const cls = size === 'lg' ? 'w-14 h-14' : 'w-10 h-10';
-  if (p.photos.length === 0) {
+  const primary = primaryPhotoOf(p);
+  if (!primary) {
     return <div className={cn(cls, 'rounded-lg bg-neutral-100 grid place-items-center text-neutral-400 shrink-0')}><Package size={16} /></div>;
   }
-  return <img src={p.photos[0].url} alt={p.photos[0].alt} className={cn(cls, 'rounded-lg object-cover border border-neutral-200 shrink-0')} />;
+  return <img src={primary.url} alt={primary.alt} className={cn(cls, 'rounded-lg object-cover border border-neutral-200 shrink-0')} />;
 }
 
 function ProductIdentity({ p, size = 'md' }: { p: Product; size?: 'md' | 'sm' }) {
@@ -32,19 +33,40 @@ export function ProductDetailDialog({ product, onClose, onEdit, onUpdateStock }:
   const { branches } = useStore();
   if (!product) return null;
   return (
-    <Dialog open={!!product} onClose={onClose} title={productTitle(product)} description={`${product.brand} · ${product.category} · Added ${formatDate(product.createdAt)}`} wide>
+    <Dialog
+      open={!!product}
+      onClose={onClose}
+      title={productTitle(product)}
+      description={`${product.brand} · ${product.category} · Added ${formatDate(product.createdAt)}`}
+      wide
+      footer={
+        <FormActions>
+          <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+          {product.stockMode === 'exact' && (
+            <button type="button" className="btn-secondary" onClick={() => { onUpdateStock(product); onClose(); }}>
+              <MapPin size={15} /> Update stock
+            </button>
+          )}
+          <button type="button" className="btn-primary" onClick={() => { onEdit(product); onClose(); }}>
+            <Pencil size={15} /> Edit product
+          </button>
+        </FormActions>
+      }
+    >
       <div className="space-y-5">
         {product.photos.length > 0 ? (
-          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+          <div className="flex gap-3 overflow-x-auto pb-1">
             {product.photos.map((ph) => (
               <figure key={ph.id} className="shrink-0">
-                <img src={ph.url} alt={ph.alt} className="w-52 h-52 object-cover rounded-xl border border-neutral-200" />
-                {ph.angle && <figcaption className="text-[11px] text-neutral-400 text-center mt-1">{ph.angle}</figcaption>}
+                <img src={ph.url} alt={ph.alt} className="w-40 h-40 sm:w-52 sm:h-52 object-cover rounded-xl border border-neutral-200" />
+                <figcaption className="text-[11px] text-neutral-400 text-center mt-1">
+                  {ph.angle || 'Photo'}{ph.isMain ? ' · Primary' : ''}
+                </figcaption>
               </figure>
             ))}
           </div>
         ) : (
-          <div className="h-48 rounded-xl bg-neutral-100 grid place-items-center text-neutral-400"><Package size={28} /></div>
+          <div className="h-44 rounded-xl bg-neutral-100 grid place-items-center text-neutral-400"><Package size={28} /></div>
         )}
         <div className="flex flex-wrap gap-2">
           <Badge tone="violet">{product.brand}</Badge>
@@ -53,21 +75,21 @@ export function ProductDetailDialog({ product, onClose, onEdit, onUpdateStock }:
           <Badge tone="gray">Code: <span className="font-mono">{product.code}</span></Badge>
           {product.barcode && <Badge tone="gray">Barcode: <span className="font-mono">{product.barcode}</span></Badge>}
         </div>
-        <p className="text-sm text-neutral-600 leading-relaxed">{product.description}</p>
+        <p className="text-sm text-neutral-600 leading-relaxed break-words">{product.description}</p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
+          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 min-w-0">
             <p className="text-xs text-neutral-500">Owner price</p>
-            <p className="font-bold">{formatETB(product.wholesalePrice)}</p>
+            <p className="font-bold truncate">{formatETB(product.wholesalePrice)}</p>
           </div>
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
+          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 min-w-0">
             <p className="text-xs text-neutral-500">Reward points</p>
             <p className="font-bold">{product.points} pts</p>
           </div>
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
+          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 min-w-0">
             <p className="text-xs text-neutral-500">Stock mode</p>
             <p className="font-bold text-sm">{product.stockMode === 'exact' ? 'Exact quantity' : 'Availability only'}</p>
           </div>
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
+          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 min-w-0">
             <p className="text-xs text-neutral-500">Total stock</p>
             <p className="font-bold">{product.stockMode === 'exact' ? product.quantity : 'Unknown'}</p>
           </div>
@@ -88,17 +110,6 @@ export function ProductDetailDialog({ product, onClose, onEdit, onUpdateStock }:
             </div>
           </div>
         )}
-        <div className="flex justify-end gap-2">
-          <button className="btn-secondary" onClick={onClose}>Close</button>
-          {product.stockMode === 'exact' && (
-            <button className="btn-secondary" onClick={() => { onUpdateStock(product); onClose(); }}>
-              <MapPin size={15} /> Update stock
-            </button>
-          )}
-          <button className="btn-primary" onClick={() => { onEdit(product); onClose(); }}>
-            <Pencil size={15} /> Edit product
-          </button>
-        </div>
       </div>
     </Dialog>
   );
@@ -118,6 +129,7 @@ export default function ProductsPage() {
   const [detail, setDetail] = useState<Product | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [stockTarget, setStockTarget] = useState<StockDialogState>(null);
+  const [stockSaving, setStockSaving] = useState(false);
 
   const brands = useMemo(() => brandList(products), [products]);
 
@@ -160,14 +172,14 @@ export default function ProductsPage() {
         }
       />
 
-      <div className="flex flex-col lg:flex-row gap-2 mb-5">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search by brand, model, name or product code..." className="flex-1" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex gap-2 mb-5">
+        <SearchInput value={query} onChange={setQuery} placeholder="Search by brand, model, name or product code..." className="sm:col-span-2 lg:flex-1" />
         <Select value={category} onChange={setCategory} ariaLabel="Filter by category" options={[{ value: 'all', label: 'All categories' }, ...PRODUCT_CATEGORIES.map((c) => ({ value: c, label: c }))]} />
         <Select value={brand} onChange={setBrand} ariaLabel="Filter by brand" options={[{ value: 'all', label: 'All brands' }, ...brands.map((b) => ({ value: b, label: b }))]} />
         <Select value={status} onChange={setStatus} ariaLabel="Filter by status" options={[{ value: 'all', label: 'All statuses' }, { value: 'available', label: 'Available' }, { value: 'sold-out', label: 'Sold out' }]} />
-        <div className="flex rounded-lg border border-neutral-300 bg-white p-1 self-start">
-          <button className={cn('px-2.5 h-8 rounded-md', view === 'grid' ? 'bg-brand-600 text-white' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setView('grid')} aria-label="Grid view"><LayoutGrid size={16} /></button>
-          <button className={cn('px-2.5 h-8 rounded-md', view === 'table' ? 'bg-brand-600 text-white' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setView('table')} aria-label="Table view"><Rows3 size={16} /></button>
+        <div className="flex rounded-lg border border-neutral-300 bg-white p-1 w-fit">
+          <button type="button" className={cn('px-2.5 h-8 rounded-md', view === 'grid' ? 'bg-brand-600 text-white' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setView('grid')} aria-label="Grid view"><LayoutGrid size={16} /></button>
+          <button type="button" className={cn('px-2.5 h-8 rounded-md', view === 'table' ? 'bg-brand-600 text-white' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setView('table')} aria-label="Table view"><Rows3 size={16} /></button>
         </div>
       </div>
 
@@ -196,18 +208,18 @@ export default function ProductsPage() {
                 </div>
               </div>
               <p className="text-xs text-neutral-500 mt-3 line-clamp-2 leading-relaxed">{p.description}</p>
-              <div className="mt-3 pt-3 border-t border-neutral-100 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-[11px] text-neutral-400">Owner price</p>
-                  <p className="font-bold text-sm">{formatETB(p.wholesalePrice)}</p>
+              <div className="mt-3 pt-3 border-t border-neutral-100 grid grid-cols-3 gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-neutral-400 truncate">Owner price</p>
+                  <p className="font-bold text-sm truncate">{formatETB(p.wholesalePrice)}</p>
                 </div>
-                <div>
-                  <p className="text-[11px] text-neutral-400">{p.stockMode === 'exact' ? 'In stock' : 'Tracking'}</p>
-                  <p className="font-bold text-sm">{p.stockMode === 'exact' ? `${p.quantity} units` : 'Availability only'}</p>
+                <div className="min-w-0">
+                  <p className="text-[11px] text-neutral-400 truncate">{p.stockMode === 'exact' ? 'In stock' : 'Tracking'}</p>
+                  <p className="font-bold text-sm truncate">{p.stockMode === 'exact' ? `${p.quantity} units` : 'Availability'}</p>
                 </div>
-                <div>
-                  <p className="text-[11px] text-neutral-400">Points</p>
-                  <p className="font-bold text-sm">{p.points} pts</p>
+                <div className="min-w-0 text-right">
+                  <p className="text-[11px] text-neutral-400 truncate">Points</p>
+                  <p className="font-bold text-sm truncate">{p.points} pts</p>
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5 justify-end">
@@ -220,8 +232,9 @@ export default function ProductsPage() {
           ))}
         </div>
       ) : (
-        <div className="card overflow-x-auto">
-          <table className="w-full min-w-[900px]">
+        <div className="card overflow-hidden">
+          <ResponsiveTable>
+            <table className="w-full min-w-[900px]">
             <thead className="bg-neutral-50">
               <tr>
                 <th className="table-th">Product</th>
@@ -270,26 +283,56 @@ export default function ProductsPage() {
               ))}
             </tbody>
           </table>
+          </ResponsiveTable>
         </div>
       )}
 
       <ProductFormDialog open={formOpen} onClose={() => setFormOpen(false)} initial={editing} onSave={saveProduct} />
       <ProductDetailDialog product={detail} onClose={() => setDetail(null)} onEdit={(p) => { setEditing(p); setFormOpen(true); }} onUpdateStock={openStock} />
-      <Dialog open={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Delete product" description={`Remove "${deleteTarget ? productTitle(deleteTarget) : ''}" from the catalog? This cannot be undone in the demo.`}>
-        <div className="flex justify-end gap-2">
-          <button className="btn-secondary" onClick={() => setDeleteTarget(null)}>Cancel</button>
-          <button className="btn-danger" onClick={() => { if (deleteTarget) deleteProduct(deleteTarget.id); setDeleteTarget(null); }}>
-            <Trash2 size={15} /> Delete
-          </button>
-        </div>
-      </Dialog>
+      <ConfirmDeleteDialog
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Archive product listing"
+        description={`Archive "${deleteTarget ? productTitle(deleteTarget) : ''}"? It will be hidden from the active catalog while preserving historical orders, sales, and settlements.`}
+        confirmLabel="Archive product"
+        onConfirm={async () => {
+          if (deleteTarget) await deleteProduct(deleteTarget.id);
+        }}
+      />
 
       {/* Quick stock update / mark sold out */}
       <Dialog
         open={!!stockTarget}
-        onClose={() => setStockTarget(null)}
+        onClose={() => !stockSaving && setStockTarget(null)}
         title="Update stock"
         description={stockTarget ? `${productTitle(stockTarget.product)}${stockTarget.product.variant ? ` — ${stockTarget.product.variant}` : ''} · ${stockTarget.product.code}` : ''}
+        footer={
+          stockTarget && (
+            <FormActions>
+              <button type="button" className="btn-secondary" disabled={stockSaving} onClick={() => setStockTarget(null)}>Cancel</button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={stockSaving}
+                onClick={async () => {
+                  setStockSaving(true);
+                  try {
+                    for (const b of branches) {
+                      await setBranchQuantity(stockTarget.product.id, b.id, stockTarget.perBranch[b.id] ?? 0);
+                    }
+                    setStockTarget(null);
+                  } catch {
+                    // Toast handled by store
+                  } finally {
+                    setStockSaving(false);
+                  }
+                }}
+              >
+                {stockSaving ? 'Saving...' : 'Save stock'}
+              </button>
+            </FormActions>
+          )
+        }
       >
         {stockTarget && (
           <div className="space-y-4">
@@ -320,27 +363,26 @@ export default function ProductsPage() {
               Total: {Object.values(stockTarget.perBranch).reduce((a, b) => a + b, 0)} units. Each change is logged in the branch movement history.
             </p>
             <button
+              type="button"
               className="btn-danger w-full"
-              onClick={() => {
-                branches.forEach((b) => setBranchQuantity(stockTarget.product.id, b.id, 0));
-                updateStock(stockTarget.product.id, 'exact', 0, 'sold-out');
-                setStockTarget(null);
+              disabled={stockSaving}
+              onClick={async () => {
+                setStockSaving(true);
+                try {
+                  for (const b of branches) {
+                    await setBranchQuantity(stockTarget.product.id, b.id, 0);
+                  }
+                  await updateStock(stockTarget.product.id, 'exact', 0, 'sold-out');
+                  setStockTarget(null);
+                } catch {
+                  // Toast handled by store
+                } finally {
+                  setStockSaving(false);
+                }
               }}
             >
               <PackageX size={15} /> Mark sold out (all branches)
             </button>
-            <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
-              <button className="btn-secondary" onClick={() => setStockTarget(null)}>Cancel</button>
-              <button
-                className="btn-primary"
-                onClick={() => {
-                  branches.forEach((b) => setBranchQuantity(stockTarget.product.id, b.id, stockTarget.perBranch[b.id] ?? 0));
-                  setStockTarget(null);
-                }}
-              >
-                Save stock
-              </button>
-            </div>
           </div>
         )}
       </Dialog>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, X } from 'lucide-react';
+import { AlertTriangle, Search, X } from 'lucide-react';
 import { cn } from '@/lib/format';
 
 export function PageHeader({
@@ -12,12 +12,12 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-      <div>
-        <h1 className="text-3xl sm:text-[32px] font-bold leading-tight">{title}</h1>
-        {description && <p className="text-sm text-neutral-500 mt-1">{description}</p>}
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 sm:mb-6">
+      <div className="min-w-0">
+        <h1 className="text-2xl sm:text-[32px] font-bold leading-tight break-words">{title}</h1>
+        {description && <p className="text-xs sm:text-sm text-neutral-500 mt-1">{description}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">{actions}</div>}
     </div>
   );
 }
@@ -42,13 +42,13 @@ export function StatCard({
     bad: 'bg-red-50 text-red-600',
   }[tone];
   return (
-    <div className="card p-4 sm:p-5 flex items-start justify-between gap-3 hover:shadow-pop transition-shadow">
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-neutral-500 uppercase tracking-wide">{label}</p>
-        <p className="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums truncate">{value}</p>
-        {sub && <p className="text-xs text-neutral-400 mt-1 truncate">{sub}</p>}
+    <div className="card p-3.5 sm:p-5 flex items-start justify-between gap-2.5 sm:gap-3 hover:shadow-pop transition-shadow min-w-0">
+      <div className="min-w-0 flex-1">
+        <p className="text-[11px] sm:text-xs font-medium text-neutral-500 uppercase tracking-wide leading-tight">{label}</p>
+        <p className="text-lg sm:text-2xl font-bold mt-1 sm:mt-1.5 tabular-nums leading-tight break-words">{value}</p>
+        {sub && <p className="text-[11px] sm:text-xs text-neutral-400 mt-1 truncate">{sub}</p>}
       </div>
-      {icon && <div className={cn('shrink-0 rounded-lg p-2', toneCls)}>{icon}</div>}
+      {icon && <div className={cn('shrink-0 rounded-lg p-1.5 sm:p-2', toneCls)}>{icon}</div>}
     </div>
   );
 }
@@ -65,8 +65,8 @@ export function SearchInput({
   className?: string;
 }) {
   return (
-    <div className={cn('relative', className)}>
-      <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+    <div className={cn('relative min-w-0', className)}>
+      <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
       <input
         className="input pl-9 pr-9"
         value={value}
@@ -76,6 +76,7 @@ export function SearchInput({
       />
       {value && (
         <button
+          type="button"
           className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1"
           onClick={() => onChange('')}
           aria-label="Clear search"
@@ -128,7 +129,7 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center text-center py-14 px-6">
+    <div className="flex flex-col items-center justify-center text-center py-12 px-4 sm:px-6">
       <div className="rounded-2xl bg-neutral-100 text-neutral-400 p-4 mb-4">{icon}</div>
       <h3 className="font-semibold text-neutral-800">{title}</h3>
       {description && <p className="text-sm text-neutral-500 mt-1 max-w-sm">{description}</p>}
@@ -155,9 +156,68 @@ export function LoadingCards({ count = 4 }: { count?: number }) {
   );
 }
 
+export function LoadingState({ label = 'Loading...' }: { label?: string }) {
+  return (
+    <div className="card p-8 flex flex-col items-center justify-center gap-3 text-center">
+      <div className="w-7 h-7 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
+      <p className="text-sm text-neutral-500">{label}</p>
+    </div>
+  );
+}
+
+export function ErrorState({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <div className="card p-6 border-red-200 bg-red-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex items-start gap-3 min-w-0">
+        <AlertTriangle size={18} className="text-red-600 shrink-0 mt-0.5" />
+        <p className="text-sm text-red-800 break-words">{message}</p>
+      </div>
+      {onRetry && (
+        <button type="button" className="btn-secondary btn-sm shrink-0" onClick={onRetry}>
+          Retry
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function ResponsiveTable({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn('w-full overflow-x-auto overscroll-x-contain', className)}>
+      {children}
+    </div>
+  );
+}
+
+export function ResponsiveDataCard({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn('p-4 space-y-2.5 bg-white min-w-0', className)}>
+      {children}
+    </div>
+  );
+}
+
 export function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
   return (
-    <div>
+    <div className="min-w-0">
       <label className="label">{label}</label>
       {children}
       {hint && <p className="text-xs text-neutral-400 mt-1">{hint}</p>}
@@ -181,15 +241,15 @@ export function SectionCard({
   bodyClassName?: string;
 }) {
   return (
-    <div className={cn('card', className)}>
-      <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-neutral-100">
-        <div>
-          <h2 className="font-semibold">{title}</h2>
+    <div className={cn('card overflow-hidden', className)}>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-neutral-100">
+        <div className="min-w-0">
+          <h2 className="font-semibold text-base leading-snug break-words">{title}</h2>
           {description && <p className="text-xs text-neutral-500 mt-0.5">{description}</p>}
         </div>
-        {actions}
+        {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
       </div>
-      <div className={cn('p-5', bodyClassName)}>{children}</div>
+      <div className={cn('p-4 sm:p-5 min-w-0', bodyClassName)}>{children}</div>
     </div>
   );
 }

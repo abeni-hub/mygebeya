@@ -4,15 +4,24 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --mobile-nav-height: calc(4rem + var(--tg-safe-bottom, 0px));
+}
+
 @layer base {
   html {
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    overflow-x: clip;
   }
   body {
     @apply bg-neutral-50 text-neutral-900 font-sans;
+    overflow-x: clip;
     padding-top: var(--tg-safe-top, 0px);
     padding-bottom: var(--tg-safe-bottom, 0px);
+    padding-left: var(--tg-safe-left, 0px);
+    padding-right: var(--tg-safe-right, 0px);
+    -webkit-tap-highlight-color: transparent;
   }
   html[data-tg-theme='dark'] body {
     color-scheme: light;
@@ -24,10 +33,10 @@
 
 @layer components {
   .card {
-    @apply bg-white border border-neutral-200/80 rounded-xl shadow-card;
+    @apply bg-white border border-neutral-200/80 rounded-xl shadow-card min-w-0;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium px-3.5 h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium px-3.5 min-h-[2.5rem] h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap touch-manipulation shrink-0;
   }
   .btn-primary {
     @apply btn bg-brand-600 text-white hover:bg-brand-700;
@@ -42,16 +51,16 @@
     @apply btn bg-white border border-red-200 text-red-700 hover:bg-red-50;
   }
   .btn-sm {
-    @apply h-8 px-2.5 text-xs rounded-md;
+    @apply min-h-[2rem] h-8 px-2.5 text-xs rounded-md;
   }
   .input {
-    @apply w-full h-10 rounded-lg border border-neutral-300 bg-white px-3 text-sm placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 disabled:bg-neutral-50 disabled:text-neutral-500;
+    @apply w-full min-w-0 max-w-full h-10 rounded-lg border border-neutral-300 bg-white px-3 text-sm placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 disabled:bg-neutral-50 disabled:text-neutral-500;
   }
   .label {
     @apply block text-sm font-medium text-neutral-700 mb-1.5;
   }
   .table-th {
-    @apply text-left text-xs font-semibold uppercase tracking-wide text-neutral-500 px-4 py-2.5;
+    @apply text-left text-xs font-semibold uppercase tracking-wide text-neutral-500 px-4 py-2.5 whitespace-nowrap;
   }
   .table-td {
     @apply px-4 py-3 text-sm text-neutral-800 border-t border-neutral-100;
@@ -64,10 +73,10 @@
 }
 
 @keyframes fadeUp {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
-.animate-fade-up { animation: fadeUp 0.3s ease both; }
+.animate-fade-up { animation: fadeUp 0.22s ease both; }
 
 @keyframes toastIn {
   from { opacity: 0; transform: translateY(10px) scale(0.98); }
