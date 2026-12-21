@@ -17,17 +17,19 @@ interface AuthState {
 export function TelegramAuthGuard({
   children,
   onAuthenticatedUser,
+  skipAutoAuth = false,
 }: {
   children: React.ReactNode;
   onAuthenticatedUser?: (user: ApiUser) => Promise<void> | void;
+  skipAutoAuth?: boolean;
 }) {
   const { isTelegram, isReady, initData } = useTelegram();
   const [auth, setAuth] = useState<AuthState>({
-    status: isTelegram ? 'loading' : 'authenticated',
+    status: isTelegram && !skipAutoAuth ? 'loading' : 'authenticated',
   });
 
   const authenticate = useCallback(async () => {
-    if (!isTelegram) {
+    if (!isTelegram || skipAutoAuth) {
       setAuth({ status: 'authenticated' });
       return;
     }
@@ -60,15 +62,15 @@ export function TelegramAuthGuard({
         message: 'Unable to reach server. Please check your connection and try again.',
       });
     }
-  }, [isTelegram, initData, onAuthenticatedUser]);
+  }, [isTelegram, skipAutoAuth, initData, onAuthenticatedUser]);
 
   useEffect(() => {
-    if (isReady && isTelegram) {
+    if (isReady && isTelegram && !skipAutoAuth) {
       void authenticate();
     }
-  }, [isReady, isTelegram, authenticate]);
+  }, [isReady, isTelegram, skipAutoAuth, authenticate]);
 
-  if (!isTelegram) {
+  if (!isTelegram || skipAutoAuth) {
     return <>{children}</>;
   }
 

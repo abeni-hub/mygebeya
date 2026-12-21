@@ -19,6 +19,8 @@ import type {
   Promotion,
   Reservation,
   Reseller,
+  Reward,
+  RewardRedemption,
   Role,
   Sale,
   Settlement,
@@ -38,6 +40,8 @@ import {
   adaptPromotion,
   adaptReservation,
   adaptReseller,
+  adaptReward,
+  adaptRewardRedemption,
   adaptSale,
   adaptSettings,
   adaptSettlement,
@@ -50,6 +54,9 @@ import {
   getRefreshToken,
   loginWithPassword,
   logoutSession,
+  unlinkTelegramAccount,
+  updateTelegramNotifications,
+  uploadProductPhoto,
   type ApiUser,
 } from '@/lib/api';
 import { uid, weekKeyOf, weekRange } from '@/lib/format';
@@ -96,6 +103,7 @@ interface StoreValue {
   // auth
   currentUser: ApiUser | null;
   authChecked: boolean;
+  signedOut: boolean;
   login: (identifier: string, password: string) => Promise<ApiUser>;
   logout: () => Promise<void>;
   hydrateFromUser: (user: ApiUser) => Promise<void>;
@@ -108,6 +116,8 @@ interface StoreValue {
   sales: Sale[];
   adjustments: EarningsAdjustment[];
   pointsLedger: PointsLedgerEntry[];
+  rewards: Reward[];
+  rewardRedemptions: RewardRedemption[];
   settlements: Settlement[];
   zones: DeliveryZone[];
   deliveryRecords: DeliveryRecord[];
@@ -132,7 +142,7 @@ interface StoreValue {
   // product actions
   saveProduct: (p: Product) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
-  updateStock: (id: string, mode: Product['stockMode'], quantity: number | null, status: Product['status']) => Promise<void>;
+  updateStock: (id: string, mode: Product['stockMode'], quantity: number | null, status: Product['status'], branchId?: string) => Promise<void>;
   // reservation actions
   requestReservation: (productId: string, quantity: number, customerName: string, customerPhone: string, note: string, branchId?: string) => Promise<void>;
   setReservationStatus: (id: string, status: Reservation['status']) => Promise<void>;
@@ -162,6 +172,15 @@ interface StoreValue {
   markAllNotificationsRead: (audience: AppNotification['audience']) => Promise<void>;
   // settings
   updateSettings: (s: AppSettings) => Promise<void>;
+  // rewards & points
+  saveReward: (r: Omit<Reward, 'createdAt'>) => Promise<void>;
+  deleteReward: (id: string) => Promise<void>;
+  redeemReward: (rewardId: string) => Promise<void>;
+  transitionRedemption: (id: string, status: 'approved' | 'fulfilled' | 'rejected') => Promise<void>;
+  adjustPoints: (resellerId: string, points: number, label: string) => Promise<void>;
+  // telegram account prefs
+  toggleTelegramNotifications: (enabled: boolean) => Promise<void>;
+  unlinkTelegram: () => Promise<void>;
   // branches & stock ops
   saveBranch: (b: Branch) => Promise<void>;
   setBranchActive: (id: string, active: boolean) => Promise<void>;
@@ -209,6 +228,7 @@ function isUuid(id: string | undefined | null): boolean {
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<ApiUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
 
   const [products, setProducts] = useState<Product[]>([]);
   const [resellers, setResellers] = useState<Reseller[]>([]);
@@ -217,6 +237,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [sales, setSales] = useState<Sale[]>([]);
   const [adjustments, setAdjustments] = useState<EarningsAdjustment[]>([]);
   const [pointsLedger, setPointsLedger] = useState<PointsLedgerEntry[]>([]);
+  const [rewards, setRewards] = useState<Reward[]>([]);
+  const [rewardRedemptions, setRewardRedemptions] = useState<RewardRedemption[]>([]);
   const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [zones, setZones] = useState<DeliveryZone[]>([]);
   const [deliveryRecords, setDeliveryRecords] = useState<DeliveryRecord[]>([]);
@@ -260,6 +282,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         rawDeliveries,
         rawPromos,
         rawPoints,
+        rawRewards,
+        rawRedemptions,
         rawAdjustments,
         rawSettlements,
         rawNotifications,
@@ -277,6 +301,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         fetchAllPages('/delivery/'),
         fetchAllPages('/promotions/'),
         fetchAllPages('/points/'),
+        fetchAllPages('/rewards/'),
+        fetchAllPages('/reward-redemptions/'),
         fetchAllPages('/adjustments/'),
         fetchAllPages('/settlements/'),
         fetchAllPages('/notifications/'),
@@ -299,6 +325,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setDeliveryRecords(rawDeliveries.map(adaptDeliveryRecord));
       setPromotions(rawPromos.map(adaptPromotion));
       setPointsLedger(rawPoints.map(adaptPointEntry));
+      setRewards(rawRewards.map(adaptReward));
+      setRewardRedemptions(rawRedemptions.map(adaptRewardRedemption));
       setAdjustments(rawAdjustments.map(adaptAdjustment));
       setSettlements(rawSettlements.map(adaptSettlement));
       setNotifications(rawNotifications.map(adaptNotification));
@@ -336,6 +364,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [pushToast]);
 
   const hydrateFromUser = useCallback(async (user: ApiUser) => {
+    setSignedOut(false);
     setCurrentUser(user);
     setRoleOverride(user.role);
     if (user.role === 'reseller') {
@@ -382,6 +411,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await logoutSession();
+    setSignedOut(true);
     setCurrentUser(null);
     setRoleOverride(null);
     setProducts([]);
@@ -389,6 +419,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setSales([]);
     setReservations([]);
     setOrders([]);
+    setRewards([]);
+    setRewardRedemptions([]);
     setSettlements([]);
     setNotifications([]);
   }, []);
@@ -427,19 +459,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }),
         });
         const existing = products.find((x) => x.id === p.id);
+        const keepIds = new Set(p.photos.map((ph) => ph.id));
+        for (const oldPh of existing?.photos ?? []) {
+          if (isUuid(oldPh.id) && !keepIds.has(oldPh.id)) {
+            await apiRequest(`/product-images/${oldPh.id}/`, { method: 'DELETE' });
+          }
+        }
         const existingUrls = new Set(existing?.photos.map((ph) => ph.url) ?? []);
-        for (const ph of p.photos) {
-          if (!existingUrls.has(ph.url)) {
-            await apiRequest('/product-images/', {
-              method: 'POST',
-              body: JSON.stringify({
-                product: p.id,
-                url: ph.url,
-                alt: ph.alt || p.name,
-                angle: ph.angle || 'Front',
-                is_primary: Boolean(ph.isMain),
-              }),
-            });
+        for (let idx = 0; idx < p.photos.length; idx++) {
+          const ph = p.photos[idx];
+          if (ph.file || !existingUrls.has(ph.url)) {
+            await uploadProductPhoto(p.id, ph, idx);
           }
         }
       } else {
@@ -464,18 +494,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }),
         });
         for (let idx = 0; idx < p.photos.length; idx++) {
-          const ph = p.photos[idx];
-          await apiRequest('/product-images/', {
-            method: 'POST',
-            body: JSON.stringify({
-              product: created.id,
-              url: ph.url,
-              alt: ph.alt || p.name,
-              angle: ph.angle || 'Front',
-              display_order: idx,
-              is_primary: idx === 0 || Boolean(ph.isMain),
-            }),
-          });
+          await uploadProductPhoto(created.id, p.photos[idx], idx);
         }
       }
       await refreshData();
@@ -509,7 +528,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }, 'Stock updated.');
   }, [products, refreshData, runMutation]);
 
-  const updateStock = useCallback(async (id: string, mode: Product['stockMode'], quantity: number | null, status: Product['status']) => {
+  const updateStock = useCallback(async (
+    id: string,
+    mode: Product['stockMode'],
+    quantity: number | null,
+    status: Product['status'],
+    branchId?: string,
+  ) => {
     await runMutation(async () => {
       const product = products.find((p) => p.id === id);
       const backendStatus = status === 'available' ? 'active' : 'sold-out';
@@ -518,7 +543,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ stock_mode: mode, status: backendStatus }),
       });
       if (mode === 'exact' && quantity !== null && product) {
-        const targetBranch = product.branchStock[0]?.branchId || currentBranchId || branches[0]?.id;
+        const targetBranch = branchId || product.branchStock[0]?.branchId || currentBranchId || branches[0]?.id;
         if (targetBranch) {
           const prevQty = product.branchStock.find((x) => x.branchId === targetBranch)?.quantity ?? 0;
           const delta = quantity - prevQty;
@@ -949,6 +974,76 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }, 'Stock adjustment recorded.');
   }, [refreshData, runMutation]);
 
+  // ---- rewards & points ----
+  const saveReward = useCallback(async (r: Omit<Reward, 'createdAt'>) => {
+    await runMutation(async () => {
+      const isExisting = isUuid(r.id) && rewards.some((x) => x.id === r.id);
+      const payload = { name: r.name, description: r.description, points_cost: r.pointsCost, active: r.active };
+      if (isExisting) {
+        await apiRequest(`/rewards/${r.id}/`, { method: 'PATCH', body: JSON.stringify(payload) });
+      } else {
+        await apiRequest('/rewards/', { method: 'POST', body: JSON.stringify(payload) });
+      }
+      await refreshData();
+    }, `Reward "${r.name}" saved.`);
+  }, [refreshData, rewards, runMutation]);
+
+  const deleteReward = useCallback(async (id: string) => {
+    await runMutation(async () => {
+      await apiRequest(`/rewards/${id}/`, { method: 'DELETE' });
+      await refreshData();
+    }, 'Reward removed.');
+  }, [refreshData, runMutation]);
+
+  const redeemReward = useCallback(async (rewardId: string) => {
+    await runMutation(async () => {
+      await apiRequest(`/rewards/${rewardId}/redeem/`, { method: 'POST', body: JSON.stringify({}) });
+      await refreshData();
+    }, 'Reward redemption submitted.');
+  }, [refreshData, runMutation]);
+
+  const transitionRedemption = useCallback(async (id: string, status: 'approved' | 'fulfilled' | 'rejected') => {
+    const actionMap = { approved: 'approve', fulfilled: 'fulfill', rejected: 'reject' } as const;
+    await runMutation(async () => {
+      await apiRequest(`/reward-redemptions/${id}/${actionMap[status]}/`, { method: 'POST', body: JSON.stringify({}) });
+      await refreshData();
+    }, `Redemption ${status}.`);
+  }, [refreshData, runMutation]);
+
+  const adjustPoints = useCallback(async (resellerId: string, points: number, label: string) => {
+    await runMutation(async () => {
+      await apiRequest('/points/adjust/', {
+        method: 'POST',
+        body: JSON.stringify({ reseller: resellerId, points, label }),
+      });
+      await refreshData();
+    }, 'Points updated.');
+  }, [refreshData, runMutation]);
+
+  const toggleTelegramNotifications = useCallback(async (enabled: boolean) => {
+    await runMutation(async () => {
+      const res = await updateTelegramNotifications(enabled);
+      setCurrentUser((u) => (u ? {
+        ...u,
+        telegram: {
+          linked: u.telegram?.linked ?? true,
+          username: u.telegram?.username ?? '',
+          notifications_enabled: res.notifications_enabled,
+        },
+      } : u));
+    }, enabled ? 'Telegram notifications enabled.' : 'Telegram notifications paused.');
+  }, [runMutation]);
+
+  const unlinkTelegram = useCallback(async () => {
+    await runMutation(async () => {
+      await unlinkTelegramAccount();
+      setCurrentUser((u) => (u ? {
+        ...u,
+        telegram: { linked: false, username: '', notifications_enabled: false },
+      } : u));
+    }, 'Telegram account unlinked.');
+  }, [runMutation]);
+
   const setRole = useCallback((r: Role) => {
     setRoleOverride(r);
   }, []);
@@ -957,6 +1052,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     () => ({
       currentUser,
       authChecked,
+      signedOut,
       login,
       logout,
       hydrateFromUser,
@@ -968,6 +1064,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       sales,
       adjustments,
       pointsLedger,
+      rewards,
+      rewardRedemptions,
       settlements,
       zones,
       deliveryRecords,
@@ -1010,6 +1108,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       updateSettings,
+      saveReward,
+      deleteReward,
+      redeemReward,
+      transitionRedemption,
+      adjustPoints,
+      toggleTelegramNotifications,
+      unlinkTelegram,
       saveBranch,
       setBranchActive,
       recordArrival,
@@ -1019,15 +1124,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setBranchQuantity,
     }),
     [
-      currentUser, authChecked, login, logout, hydrateFromUser, refreshData,
-      products, resellers, reservations, orders, sales, adjustments, pointsLedger, settlements, zones,
+      currentUser, authChecked, signedOut, login, logout, hydrateFromUser, refreshData,
+      products, resellers, reservations, orders, sales, adjustments, pointsLedger, rewards, rewardRedemptions, settlements, zones,
       deliveryRecords, promotions, notifications, settings, branches, movements, transfers, initialLoading,
       role, currentResellerId, currentBranchId, setRole,
       toasts, pushToast, dismissToast, saveProduct, deleteProduct, updateStock, requestReservation,
       setReservationStatus, recordSale, updateSaleDelivery, setOrderStatus, addReseller, saveReseller,
       setResellerStatus, saveZone, deleteZone, savePromotion, deletePromotion, addAdjustment, setAdjustmentStatus,
       approveSettlement, recordPayment, createSettlement, markNotificationRead, markAllNotificationsRead,
-      updateSettings, saveBranch, setBranchActive, recordArrival, requestTransfer, setTransferStatus, adjustStock, setBranchQuantity,
+      updateSettings, saveReward, deleteReward, redeemReward, transitionRedemption, adjustPoints,
+      toggleTelegramNotifications, unlinkTelegram,
+      saveBranch, setBranchActive, recordArrival, requestTransfer, setTransferStatus, adjustStock, setBranchQuantity,
     ],
   );
 

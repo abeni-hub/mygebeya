@@ -16,6 +16,7 @@ class ResellerProfileSerializer(serializers.ModelSerializer):
 class UserSerializer(serializers.ModelSerializer):
     reseller_profile = ResellerProfileSerializer(read_only=True)
     town = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    telegram = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -29,9 +30,20 @@ class UserSerializer(serializers.ModelSerializer):
             'is_active',
             'date_joined',
             'reseller_profile',
+            'telegram',
             'town',
         ]
         read_only_fields = ['id', 'date_joined', 'organization']
+
+    def get_telegram(self, obj: User) -> dict:
+        identity = getattr(obj, 'telegram_identity', None)
+        if not identity:
+            return {'linked': False, 'username': '', 'notifications_enabled': False}
+        return {
+            'linked': True,
+            'username': identity.username,
+            'notifications_enabled': identity.notifications_enabled,
+        }
 
     def update(self, instance, validated_data):
         town = validated_data.pop('town', None)

@@ -16,7 +16,7 @@ function defaultTiers(): DiscountTier[] {
 }
 
 export default function PromotionsPage() {
-  const { promotions, savePromotion, deletePromotion } = useStore();
+  const { promotions, products, savePromotion, deletePromotion } = useStore();
   const [editing, setEditing] = useState<Promotion | null>(null);
   const [form, setForm] = useState<Promotion | null>(null);
   const [error, setError] = useState('');
@@ -97,7 +97,10 @@ export default function PromotionsPage() {
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {p.scope === 'categories'
                   ? p.categories.map((c) => <Badge key={c} tone="violet">{c}</Badge>)
-                  : p.productIds.map((id) => <Badge key={id} tone="violet">{id}</Badge>)}
+                  : p.productIds.map((id) => {
+                      const prod = products.find((x) => x.id === id);
+                      return <Badge key={id} tone="violet">{prod ? `${prod.name} (${prod.code})` : id}</Badge>;
+                    })}
               </div>
               <div className="mt-4 rounded-lg bg-neutral-50 border border-neutral-100 p-3">
                 <p className="text-xs font-medium text-neutral-500 mb-2">Discount tiers {p.perItem ? '(per item)' : '(on total)'}, min {p.minQuantity} items</p>
@@ -166,9 +169,33 @@ export default function PromotionsPage() {
                 </div>
               </div>
             ) : (
-              <Field label="Product IDs" hint="Demo shortcut: enter product IDs to include.">
-                <input className="input" value={form.productIds.join(', ')} onChange={(e) => setForm({ ...form, productIds: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} placeholder="PRD-001, PRD-002" />
-              </Field>
+              <div>
+                <span className="label">Products</span>
+                <div className="max-h-40 overflow-y-auto rounded-lg border border-neutral-200 divide-y divide-neutral-100">
+                  {products.map((prod) => {
+                    const checked = form.productIds.includes(prod.id);
+                    return (
+                      <label key={prod.id} className="flex items-center gap-2.5 px-3 py-2 text-sm cursor-pointer hover:bg-neutral-50">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setForm({
+                              ...form,
+                              productIds: checked
+                                ? form.productIds.filter((x) => x !== prod.id)
+                                : [...form.productIds, prod.id],
+                            })
+                          }
+                        />
+                        <span className="truncate flex-1">{prod.name}</span>
+                        <span className="text-xs font-mono text-neutral-400">{prod.code}</span>
+                      </label>
+                    );
+                  })}
+                  {products.length === 0 && <p className="p-3 text-xs text-neutral-400">No products available.</p>}
+                </div>
+              </div>
             )}
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="Minimum quantity to qualify">

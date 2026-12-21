@@ -1,8 +1,10 @@
 import uuid
+from django.core.files.storage import default_storage
 from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.branches.models import Branch, BranchMembership
@@ -176,7 +178,30 @@ class ProductImageViewSet(viewsets.ModelViewSet):
             'upload_url': presigned.upload_url,
             'public_url': presigned.public_url,
             'expires_in': presigned.expires_in,
+            'storage_mode': 'r2' if r2_storage.is_configured else 'local',
         }, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser])
+    def upload(self, request, pk=None):
+        img = self.get_object()
+        uploaded = request.FILES.get('file')
+        if not uploaded:
+            return Response({'detail': 'Image file is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        org_settings = getattr(request.user.organization, 'settings', None)
+        max_kb = org_settings.max_photo_kb if org_settings else 5120
+        mime = uploaded.content_type or img.mime_type
+        ext = r2_storage.validate_image_metadata(mime, uploaded.size, max_kb=max_kb)
+        rel_path = f'products/{img.product_id}/{uuid.uuid4().hex}.{ext}'
+        saved_path = default_storage.save(rel_path, uploaded)
+        img.storage_key = saved_path
+        img.url = request.build_absolute_uri(default_storage.url(saved_path))
+        img.file_size_bytes = uploaded.size
+        img.mime_type = mime
+        img.upload_status = ProductImage.UploadStatus.CONFIRMED
+        img.save(update_fields=['storage_key', 'url', 'file_size_bytes', 'mime_type', 'upload_status', 'updated_at'])
+        if img.is_primary or not img.product.images.filter(upload_status=ProductImage.UploadStatus.CONFIRMED, is_primary=True).exists():
+            set_primary_product_image(img)
+        return Response(ProductImageSerializer(img).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
     def confirm(self, request, pk=None):
@@ -213,6 +238,8 @@ class ProductImageViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         r2_storage.delete_object(instance.storage_key)
+        if not r2_storage.is_configured and instance.storage_key and default_storage.exists(instance.storage_key):
+            default_storage.delete(instance.storage_key)
         instance.delete()
 
 

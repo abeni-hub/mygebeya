@@ -14,7 +14,8 @@ export interface ProductPhoto {
   alt: string;
   angle?: PhotoAngle;
   isMain?: boolean;
-  sizeKb?: number; // mock metadata for the future R2 storage integration
+  sizeKb?: number;
+  file?: File;
 }
 
 export interface BranchStock {
@@ -257,6 +258,27 @@ export interface PointsLedgerEntry {
   saleId: string | null;
   label: string;
   points: number; // may be negative for redemptions
+  createdAt: string;
+}
+
+export interface Reward {
+  id: string;
+  name: string;
+  description: string;
+  pointsCost: number;
+  active: boolean;
+  createdAt: string;
+}
+
+export type RewardRedemptionStatus = 'pending' | 'approved' | 'fulfilled' | 'rejected';
+
+export interface RewardRedemption {
+  id: string;
+  rewardId: string;
+  rewardName: string;
+  resellerId: string;
+  pointsSpent: number;
+  status: RewardRedemptionStatus;
   createdAt: string;
 }
 

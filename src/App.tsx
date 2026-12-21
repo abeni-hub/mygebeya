@@ -50,7 +50,7 @@ const PAGES_FOR: Record<string, string[]> = {
 };
 
 function Router() {
-  const { role, currentUser, authChecked, login, hydrateFromUser } = useStore();
+  const { role, currentUser, authChecked, signedOut, login, hydrateFromUser } = useStore();
   const { isTelegram, startParam, bindBackButton } = useTelegram();
   const [page, setPage] = useState('overview');
 
@@ -112,7 +112,7 @@ function Router() {
     }
   }
 
-  if (!currentUser && !isTelegram) {
+  if ((!currentUser && !isTelegram) || (!currentUser && signedOut)) {
     return (
       <LoginScreen
         onSubmit={async (identifier, password) => {
@@ -123,7 +123,7 @@ function Router() {
   }
 
   return (
-    <TelegramAuthGuard onAuthenticatedUser={hydrateFromUser}>
+    <TelegramAuthGuard onAuthenticatedUser={hydrateFromUser} skipAutoAuth={!isTelegram || Boolean(currentUser)}>
       {currentUser ? (
         <AppShell page={activePage} setPage={setPageSafe}>
           <div key={activePage} className="animate-fade-up">{content}</div>

@@ -15,8 +15,7 @@
     padding-bottom: var(--tg-safe-bottom, 0px);
   }
   html[data-tg-theme='dark'] body {
-    background-color: var(--tg-bg-color, #0f172a);
-    color: var(--tg-text-color, #f8fafc);
+    color-scheme: light;
   }
   h1, h2, h3 {
     @apply font-display tracking-tight;

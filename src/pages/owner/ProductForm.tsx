@@ -107,6 +107,17 @@ export function ProductFormDialog({
     [initial?.code, effectiveBrand],
   );
 
+  const addFiles = (files: FileList | null) => {
+    if (!files) return;
+    const added = Array.from(files).map((file) => ({
+      id: uid('PH'),
+      url: URL.createObjectURL(file),
+      alt: file.name,
+      file,
+    }));
+    setForm((f) => ({ ...f, photos: [...f.photos, ...added] }));
+  };
+
   const addPhoto = (url: string, alt: string) => {
     setForm((f) => ({ ...f, photos: [...f.photos, { id: uid('PH'), url, alt }] }));
   };
@@ -216,23 +227,35 @@ export function ProductFormDialog({
               ))}
             </div>
           )}
-          <div className="rounded-lg border border-dashed border-neutral-300 p-3">
-            <p className="text-xs text-neutral-500 mb-2 flex items-center gap-1.5">
-              <Upload size={13} /> Tap a sample photo to attach (simulates upload):
-            </p>
-            <div className="grid grid-cols-6 gap-1.5">
-              {SAMPLE_PHOTOS.map((s) => (
-                <button
-                  key={s.url}
-                  type="button"
-                  className="aspect-square rounded-md overflow-hidden border border-neutral-200 hover:ring-2 hover:ring-brand-500 transition"
-                  onClick={() => addPhoto(s.url, s.alt)}
-                  aria-label={`Add photo ${s.alt}`}
-                >
-                  <img src={s.url} alt={s.alt} className="w-full h-full object-cover" />
-                </button>
-              ))}
-            </div>
+          <div className="rounded-lg border border-dashed border-neutral-300 p-3 space-y-3">
+            <label className="btn-secondary btn-sm w-fit cursor-pointer">
+              <Upload size={14} /> Upload photo from device
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                className="hidden"
+                onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
+              />
+            </label>
+            <details>
+              <summary className="text-xs text-neutral-500 cursor-pointer select-none">
+                Or pick a sample catalog photo
+              </summary>
+              <div className="grid grid-cols-6 gap-1.5 mt-2">
+                {SAMPLE_PHOTOS.map((s) => (
+                  <button
+                    key={s.url}
+                    type="button"
+                    className="aspect-square rounded-md overflow-hidden border border-neutral-200 hover:ring-2 hover:ring-brand-500 transition"
+                    onClick={() => addPhoto(s.url, s.alt)}
+                    aria-label={`Add photo ${s.alt}`}
+                  >
+                    <img src={s.url} alt={s.alt} className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            </details>
           </div>
         </div>
 

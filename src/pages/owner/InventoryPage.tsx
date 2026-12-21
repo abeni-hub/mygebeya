@@ -38,14 +38,14 @@ export default function InventoryPage() {
   );
 
   const draftFor = (p: Product) =>
-    drafts[p.id] ?? { mode: p.stockMode, qty: p.quantity, status: p.status };
+    drafts[p.id] ?? { mode: p.stockMode, qty: branchFilter === 'all' ? p.quantity : branchQtyOf(p), status: p.status };
 
   const setDraft = (id: string, d: { mode: Product['stockMode']; qty: number | null; status: Product['status'] }) =>
     setDrafts((prev) => ({ ...prev, [id]: d }));
 
-  const save = (p: Product) => {
+  const save = async (p: Product) => {
     const d = draftFor(p);
-    updateStock(p.id, d.mode, d.qty, d.status);
+    await updateStock(p.id, d.mode, d.qty, d.status, branchFilter === 'all' ? undefined : branchFilter);
     setDrafts((prev) => {
       const next = { ...prev };
       delete next[p.id];
@@ -204,7 +204,7 @@ export default function InventoryPage() {
                       )}
                     </td>
                     <td className="table-td text-right">
-                      <button className="btn-primary btn-sm" disabled={!isDirty} onClick={() => save(p)}>
+                      <button className="btn-primary btn-sm" disabled={!isDirty} onClick={() => void save(p)}>
                         <Save size={13} /> Save
                       </button>
                     </td>

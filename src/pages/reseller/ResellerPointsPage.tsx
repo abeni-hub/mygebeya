@@ -6,50 +6,67 @@ import { Badge } from '@/components/Badges';
 import { formatNumber, relativeTime } from '@/lib/format';
 
 export default function ResellerPointsPage() {
-  const { pointsLedger, currentResellerId, settings } = useStore();
+  const { pointsLedger, rewards, rewardRedemptions, currentResellerId, settings, redeemReward } = useStore();
   const mine = pointsLedger.filter((p) => p.resellerId === currentResellerId);
   const earned = mine.filter((p) => p.points > 0).reduce((s, p) => s + p.points, 0);
   const redeemed = mine.filter((p) => p.points < 0).reduce((s, p) => s + Math.abs(p.points), 0);
   const balance = earned - redeemed;
 
-  // Simple reward milestones (sample data, illustrative).
-  const rewards = [
-    { label: '50 pts — 100 ETB airtime', at: 50 },
-    { label: '150 pts — branded shop tote', at: 150 },
-    { label: '300 pts — priority stock reservations', at: 300 },
-    { label: '600 pts — featured reseller badge', at: 600 },
-  ];
-
   return (
     <div>
       <PageHeader
         title="My Points"
-        description={`You earn 1 point per ${settings.pointsPerBirr} ETB of product value sold (sample rule).`}
+        description={`You earn points per unit sold (shop rule: 1 point per ${settings.pointsPerBirr} ETB).`}
       />
 
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
         <StatCard label="Current balance" value={formatNumber(balance)} icon={<Gift size={18} />} tone="good" />
         <StatCard label="Points earned" value={formatNumber(earned)} icon={<Gift size={18} />} />
         <StatCard label="Points redeemed" value={formatNumber(redeemed)} icon={<Gift size={18} />} />
-        <StatCard label="Lifetime sales" value={mine.filter((p) => p.points > 0).length} sub="Point-earning sales" icon={<Trophy size={18} />} />
+        <StatCard label="Lifetime sales" value={mine.filter((p) => p.points > 0).length} sub="Point-earning entries" icon={<Trophy size={18} />} />
       </div>
 
       <div className="grid lg:grid-cols-2 gap-5">
-        <SectionCard title="Reward milestones" description="Sample rewards — the shop decides what points unlock.">
-          <ul className="space-y-3">
-            {rewards.map((r) => {
-              const reached = balance >= r.at;
-              return (
-                <li key={r.label} className="flex items-center justify-between rounded-lg border border-neutral-200 px-4 py-3">
-                  <div>
-                    <p className="text-sm font-medium">{r.label}</p>
-                    {!reached && <p className="text-xs text-neutral-400">{r.at - balance} points to go</p>}
-                  </div>
-                  {reached ? <Badge tone="green">Unlocked</Badge> : <Badge tone="gray">Locked</Badge>}
-                </li>
-              );
-            })}
-          </ul>
+        <SectionCard title="Available rewards" description="Redeem your points for rewards set up by the shop.">
+          {rewards.length === 0 ? (
+            <EmptyState icon={<Gift size={28} />} title="No rewards configured" description="Ask the shop owner to add rewards." />
+          ) : (
+            <ul className="space-y-3">
+              {rewards.map((r) => {
+                const canRedeem = balance >= r.pointsCost;
+                return (
+                  <li key={r.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">{r.pointsCost} pts — {r.name}</p>
+                      {r.description && <p className="text-xs text-neutral-500">{r.description}</p>}
+                      {!canRedeem && <p className="text-xs text-neutral-400">{r.pointsCost - balance} points to go</p>}
+                    </div>
+                    {canRedeem ? (
+                      <button className="btn-primary btn-sm shrink-0" onClick={() => void redeemReward(r.id)}>
+                        Redeem
+                      </button>
+                    ) : (
+                      <Badge tone="gray">Locked</Badge>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {rewardRedemptions.length > 0 && (
+            <div className="mt-5 pt-4 border-t border-neutral-100">
+              <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500 mb-2">My redemptions</p>
+              <ul className="space-y-2">
+                {rewardRedemptions.map((rd) => (
+                  <li key={rd.id} className="flex items-center justify-between text-sm">
+                    <span className="truncate">{rd.rewardName} ({rd.pointsSpent} pts)</span>
+                    <Badge tone={rd.status === 'fulfilled' ? 'green' : rd.status === 'approved' ? 'blue' : rd.status === 'rejected' ? 'red' : 'amber'}>{rd.status}</Badge>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </SectionCard>
 
         <SectionCard title="Points history" description="Every point you earned or redeemed." bodyClassName="p-0">

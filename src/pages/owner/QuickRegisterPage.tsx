@@ -13,6 +13,7 @@ interface DraftPhoto {
   url: string;
   alt: string;
   angle: PhotoAngle;
+  file?: File;
 }
 
 const BLANK = {
@@ -52,6 +53,20 @@ export default function QuickRegisterPage() {
 
   const set = <K extends keyof typeof BLANK>(key: K, value: (typeof BLANK)[K]) => setForm((f) => ({ ...f, [key]: value }));
 
+  const addFiles = (files: FileList | null) => {
+    if (!files) return;
+    setPhotos((prev) => [
+      ...prev,
+      ...Array.from(files).map((file, idx) => ({
+        id: uid('PH'),
+        url: URL.createObjectURL(file),
+        alt: file.name,
+        angle: (prev.length === 0 && idx === 0 ? 'Front' : 'Other') as PhotoAngle,
+        file,
+      })),
+    ]);
+  };
+
   const addPhoto = (url: string, alt: string) => {
     if (photos.some((p) => p.url === url)) return;
     setPhotos((prev) => [...prev, { id: uid('PH'), url, alt, angle: prev.length === 0 ? 'Front' : 'Other' }]);
@@ -86,7 +101,7 @@ export default function QuickRegisterPage() {
       code: generateProductCode(brand),
       description: form.description.trim() || 'Registered quickly at the branch. Details can be completed later.',
       category: form.category,
-      photos: photos.map((p) => ({ id: p.id, url: p.url, alt: p.alt, angle: p.angle, isMain: p.angle === 'Front' })),
+      photos: photos.map((p) => ({ id: p.id, url: p.url, alt: p.alt, angle: p.angle, isMain: p.angle === 'Front', file: p.file })),
       wholesalePrice: Number(form.price),
       points: Number(form.points) || 0,
       quantity,
@@ -220,26 +235,38 @@ export default function QuickRegisterPage() {
               ))}
             </div>
           )}
-          <div className="rounded-lg border border-dashed border-neutral-300 p-3">
-            <p className="text-xs text-neutral-500 mb-2 flex items-center gap-1.5">
-              <Camera size={13} /> Tap to add a photo (simulates the camera):
-            </p>
-            <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
-              {SAMPLE_PHOTOS.map((s) => (
-                <button
-                  key={s.url}
-                  type="button"
-                  className={cn(
-                    'aspect-square rounded-md overflow-hidden border transition',
-                    photos.some((p) => p.url === s.url) ? 'border-brand-600 ring-2 ring-brand-500 opacity-60' : 'border-neutral-200 hover:ring-2 hover:ring-brand-500',
-                  )}
-                  onClick={() => addPhoto(s.url, s.alt)}
-                  aria-label={`Add photo ${s.alt}`}
-                >
-                  <img src={s.url} alt={s.alt} className="w-full h-full object-cover" />
-                </button>
-              ))}
-            </div>
+          <div className="rounded-lg border border-dashed border-neutral-300 p-3 space-y-3">
+            <label className="btn-primary btn-sm w-fit cursor-pointer">
+              <Camera size={14} /> Take or upload photos
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                className="hidden"
+                onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
+              />
+            </label>
+            <details>
+              <summary className="text-xs text-neutral-500 cursor-pointer select-none">
+                Or pick a sample catalog photo
+              </summary>
+              <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5 mt-2">
+                {SAMPLE_PHOTOS.map((s) => (
+                  <button
+                    key={s.url}
+                    type="button"
+                    className={cn(
+                      'aspect-square rounded-md overflow-hidden border transition',
+                      photos.some((p) => p.url === s.url) ? 'border-brand-600 ring-2 ring-brand-500 opacity-60' : 'border-neutral-200 hover:ring-2 hover:ring-brand-500',
+                    )}
+                    onClick={() => addPhoto(s.url, s.alt)}
+                    aria-label={`Add photo ${s.alt}`}
+                  >
+                    <img src={s.url} alt={s.alt} className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            </details>
           </div>
         </SectionCard>
 
@@ -280,7 +307,7 @@ export default function QuickRegisterPage() {
       </div>
 
       {/* Sticky save bar — always reachable on mobile */}
-      <div className="fixed bottom-16 lg:bottom-0 inset-x-0 lg:left-64 z-20 px-4 py-3 bg-white/95 backdrop-blur border-t border-neutral-200">
+      <div className="fixed bottom-16 lg:bottom-0 inset-x-0 lg:left-64 z-20 px-4 py-3 bg-white/95 backdrop-blur border-t border-neutral-200" style={{ paddingBottom: 'calc(0.75rem + var(--tg-safe-bottom, 0px))' }}>
         <div className="max-w-xl mx-auto flex items-center gap-3">
           <div className="min-w-0 flex-1 text-sm">
             {form.name.trim() ? (

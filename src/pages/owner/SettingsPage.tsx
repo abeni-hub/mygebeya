@@ -55,14 +55,13 @@ export default function SettingsPage() {
       <div className="mt-5">
         <SectionCard
           title="Image storage"
-          description="Where product photos are kept. Cloudflare R2 integration is planned — metadata below is stored now so the switch is seamless."
+          description="Product photos upload directly to Cloudflare R2 when configured, or to local server storage otherwise."
         >
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Storage provider">
               <select className="input" value={form.imageStorage.provider} onChange={(e) => set('imageStorage', { ...form.imageStorage, provider: e.target.value })}>
                 <option value="Cloudflare R2">Cloudflare R2</option>
-                <option value="Cloudflare R2 (planned)">Cloudflare R2 (planned)</option>
-                <option value="Local (prototype)">Local (prototype)</option>
+                <option value="Local">Local server media</option>
               </select>
             </Field>
             <Field label="Max photo size (KB)">
@@ -95,8 +94,7 @@ export default function SettingsPage() {
             </label>
           </div>
           <p className="mt-3 text-xs text-neutral-400">
-            Prototype note: photos are simulated with sample images. When the Cloudflare R2 bucket is connected, these rules will govern real uploads —
-            the per-photo size shown on products is mock metadata.
+            Upload size limit applies to both Cloudflare R2 presigned uploads and direct server media uploads.
           </p>
         </SectionCard>
       </div>

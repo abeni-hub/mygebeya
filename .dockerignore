@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-ssr
+.git
+backend
+docs
+.bolt
+*.log
+.env
+.env.*

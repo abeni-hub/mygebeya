@@ -9,9 +9,12 @@ import type {
   PointsLedgerEntry,
   Product,
   ProductCategory,
+  ProductPhoto,
   Promotion,
   Reservation,
   Reseller,
+  Reward,
+  RewardRedemption,
   Role,
   Sale,
   Settlement,
@@ -40,6 +43,11 @@ export interface ApiUser {
     status: 'active' | 'inactive';
     joined_at: string;
   } | null;
+  telegram?: {
+    linked: boolean;
+    username: string;
+    notifications_enabled: boolean;
+  };
 }
 
 export class ApiError extends Error {
@@ -208,6 +216,73 @@ export async function linkTelegramIdentity(initData: string): Promise<void> {
     method: 'POST',
     body: JSON.stringify({ init_data: initData, notifications_enabled: true }),
   });
+}
+
+export async function updateTelegramNotifications(notificationsEnabled: boolean): Promise<{ notifications_enabled: boolean }> {
+  return apiRequest<{ notifications_enabled: boolean }>('/auth/telegram/preferences/', {
+    method: 'PATCH',
+    body: JSON.stringify({ notifications_enabled: notificationsEnabled }),
+  });
+}
+
+export async function unlinkTelegramAccount(): Promise<void> {
+  await apiRequest('/auth/telegram/unlink/', { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function uploadProductPhoto(productId: string, photo: ProductPhoto, index: number): Promise<void> {
+  if (!photo.file) {
+    await apiRequest('/product-images/', {
+      method: 'POST',
+      body: JSON.stringify({
+        product: productId,
+        url: photo.url,
+        alt: photo.alt,
+        angle: photo.angle || 'Front',
+        display_order: index,
+        is_primary: index === 0 || Boolean(photo.isMain),
+      }),
+    });
+    return;
+  }
+  const file = photo.file;
+  const mimeType = file.type || 'image/jpeg';
+  const presign = await apiRequest<{
+    id: string;
+    upload_url: string;
+    storage_mode?: 'r2' | 'local';
+  }>('/product-images/presign/', {
+    method: 'POST',
+    body: JSON.stringify({
+      product: productId,
+      mime_type: mimeType,
+      file_size_bytes: file.size,
+      angle: photo.angle || 'Front',
+      alt: photo.alt,
+      is_primary: index === 0 || Boolean(photo.isMain),
+    }),
+  });
+
+  if (presign.storage_mode === 'r2') {
+    const putResp = await fetch(presign.upload_url, {
+      method: 'PUT',
+      headers: { 'Content-Type': mimeType },
+      body: file,
+    });
+    if (!putResp.ok) {
+      throw new Error(`Image upload to storage failed (${putResp.status}).`);
+    }
+    await apiRequest(`/product-images/${presign.id}/confirm/`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  } else {
+    const form = new FormData();
+    form.append('file', file);
+    await apiRequest(`/product-images/${presign.id}/upload/`, {
+      method: 'POST',
+      body: form,
+    });
+  }
 }
 
 export async function logoutSession(): Promise<void> {
@@ -533,5 +608,30 @@ export function adaptSettings(s: any): AppSettings {
       maxPhotoKb: Number(s.max_photo_kb ?? 800),
       generateThumbnails: Boolean(s.generate_thumbnails),
     },
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptReward(r: any): Reward {
+  return {
+    id: r.id,
+    name: r.name,
+    description: r.description || '',
+    pointsCost: Number(r.points_cost),
+    active: Boolean(r.active),
+    createdAt: r.created_at,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptRewardRedemption(r: any): RewardRedemption {
+  return {
+    id: r.id,
+    rewardId: r.reward,
+    rewardName: r.reward_name || '',
+    resellerId: r.reseller,
+    pointsSpent: Number(r.points_spent),
+    status: r.status,
+    createdAt: r.created_at,
   };
 }

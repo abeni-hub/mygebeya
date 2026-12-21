@@ -1,5 +1,6 @@
 from datetime import timedelta
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -217,3 +218,35 @@ def test_superuser_explicitly_without_organization_gets_clean_403_not_500(api_cl
     assert api_client.get('/api/v1/products/').status_code == 403
     assert api_client.post('/api/v1/users/', {}).status_code == 403
     assert api_client.get('/api/v1/notifications/').status_code == 403
+
+
+@pytest.mark.django_db
+def test_health_endpoint_and_local_image_upload_fallback(api_client, org, owner_user, branches, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    health = api_client.get('/health/')
+    assert health.status_code == 200
+    assert health.json() == {'status': 'ok'}
+
+    prod, _ = create_product(
+        organization=org, user=owner_user, name='Local Photo Watch', category='Watches',
+        wholesale_price=2500, points=2, branch=branches['main'], initial_quantity=2,
+    )
+    api_client.force_authenticate(user=owner_user)
+    me = api_client.get('/api/v1/auth/me/').data
+    assert me['telegram'] == {'linked': False, 'username': '', 'notifications_enabled': False}
+
+    presign = api_client.post('/api/v1/product-images/presign/', {
+        'product': str(prod.id),
+        'mime_type': 'image/jpeg',
+        'file_size_bytes': 128,
+        'angle': 'Front',
+        'is_primary': True,
+    }, format='json')
+    assert presign.status_code == 201
+    assert presign.data['storage_mode'] == 'local'
+
+    img_file = SimpleUploadedFile('watch.jpg', b'\xff\xd8\xff\xe0testjpeg', content_type='image/jpeg')
+    up = api_client.post(f"/api/v1/product-images/{presign.data['id']}/upload/", {'file': img_file}, format='multipart')
+    assert up.status_code == 200
+    assert up.data['upload_status'] == 'confirmed'
+    assert '/media/products/' in up.data['url']

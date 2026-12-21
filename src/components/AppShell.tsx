@@ -261,7 +261,11 @@ export function AppShell({
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10 w-full max-w-[1440px] mx-auto">{children}</main>
 
         {/* Mobile bottom nav */}
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-neutral-200 grid grid-cols-4 h-16" aria-label="Primary mobile">
+        <nav
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-neutral-200 grid grid-cols-4 min-h-[4rem]"
+          style={{ paddingBottom: 'var(--tg-safe-bottom, 0px)' }}
+          aria-label="Primary mobile"
+        >
           {navWithBadges.slice(0, 4).map((item) => (
             <button
               key={item.id}
