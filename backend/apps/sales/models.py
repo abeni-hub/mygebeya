@@ -1,0 +1,87 @@
+from decimal import Decimal
+from django.conf import settings
+from django.db import models
+from django.db.models import Q
+
+from apps.common.models import TimeStampedUUIDModel
+from apps.common.utils import generate_code, week_key_of
+
+
+class Sale(TimeStampedUUIDModel):
+    class Status(models.TextChoices):
+        PENDING_APPROVAL = 'pending-approval', 'Pending approval'
+        COMPLETED = 'completed', 'Completed'
+        CANCELLED = 'cancelled', 'Cancelled'
+        RETURNED = 'returned', 'Returned'
+
+    organization = models.ForeignKey('organizations.Organization', on_delete=models.CASCADE, related_name='sales')
+    code = models.CharField(max_length=40, unique=True)
+    order = models.OneToOneField('orders.Order', on_delete=models.SET_NULL, null=True, blank=True, related_name='sale')
+    product = models.ForeignKey('inventory.Product', on_delete=models.PROTECT, related_name='sales')
+    branch = models.ForeignKey('branches.Branch', on_delete=models.PROTECT, related_name='sales')
+    reseller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='sales')
+    delivery_record = models.OneToOneField(
+        'delivery.DeliveryRecord', on_delete=models.SET_NULL, null=True, blank=True, related_name='sale'
+    )
+
+    customer_name = models.CharField(max_length=150)
+    customer_phone = models.CharField(max_length=32)
+    quantity = models.PositiveIntegerField()
+
+    # Historical snapshots
+    product_name_snapshot = models.CharField(max_length=255)
+    product_code_snapshot = models.CharField(max_length=40)
+    wholesale_price = models.DecimalField(max_digits=12, decimal_places=2)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2)
+    points_per_unit = models.PositiveIntegerField(default=0)
+
+    # Delivery arrangement snapshot
+    delivery_method = models.CharField(max_length=16, default='pickup')
+    delivery_fee_method = models.CharField(max_length=16, default='separate')
+    delivery_fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    delivery_fee_payer = models.CharField(max_length=16, default='customer')
+    delivery_zone = models.ForeignKey(
+        'delivery.DeliveryZone', on_delete=models.SET_NULL, null=True, blank=True, related_name='sales'
+    )
+    delivery_status = models.CharField(max_length=16, default='pending')
+
+    # Server-calculated financials
+    reseller_earning = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    owner_due = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    promotion_discount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    promotion_snapshot = models.JSONField(default=list, blank=True)
+    points_earned = models.PositiveIntegerField(default=0)
+
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING_APPROVAL, db_index=True)
+    week_key = models.CharField(max_length=16, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.CheckConstraint(condition=Q(quantity__gte=1), name='chk_sale_qty_pos'),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            self.code = generate_code('SL')
+        if not self.week_key:
+            self.week_key = week_key_of()
+        super().save(*args, **kwargs)
+
+
+class SaleReturn(TimeStampedUUIDModel):
+    sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name='returns')
+    quantity = models.PositiveIntegerField()
+    reason = models.TextField(blank=True, default='')
+    physical_returned = models.BooleanField(default=False)
+    inspected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='inspected_returns'
+    )
+    inspected_at = models.DateTimeField(null=True, blank=True)
+    stock_restored = models.BooleanField(default=False)
+    earnings_reversed = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    points_reversed = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['-created_at']

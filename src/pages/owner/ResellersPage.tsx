@@ -1,0 +1,280 @@
+import React, { useMemo, useState } from 'react';
+import { Pencil, Phone, UserPlus, Users, View } from 'lucide-react';
+import { useStore } from '@/lib/store';
+import { PageHeader, SearchInput, EmptyState, StatCard, SectionCard } from '@/components/ui';
+import { Badge } from '@/components/Badges';
+import { Dialog, Field } from '@/components/Dialog';
+import { formatETB, formatDate, initials, weekKeyOf } from '@/lib/format';
+import type { Reseller } from '@/types';
+
+function ResellerDialog({
+  initial,
+  onClose,
+  onSave,
+}: {
+  initial: Reseller | null;
+  onClose: () => void;
+  onSave: (r: Reseller & { password?: string }) => Promise<void> | void;
+}) {
+  const isNew = !initial;
+  const [form, setForm] = useState({
+    name: initial?.name ?? '',
+    phone: initial?.phone ?? '',
+    town: initial?.town ?? '',
+    password: '',
+  });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
+
+  const submit = async () => {
+    if (!form.name.trim()) return setError('Name is required.');
+    if (!form.phone.trim()) return setError('Phone is required.');
+    if (isNew && form.password && form.password.length < 8) return setError('Password must be at least 8 characters.');
+    setError('');
+    setSaving(true);
+    try {
+      await onSave({
+        id: initial?.id ?? '',
+        name: form.name.trim(),
+        phone: form.phone.trim(),
+        town: form.town.trim() || 'Addis Ababa',
+        joinedAt: initial?.joinedAt ?? new Date().toISOString().slice(0, 10),
+        status: initial?.status ?? 'active',
+        ...(isNew && form.password ? { password: form.password } : {}),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save reseller.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={isNew ? 'Add reseller' : `Edit ${initial?.name}`}
+      description={isNew ? 'Create an active reseller login for this shop.' : 'Update the reseller profile details.'}
+    >
+      <div className="space-y-4">
+        <Field label="Full name">
+          <input className="input" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Selam Bekele" />
+        </Field>
+        <Field label="Phone">
+          <input className="input" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="+251 9.. ... ..." />
+        </Field>
+        <Field label="Area / town">
+          <input className="input" value={form.town} onChange={(e) => set('town', e.target.value)} placeholder="e.g. Bole, Addis Ababa" />
+        </Field>
+        {isNew && (
+          <Field label="Initial password (optional)" hint="Minimum 8 characters; defaults to ResellerPass123! if left blank.">
+            <input className="input" type="password" value={form.password} onChange={(e) => set('password', e.target.value)} placeholder="At least 8 characters" />
+          </Field>
+        )}
+        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+        <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
+          <button className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" disabled={saving} onClick={() => void submit()}>
+            <UserPlus size={15} /> {saving ? 'Saving...' : isNew ? 'Add reseller' : 'Save changes'}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function ResellerDetailDialog({
+  reseller,
+  onClose,
+  onEdit,
+}: {
+  reseller: Reseller | null;
+  onClose: () => void;
+  onEdit: (r: Reseller) => void;
+}) {
+  const { sales, pointsLedger } = useStore();
+  if (!reseller) return null;
+  const rs = sales.filter((s) => s.resellerId === reseller.id && s.status === 'completed');
+  const totalSales = rs.reduce((sum, s) => sum + s.unitPrice * s.quantity, 0);
+  const units = rs.reduce((sum, s) => sum + s.quantity, 0);
+  const points = pointsLedger.filter((p) => p.resellerId === reseller.id).reduce((sum, p) => sum + p.points, 0);
+  const recent = rs.slice(0, 5);
+
+  return (
+    <Dialog open onClose={onClose} title={reseller.name} description={`${reseller.town} · Joined ${formatDate(reseller.joinedAt)}`} wide>
+      <div className="space-y-5">
+        <div className="flex items-center gap-4">
+          <span className="w-14 h-14 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-lg font-bold">{initials(reseller.name)}</span>
+          <div className="text-sm">
+            <p className="flex items-center gap-1.5 text-neutral-600"><Phone size={13} /> {reseller.phone}</p>
+            <div className="mt-1.5">
+              {reseller.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="gray">Inactive</Badge>}
+            </div>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
+            <p className="text-xs text-neutral-500">Completed sales</p>
+            <p className="font-bold">{rs.length} <span className="text-xs font-normal text-neutral-400">({units} units)</span></p>
+          </div>
+          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
+            <p className="text-xs text-neutral-500">Total revenue</p>
+            <p className="font-bold">{formatETB(totalSales)}</p>
+          </div>
+          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
+            <p className="text-xs text-neutral-500">Points balance</p>
+            <p className="font-bold">{points} pts</p>
+          </div>
+        </div>
+        <div>
+          <p className="text-xs font-medium text-neutral-500 mb-1.5">Recent sales</p>
+          {recent.length === 0 ? (
+            <p className="text-sm text-neutral-400">No completed sales yet.</p>
+          ) : (
+            <ul className="divide-y divide-neutral-100 rounded-lg border border-neutral-100">
+              {recent.map((s) => (
+                <li key={s.id} className="px-3.5 py-2.5 flex items-center justify-between text-sm">
+                  <span className="text-neutral-600">{formatDate(s.createdAt)}</span>
+                  <span className="font-semibold">{formatETB(s.unitPrice * s.quantity)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="flex justify-end gap-2">
+          <button className="btn-secondary" onClick={onClose}>Close</button>
+          <button className="btn-primary" onClick={() => { onEdit(reseller); onClose(); }}>
+            <Pencil size={15} /> Edit reseller
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+export default function ResellersPage() {
+  const { resellers, sales, pointsLedger, addReseller, saveReseller, setResellerStatus } = useStore();
+  const [query, setQuery] = useState('');
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<Reseller | null>(null);
+  const [detail, setDetail] = useState<Reseller | null>(null);
+
+  const stats = useMemo(
+    () =>
+      resellers.map((r) => {
+        const rs = sales.filter((s) => s.resellerId === r.id && s.status === 'completed');
+        const totalSales = rs.reduce((sum, s) => sum + s.unitPrice * s.quantity, 0);
+        const units = rs.reduce((sum, s) => sum + s.quantity, 0);
+        const points = pointsLedger.filter((p) => p.resellerId === r.id).reduce((sum, p) => sum + p.points, 0);
+        return { ...r, totalSales, units, points, saleCount: rs.length };
+      }),
+    [resellers, sales, pointsLedger],
+  );
+
+  const filtered = stats.filter(
+    (r) =>
+      !query ||
+      r.name.toLowerCase().includes(query.toLowerCase()) ||
+      r.town.toLowerCase().includes(query.toLowerCase()),
+  );
+
+  const handleSave = async (r: Reseller & { password?: string }) => {
+    if (!r.id) await addReseller({ name: r.name, phone: r.phone, town: r.town, password: r.password });
+    else await saveReseller(r);
+    setDialogOpen(false);
+    setEditing(null);
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title="Resellers"
+        description="People who sell your products and earn margin plus reward points."
+        actions={
+          <button className="btn-primary" onClick={() => { setEditing(null); setDialogOpen(true); }}>
+            <UserPlus size={16} /> Add reseller
+          </button>
+        }
+      />
+
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+        <StatCard label="Total resellers" value={resellers.length} icon={<Users size={18} />} />
+        <StatCard label="Active" value={resellers.filter((r) => r.status === 'active').length} tone="good" icon={<Users size={18} />} />
+        <StatCard label="Sales this week" value={sales.filter((s) => s.weekKey === weekKeyOf(new Date())).length} icon={<Users size={18} />} />
+        <StatCard label="Top seller" value={stats.slice().sort((a, b) => b.totalSales - a.totalSales)[0]?.name.split(' ')[0] ?? '—'} sub="By revenue" icon={<Users size={18} />} />
+      </div>
+
+      <div className="mb-4">
+        <SearchInput value={query} onChange={setQuery} placeholder="Search resellers by name or area..." className="max-w-md" />
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="card"><EmptyState icon={<Users size={28} />} title="No resellers found" /></div>
+      ) : (
+        <SectionCard title={`${filtered.length} resellers`} bodyClassName="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px]">
+              <thead className="bg-neutral-50">
+                <tr>
+                  <th className="table-th">Reseller</th>
+                  <th className="table-th">Contact</th>
+                  <th className="table-th">Joined</th>
+                  <th className="table-th">Sales</th>
+                  <th className="table-th">Revenue</th>
+                  <th className="table-th">Points</th>
+                  <th className="table-th">Status</th>
+                  <th className="table-th text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((r) => (
+                  <tr key={r.id} className="hover:bg-neutral-50/60">
+                    <td className="table-td">
+                      <button className="flex items-center gap-3 text-left" onClick={() => setDetail(r)}>
+                        <span className="w-9 h-9 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-xs font-bold">{initials(r.name)}</span>
+                        <div>
+                          <p className="font-medium">{r.name}</p>
+                          <p className="text-xs text-neutral-400">{r.town}</p>
+                        </div>
+                      </button>
+                    </td>
+                    <td className="table-td text-sm">{r.phone}</td>
+                    <td className="table-td text-sm">{formatDate(r.joinedAt)}</td>
+                    <td className="table-td text-sm tabular-nums">{r.saleCount} ({r.units} units)</td>
+                    <td className="table-td font-semibold">{formatETB(r.totalSales)}</td>
+                    <td className="table-td text-sm tabular-nums">{r.points}</td>
+                    <td className="table-td">
+                      {r.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="gray">Inactive</Badge>}
+                    </td>
+                    <td className="table-td text-right">
+                      <div className="flex gap-1 justify-end items-center">
+                        <button className="btn-ghost btn-sm" onClick={() => setDetail(r)} aria-label={`View ${r.name}`}><View size={14} /></button>
+                        <button className="btn-ghost btn-sm" onClick={() => { setEditing(r); setDialogOpen(true); }} aria-label={`Edit ${r.name}`}><Pencil size={14} /></button>
+                        <button
+                          className="btn-secondary btn-sm"
+                          onClick={() => setResellerStatus(r.id, r.status === 'active' ? 'inactive' : 'active')}
+                        >
+                          {r.status === 'active' ? 'Deactivate' : 'Reactivate'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      )}
+
+      {dialogOpen && (
+        <ResellerDialog initial={editing} onClose={() => { setDialogOpen(false); setEditing(null); }} onSave={handleSave} />
+      )}
+      <ResellerDetailDialog
+        reseller={detail}
+        onClose={() => setDetail(null)}
+        onEdit={(r) => { setEditing(r); setDialogOpen(true); }}
+      />
+    </div>
+  );
+}

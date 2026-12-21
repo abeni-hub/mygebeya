@@ -1,0 +1,115 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  PackageCheck,
+  Truck,
+  XCircle,
+} from 'lucide-react';
+import { cn, formatETB } from '@/lib/format';
+import type { DeliveryStatus, OrderStatus, ReservationStatus, SaleStatus, SettlementStatus } from '@/types';
+
+export type BadgeTone = 'green' | 'amber' | 'red' | 'gray' | 'blue' | 'violet' | 'dark';
+
+const TONES: Record<BadgeTone, string> = {
+  green: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  amber: 'bg-amber-50 text-amber-700 border-amber-200',
+  red: 'bg-red-50 text-red-700 border-red-200',
+  gray: 'bg-neutral-100 text-neutral-600 border-neutral-200',
+  blue: 'bg-sky-50 text-sky-700 border-sky-200',
+  violet: 'bg-teal-50 text-teal-700 border-teal-200',
+  dark: 'bg-neutral-900 text-white border-neutral-900',
+};
+
+export function Badge({ tone = 'gray', children, className }: { tone?: BadgeTone; children: React.ReactNode; className?: string }) {
+  return (
+    <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium', TONES[tone], className)}>
+      {children}
+    </span>
+  );
+}
+
+export function AvailabilityBadge({ status }: { status: 'available' | 'sold-out' }) {
+  return status === 'available' ? (
+    <Badge tone="green">
+      <CheckCircle2 size={12} /> Available
+    </Badge>
+  ) : (
+    <Badge tone="red">
+      <XCircle size={12} /> Sold out
+    </Badge>
+  );
+}
+
+const RESERVATION_META: Record<ReservationStatus, { tone: BadgeTone; icon: React.ReactNode; label: string }> = {
+  pending: { tone: 'amber', icon: <Clock size={12} />, label: 'Pending' },
+  approved: { tone: 'green', icon: <CheckCircle2 size={12} />, label: 'Approved' },
+  rejected: { tone: 'red', icon: <XCircle size={12} />, label: 'Rejected' },
+  expired: { tone: 'gray', icon: <Clock size={12} />, label: 'Expired' },
+};
+
+export function ReservationBadge({ status }: { status: ReservationStatus }) {
+  const m = RESERVATION_META[status];
+  return (
+    <Badge tone={m.tone}>
+      {m.icon} {m.label}
+    </Badge>
+  );
+}
+
+const ORDER_META: Record<OrderStatus, { tone: BadgeTone; label: string }> = {
+  confirmed: { tone: 'green', label: 'Confirmed order' },
+  cancelled: { tone: 'gray', label: 'Cancelled' },
+};
+
+export function OrderBadge({ status }: { status: OrderStatus }) {
+  const m = ORDER_META[status];
+  return <Badge tone={m.tone}>{m.label}</Badge>;
+}
+
+export function SaleStatusBadge({ status }: { status: SaleStatus }) {
+  return status === 'completed' ? (
+    <Badge tone="green">
+      <CheckCircle2 size={12} /> Completed
+    </Badge>
+  ) : (
+    <Badge tone="amber">
+      <Clock size={12} /> Pending approval
+    </Badge>
+  );
+}
+
+const DELIVERY_META: Record<DeliveryStatus, { tone: BadgeTone; icon: React.ReactNode; label: string }> = {
+  pending: { tone: 'amber', icon: <Clock size={12} />, label: 'Pending' },
+  'in-transit': { tone: 'blue', icon: <Truck size={12} />, label: 'In transit' },
+  delivered: { tone: 'green', icon: <PackageCheck size={12} />, label: 'Delivered' },
+  failed: { tone: 'red', icon: <AlertTriangle size={12} />, label: 'Failed' },
+  returned: { tone: 'gray', icon: <ArrowRight size={12} />, label: 'Returned' },
+};
+
+export function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
+  const m = DELIVERY_META[status];
+  return (
+    <Badge tone={m.tone}>
+      {m.icon} {m.label}
+    </Badge>
+  );
+}
+
+const SETTLEMENT_META: Record<SettlementStatus, { tone: BadgeTone; label: string }> = {
+  draft: { tone: 'gray', label: 'Draft' },
+  approved: { tone: 'blue', label: 'Approved' },
+  'partially-paid': { tone: 'amber', label: 'Partially paid' },
+  paid: { tone: 'green', label: 'Paid' },
+};
+
+export function SettlementBadge({ status }: { status: SettlementStatus }) {
+  const m = SETTLEMENT_META[status];
+  return <Badge tone={m.tone}>{m.label}</Badge>;
+}
+
+export function Money({ amount, className }: { amount: number; className?: string }) {
+  return <span className={cn('font-semibold tabular-nums', className)}>{formatETB(amount)}</span>;
+}

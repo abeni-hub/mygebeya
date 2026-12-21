@@ -1,0 +1,462 @@
+import re
+from decimal import Decimal
+from django.db import transaction
+from django.db.models import Sum
+from django.utils import timezone
+
+from apps.audit.services import log_audit
+from apps.branches.models import Branch
+from apps.common.exceptions import ConflictError, DomainError, InsufficientStockError
+from apps.notifications.models import Notification
+from apps.notifications.services import emit_notification
+from .models import BranchStock, Product, ProductImage, StockBatch, StockMovement, StockTransfer
+
+
+def _norm(val: str) -> str:
+    return re.sub(r'[^a-z0-9]', '', (val or '').lower())
+
+
+def find_similar_products(organization, brand: str, model: str = '', variant: str = '', exclude_id=None):
+    """Return possible duplicate listings for warning only; never merge."""
+    if not brand:
+        return Product.objects.none()
+    qs = Product.objects.filter(organization=organization, brand__iexact=brand.strip())
+    if exclude_id:
+        qs = qs.exclude(id=exclude_id)
+    target_key = '|'.join(filter(None, [_norm(model), _norm(variant)]))
+    matches = []
+    for p in qs:
+        p_key = '|'.join(filter(None, [_norm(p.model), _norm(p.variant)]))
+        if (not target_key and not p_key) or (target_key and p_key and target_key == p_key):
+            matches.append(p)
+    return matches
+
+
+def sync_product_status(product: Product) -> None:
+    if product.status in (Product.Status.ARCHIVED, Product.Status.TEMPORARILY_UNAVAILABLE):
+        return
+    if product.stock_mode == Product.StockMode.EXACT:
+        agg = product.branch_stocks.aggregate(
+            total_avail=Sum('physical_quantity') - Sum('reserved_quantity') - Sum('committed_quantity')
+        )
+        total = agg['total_avail'] or 0
+        new_status = Product.Status.ACTIVE if total > 0 else Product.Status.SOLD_OUT
+    else:
+        any_avail = product.branch_stocks.filter(is_available=True).exists()
+        new_status = Product.Status.ACTIVE if any_avail else Product.Status.SOLD_OUT
+
+    if product.status != new_status:
+        product.status = new_status
+        product.save(update_fields=['status', 'updated_at'])
+
+
+@transaction.atomic
+def create_product(
+    *,
+    organization,
+    user,
+    name: str,
+    category: str,
+    wholesale_price: Decimal,
+    points: int = 0,
+    brand: str = '',
+    model: str = '',
+    variant: str = '',
+    barcode: str = '',
+    manufacturer_model_number: str = '',
+    description: str = '',
+    stock_mode: str = Product.StockMode.EXACT,
+    branch: Branch | None = None,
+    initial_quantity: int = 0,
+    note: str = 'Initial stock',
+):
+    similar = find_similar_products(organization, brand=brand, model=model, variant=variant)
+    product = Product.objects.create(
+        organization=organization,
+        name=name,
+        brand=brand,
+        model=model,
+        variant=variant,
+        barcode=barcode,
+        manufacturer_model_number=manufacturer_model_number,
+        description=description,
+        category=category,
+        wholesale_price=wholesale_price,
+        points=points,
+        stock_mode=stock_mode,
+        status=Product.Status.ACTIVE if (stock_mode == Product.StockMode.AVAILABILITY_ONLY or initial_quantity > 0) else Product.Status.SOLD_OUT,
+        created_by=user,
+        updated_by=user,
+    )
+    if branch is not None:
+        if branch.organization_id != organization.id:
+            raise DomainError('Branch does not belong to your organization.')
+        if stock_mode == Product.StockMode.EXACT and initial_quantity > 0:
+            receive_stock(
+                product=product,
+                branch=branch,
+                quantity=initial_quantity,
+                unit_price=wholesale_price,
+                user=user,
+                note=note,
+                kind=StockMovement.Kind.OPENING,
+            )
+        else:
+            BranchStock.objects.get_or_create(
+                product=product,
+                branch=branch,
+                defaults={'physical_quantity': 0, 'is_available': True},
+            )
+    log_audit(
+        organization=organization,
+        user=user,
+        branch=branch,
+        action='product.created',
+        entity_type='Product',
+        entity_id=str(product.id),
+        after_data={'code': product.code, 'name': product.name, 'initial_quantity': initial_quantity},
+    )
+    return product, similar
+
+
+@transaction.atomic
+def receive_stock(
+    *,
+    product: Product,
+    branch: Branch,
+    quantity: int,
+    unit_price: Decimal | None = None,
+    user=None,
+    note: str = '',
+    kind: str = StockMovement.Kind.ARRIVAL,
+) -> StockBatch:
+    if quantity <= 0:
+        raise DomainError('Incoming stock quantity must be positive.')
+    if branch.organization_id != product.organization_id:
+        raise DomainError('Branch and product must belong to the same organization.')
+
+    price = unit_price if unit_price is not None else product.wholesale_price
+    bs, _ = BranchStock.objects.select_for_update().get_or_create(
+        product=product,
+        branch=branch,
+        defaults={'physical_quantity': 0, 'reserved_quantity': 0, 'committed_quantity': 0},
+    )
+    prev = bs.physical_quantity
+    bs.physical_quantity = prev + quantity
+    bs.is_available = True
+    bs.save(update_fields=['physical_quantity', 'is_available', 'updated_at'])
+
+    batch = StockBatch.objects.create(
+        product=product,
+        branch=branch,
+        quantity_received=quantity,
+        remaining_quantity=quantity,
+        unit_price_at_arrival=price,
+        recorded_by=user,
+        note=note,
+    )
+    StockMovement.objects.create(
+        organization=product.organization,
+        product=product,
+        branch=branch,
+        kind=kind,
+        quantity=quantity,
+        previous_balance=prev,
+        new_balance=bs.physical_quantity,
+        unit_price_at_arrival=price,
+        reference_type='StockBatch',
+        reference_id=str(batch.id),
+        recorded_by=user,
+        note=note,
+    )
+    sync_product_status(product)
+    return batch
+
+
+@transaction.atomic
+def adjust_stock(
+    *,
+    product: Product,
+    branch: Branch,
+    delta: int,
+    user=None,
+    note: str = '',
+    kind: str = StockMovement.Kind.ADJUSTMENT,
+    reference_type: str = '',
+    reference_id: str = '',
+) -> BranchStock:
+    if delta == 0:
+        raise DomainError('Adjustment delta cannot be zero.')
+    bs, _ = BranchStock.objects.select_for_update().get_or_create(
+        product=product,
+        branch=branch,
+        defaults={'physical_quantity': 0, 'reserved_quantity': 0, 'committed_quantity': 0},
+    )
+    prev = bs.physical_quantity
+    new_phys = prev + delta
+    if new_phys < 0:
+        raise InsufficientStockError('Stock adjustment would result in negative physical stock.')
+    if new_phys < (bs.reserved_quantity + bs.committed_quantity):
+        raise InsufficientStockError('Cannot reduce physical stock below reserved and committed quantities.')
+
+    bs.physical_quantity = new_phys
+    bs.save(update_fields=['physical_quantity', 'updated_at'])
+
+    StockMovement.objects.create(
+        organization=product.organization,
+        product=product,
+        branch=branch,
+        kind=kind,
+        quantity=delta,
+        previous_balance=prev,
+        new_balance=new_phys,
+        reference_type=reference_type,
+        reference_id=reference_id,
+        recorded_by=user,
+        note=note,
+    )
+    sync_product_status(product)
+    log_audit(
+        organization=product.organization,
+        user=user,
+        branch=branch,
+        action='stock.adjusted',
+        entity_type='BranchStock',
+        entity_id=str(bs.id),
+        before_data={'physical_quantity': prev},
+        after_data={'physical_quantity': new_phys, 'delta': delta, 'kind': kind},
+        reason=note,
+    )
+    return bs
+
+
+@transaction.atomic
+def request_stock_transfer(
+    *,
+    product: Product,
+    from_branch: Branch,
+    to_branch: Branch,
+    quantity: int,
+    user,
+    note: str = '',
+) -> StockTransfer:
+    if from_branch.id == to_branch.id:
+        raise DomainError('Source and destination branches must be different.')
+    if quantity <= 0:
+        raise DomainError('Transfer quantity must be positive.')
+    if from_branch.organization_id != product.organization_id or to_branch.organization_id != product.organization_id:
+        raise DomainError('All entities must belong to the same organization.')
+
+    bs = BranchStock.objects.select_for_update().filter(product=product, branch=from_branch).first()
+    avail = bs.available_quantity if bs else 0
+    if product.stock_mode == Product.StockMode.EXACT and avail < quantity:
+        raise InsufficientStockError(f'Source branch only has {avail} available units.')
+
+    transfer = StockTransfer.objects.create(
+        organization=product.organization,
+        product=product,
+        from_branch=from_branch,
+        to_branch=to_branch,
+        quantity=quantity,
+        status=StockTransfer.Status.REQUESTED,
+        requested_by=user,
+        note=note,
+    )
+    emit_notification(
+        organization=product.organization,
+        audience=Notification.Audience.OWNER,
+        title='Stock transfer requested',
+        body=f'{quantity} unit(s) of {product.name} requested from {from_branch.name} to {to_branch.name}.',
+        kind=Notification.Kind.INFO,
+    )
+    return transfer
+
+
+@transaction.atomic
+def approve_stock_transfer(*, transfer: StockTransfer, user) -> StockTransfer:
+    transfer = StockTransfer.objects.select_for_update().get(id=transfer.id)
+    if transfer.status not in (StockTransfer.Status.DRAFT, StockTransfer.Status.REQUESTED):
+        raise ConflictError(f'Cannot approve transfer in status "{transfer.status}".')
+    transfer.status = StockTransfer.Status.APPROVED
+    transfer.approved_by = user
+    transfer.save(update_fields=['status', 'approved_by', 'updated_at'])
+    return transfer
+
+
+@transaction.atomic
+def dispatch_stock_transfer(*, transfer: StockTransfer, user) -> StockTransfer:
+    transfer = StockTransfer.objects.select_for_update().get(id=transfer.id)
+    if transfer.status not in (StockTransfer.Status.APPROVED, StockTransfer.Status.REQUESTED):
+        raise ConflictError(f'Cannot dispatch transfer in status "{transfer.status}".')
+
+    if transfer.product.stock_mode == Product.StockMode.EXACT:
+        bs = BranchStock.objects.select_for_update().filter(
+            product=transfer.product, branch=transfer.from_branch
+        ).first()
+        if not bs or bs.available_quantity < transfer.quantity:
+            raise InsufficientStockError('Insufficient available stock in source branch to dispatch.')
+        prev = bs.physical_quantity
+        bs.physical_quantity = prev - transfer.quantity
+        bs.save(update_fields=['physical_quantity', 'updated_at'])
+
+        StockMovement.objects.create(
+            organization=transfer.organization,
+            product=transfer.product,
+            branch=transfer.from_branch,
+            kind=StockMovement.Kind.TRANSFER_OUT,
+            quantity=-transfer.quantity,
+            previous_balance=prev,
+            new_balance=bs.physical_quantity,
+            reference_type='StockTransfer',
+            reference_id=str(transfer.id),
+            recorded_by=user,
+            note=f'{transfer.code} dispatched to {transfer.to_branch.name}',
+        )
+
+    transfer.dispatched_quantity = transfer.quantity
+    transfer.status = StockTransfer.Status.DISPATCHED
+    transfer.save(update_fields=['dispatched_quantity', 'status', 'updated_at'])
+    sync_product_status(transfer.product)
+    return transfer
+
+
+@transaction.atomic
+def receive_stock_transfer(
+    *,
+    transfer: StockTransfer,
+    user,
+    received_quantity: int | None = None,
+    damaged_quantity: int = 0,
+    note: str = '',
+) -> StockTransfer:
+    transfer = StockTransfer.objects.select_for_update().get(id=transfer.id)
+    if transfer.status != StockTransfer.Status.DISPATCHED:
+        raise ConflictError('Only dispatched transfers can be received.')
+
+    qty_to_receive = transfer.dispatched_quantity if received_quantity is None else received_quantity
+    if qty_to_receive < 0 or damaged_quantity < 0 or (qty_to_receive + damaged_quantity) > transfer.dispatched_quantity:
+        raise DomainError('Received + damaged quantities cannot exceed dispatched quantity.')
+
+    if transfer.product.stock_mode == Product.StockMode.EXACT and qty_to_receive > 0:
+        dest_bs, _ = BranchStock.objects.select_for_update().get_or_create(
+            product=transfer.product,
+            branch=transfer.to_branch,
+            defaults={'physical_quantity': 0, 'reserved_quantity': 0, 'committed_quantity': 0},
+        )
+        prev = dest_bs.physical_quantity
+        dest_bs.physical_quantity = prev + qty_to_receive
+        dest_bs.is_available = True
+        dest_bs.save(update_fields=['physical_quantity', 'is_available', 'updated_at'])
+
+        StockMovement.objects.create(
+            organization=transfer.organization,
+            product=transfer.product,
+            branch=transfer.to_branch,
+            kind=StockMovement.Kind.TRANSFER_IN,
+            quantity=qty_to_receive,
+            previous_balance=prev,
+            new_balance=dest_bs.physical_quantity,
+            reference_type='StockTransfer',
+            reference_id=str(transfer.id),
+            recorded_by=user,
+            note=note or f'{transfer.code} received from {transfer.from_branch.name}',
+        )
+
+    if damaged_quantity > 0:
+        StockMovement.objects.create(
+            organization=transfer.organization,
+            product=transfer.product,
+            branch=transfer.to_branch,
+            kind=StockMovement.Kind.DAMAGED,
+            quantity=0,
+            previous_balance=0,
+            new_balance=0,
+            reference_type='StockTransfer',
+            reference_id=str(transfer.id),
+            recorded_by=user,
+            note=f'{damaged_quantity} damaged in transit ({transfer.code})',
+        )
+
+    transfer.received_quantity = qty_to_receive
+    transfer.damaged_quantity = damaged_quantity
+    transfer.received_by = user
+    transfer.received_at = timezone.now()
+    transfer.status = (
+        StockTransfer.Status.RECEIVED
+        if qty_to_receive == transfer.dispatched_quantity and damaged_quantity == 0
+        else StockTransfer.Status.PARTIALLY_RECEIVED
+    )
+    transfer.save(
+        update_fields=['received_quantity', 'damaged_quantity', 'received_by', 'received_at', 'status', 'updated_at']
+    )
+    sync_product_status(transfer.product)
+    log_audit(
+        organization=transfer.organization,
+        user=user,
+        branch=transfer.to_branch,
+        action='transfer.received',
+        entity_type='StockTransfer',
+        entity_id=str(transfer.id),
+        after_data={'status': transfer.status, 'received_quantity': qty_to_receive, 'damaged_quantity': damaged_quantity},
+    )
+    emit_notification(
+        organization=transfer.organization,
+        audience=Notification.Audience.OWNER,
+        title='Stock transfer received',
+        body=f'{transfer.code}: {qty_to_receive} unit(s) of {transfer.product.name} received at {transfer.to_branch.name}.',
+        kind=Notification.Kind.SUCCESS,
+    )
+    return transfer
+
+
+@transaction.atomic
+def cancel_stock_transfer(*, transfer: StockTransfer, user, note: str = '') -> StockTransfer:
+    transfer = StockTransfer.objects.select_for_update().get(id=transfer.id)
+    if transfer.status in (StockTransfer.Status.RECEIVED, StockTransfer.Status.PARTIALLY_RECEIVED, StockTransfer.Status.CANCELLED):
+        raise ConflictError(f'Cannot cancel transfer in status "{transfer.status}".')
+
+    if transfer.status == StockTransfer.Status.DISPATCHED and transfer.product.stock_mode == Product.StockMode.EXACT:
+        bs, _ = BranchStock.objects.select_for_update().get_or_create(
+            product=transfer.product,
+            branch=transfer.from_branch,
+            defaults={'physical_quantity': 0, 'reserved_quantity': 0, 'committed_quantity': 0},
+        )
+        prev = bs.physical_quantity
+        bs.physical_quantity = prev + transfer.dispatched_quantity
+        bs.save(update_fields=['physical_quantity', 'updated_at'])
+        StockMovement.objects.create(
+            organization=transfer.organization,
+            product=transfer.product,
+            branch=transfer.from_branch,
+            kind=StockMovement.Kind.ADJUSTMENT,
+            quantity=transfer.dispatched_quantity,
+            previous_balance=prev,
+            new_balance=bs.physical_quantity,
+            reference_type='StockTransfer',
+            reference_id=str(transfer.id),
+            recorded_by=user,
+            note=note or f'{transfer.code} cancelled — stock returned to source',
+        )
+
+    transfer.status = StockTransfer.Status.CANCELLED
+    transfer.save(update_fields=['status', 'updated_at'])
+    sync_product_status(transfer.product)
+    log_audit(
+        organization=transfer.organization,
+        user=user,
+        branch=transfer.from_branch,
+        action='transfer.cancelled',
+        entity_type='StockTransfer',
+        entity_id=str(transfer.id),
+        after_data={'status': transfer.status},
+        reason=note,
+    )
+    return transfer
+
+
+@transaction.atomic
+def set_primary_product_image(image: ProductImage) -> ProductImage:
+    ProductImage.objects.filter(product=image.product, is_primary=True).update(is_primary=False)
+    image.is_primary = True
+    image.save(update_fields=['is_primary', 'updated_at'])
+    return image

@@ -1,0 +1,153 @@
+import hashlib
+import hmac
+import json
+import time
+from urllib.parse import urlencode
+import pytest
+
+from apps.integrations.models import TelegramIdentity
+from apps.inventory.services import create_product
+
+
+def _sign_init_data(bot_token: str, user_dict: dict, *, auth_date: int | None = None, start_param: str = '') -> str:
+    params = {
+        'auth_date': str(auth_date if auth_date is not None else int(time.time())),
+        'user': json.dumps(user_dict, separators=(',', ':')),
+    }
+    if start_param:
+        params['start_param'] = start_param
+    data_check_string = '\n'.join(f'{k}={v}' for k, v in sorted(params.items()))
+    secret_key = hmac.new(b'WebAppData', bot_token.encode('utf-8'), hashlib.sha256).digest()
+    params['hash'] = hmac.new(secret_key, data_check_string.encode('utf-8'), hashlib.sha256).hexdigest()
+    return urlencode(params)
+
+
+@pytest.mark.django_db
+def test_telegram_auth_validation_and_unknown_or_inactive_users(api_client, settings, reseller_one):
+    settings.TELEGRAM_BOT_TOKEN = '999999:TEST_TOKEN'
+    settings.TELEGRAM_AUTH_MAX_AGE = 300
+
+    # 1. Missing init_data
+    assert api_client.post('/api/v1/auth/telegram/', {}, format='json').status_code == 400
+
+    # 2. Invalid hash
+    valid = _sign_init_data(settings.TELEGRAM_BOT_TOKEN, {'id': 111222, 'username': 'selam'})
+    assert api_client.post('/api/v1/auth/telegram/', {'init_data': valid + 'tamper'}, format='json').status_code == 400
+
+    # 3. Expired auth_date
+    expired = _sign_init_data(settings.TELEGRAM_BOT_TOKEN, {'id': 111222}, auth_date=int(time.time()) - 1000)
+    assert api_client.post('/api/v1/auth/telegram/', {'init_data': expired}, format='json').status_code == 400
+
+    # 4. Unknown Telegram account -> 403 telegram_not_linked
+    unknown_res = api_client.post('/api/v1/auth/telegram/', {'init_data': valid}, format='json')
+    assert unknown_res.status_code == 403
+    assert unknown_res.data['code'] == 'telegram_not_linked'
+
+    # 5. Link account, then deactivate user -> 403 account_inactive
+    api_client.force_authenticate(user=reseller_one)
+    link_res = api_client.post('/api/v1/auth/telegram/link/', {'init_data': valid, 'notifications_enabled': True}, format='json')
+    assert link_res.status_code == 200
+    assert link_res.data['notifications_enabled'] is True
+
+    reseller_one.is_active = False
+    reseller_one.save(update_fields=['is_active'])
+    api_client.force_authenticate(user=None)
+    inactive_res = api_client.post('/api/v1/auth/telegram/', {'init_data': valid}, format='json')
+    assert inactive_res.status_code == 403
+    assert inactive_res.data['code'] == 'account_inactive'
+
+
+@pytest.mark.django_db
+def test_telegram_auth_issues_tokens_for_all_roles_and_unlink(
+    api_client, settings, owner_user, stock_operator, branch_staff, reseller_one
+):
+    settings.TELEGRAM_BOT_TOKEN = '999999:TEST_TOKEN'
+    role_users = [
+        (owner_user, 1001, 'owner'),
+        (stock_operator, 1002, 'stock-operator'),
+        (branch_staff, 1003, 'branch-staff'),
+        (reseller_one, 1004, 'reseller'),
+    ]
+    for user, tg_id, expected_role in role_users:
+        TelegramIdentity.objects.create(user=user, telegram_user_id=tg_id, username=f'u{tg_id}')
+        init_data = _sign_init_data(settings.TELEGRAM_BOT_TOKEN, {'id': tg_id, 'username': f'u{tg_id}'}, start_param='sales')
+        res = api_client.post('/api/v1/auth/telegram/', {'init_data': init_data}, format='json')
+        assert res.status_code == 200
+        assert res.data['user']['role'] == expected_role
+        assert res.data['start_param'] == 'sales'
+        assert 'access' in res.data and 'refresh' in res.data
+
+    # Unlink reseller_one
+    api_client.force_authenticate(user=reseller_one)
+    unlink = api_client.post('/api/v1/auth/telegram/unlink/')
+    assert unlink.status_code == 200
+    assert not TelegramIdentity.objects.filter(user=reseller_one).exists()
+
+
+@pytest.mark.django_db
+def test_telegram_webhook_security_commands_dedup_and_e2e_sale(
+    api_client, settings, org, owner_user, reseller_one, branches
+):
+    settings.TELEGRAM_BOT_TOKEN = '999999:TEST_TOKEN'
+    settings.TELEGRAM_WEBHOOK_SECRET = 'super-secret-webhook-token'
+    settings.TELEGRAM_MINI_APP_URL = 'https://miniapp.aurora.et'
+
+    # 1. Invalid webhook secret rejected
+    bad_wh = api_client.post('/api/v1/integrations/telegram/webhook/', {'update_id': 1}, format='json')
+    assert bad_wh.status_code == 403
+
+    # 2. Unknown user /start
+    wh_unknown = api_client.post(
+        '/api/v1/integrations/telegram/webhook/',
+        {
+            'update_id': 101,
+            'message': {'chat': {'id': 55501, 'type': 'private'}, 'from': {'id': 55501}, 'text': '/start'},
+        },
+        format='json',
+        HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN=settings.TELEGRAM_WEBHOOK_SECRET,
+    )
+    assert wh_unknown.status_code == 200
+    assert wh_unknown.data['reply']['reply_markup']['inline_keyboard'][0][0]['text'] == 'Open Reseller App'
+
+    # 3. Duplicate update_id ignored
+    dup = api_client.post(
+        '/api/v1/integrations/telegram/webhook/',
+        {'update_id': 101, 'message': {'chat': {'id': 55501, 'type': 'private'}, 'from': {'id': 55501}, 'text': '/start'}},
+        format='json',
+        HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN=settings.TELEGRAM_WEBHOOK_SECRET,
+    )
+    assert dup.status_code == 200
+    assert dup.data.get('duplicate') is True
+
+    # 4. Group chat ignored
+    grp = api_client.post(
+        '/api/v1/integrations/telegram/webhook/',
+        {'update_id': 102, 'message': {'chat': {'id': -100999, 'type': 'supergroup'}, 'from': {'id': 55501}, 'text': '/app'}},
+        format='json',
+        HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN=settings.TELEGRAM_WEBHOOK_SECRET,
+    )
+    assert grp.status_code == 200
+    assert grp.data.get('ignored_group') is True
+
+    # 5. E2E: Linked reseller launches Mini App, authenticates, and records a sale
+    TelegramIdentity.objects.create(user=reseller_one, telegram_user_id=777888, username='selam_reseller')
+    prod, _ = create_product(
+        organization=org, user=owner_user, name='MiniApp Watch', category='Watches',
+        wholesale_price=3000, points=2, branch=branches['main'], initial_quantity=5,
+    )
+    init_data = _sign_init_data(settings.TELEGRAM_BOT_TOKEN, {'id': 777888, 'username': 'selam_reseller'})
+    auth_res = api_client.post('/api/v1/auth/telegram/', {'init_data': init_data}, format='json')
+    assert auth_res.status_code == 200
+
+    api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {auth_res.data['access']}")
+    sale_res = api_client.post('/api/v1/sales/', {
+        'product': str(prod.id),
+        'branch': str(branches['main'].id),
+        'quantity': 1,
+        'unit_price': '4200.00',
+        'customer_name': 'Telegram Customer',
+        'customer_phone': '+251911223344',
+        'delivery_method': 'pickup',
+    }, format='json')
+    assert sale_res.status_code == 201
+    assert sale_res.data['reseller_earning'] == '1200.00'
