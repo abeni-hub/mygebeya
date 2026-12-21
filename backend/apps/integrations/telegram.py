@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import html
 import json
 import logging
 import time
@@ -91,9 +92,18 @@ def build_bot_command_response(*, command_text: str, telegram_user_id: int, link
     if linked_identity is None:
         return {
             'text': (
-                'Welcome to the Wholesale & Reseller Platform.\n\n'
-                'Your Telegram account is not linked yet or is pending owner approval. '
-                'Tap "Open Reseller App" to view instructions or sign in and link your account.'
+                '<b>Hello! Welcome to MyGebeya Partner Mini App</b>\n\n'
+                'This is your partner workspace to sell products, track orders, and manage wholesale stock.\n\n'
+                '<b>What you can do here:</b>\n'
+                '• Browse live stock &amp; branch availability\n'
+                '• Record sales and track order &amp; delivery status\n'
+                '• Check reseller points, rewards, and weekly settlements\n'
+                '• Receive instant order &amp; approval alerts\n\n'
+                '<b>How to get started:</b>\n'
+                '1. Tap <b>Open Reseller App</b> below\n'
+                '2. Sign in with your phone/email and password\n'
+                '3. Open <b>Profile → Link Telegram</b> for one-tap login next time\n\n'
+                '<i>New partner? Contact your shop owner to activate your account.</i>'
             ),
             'reply_markup': open_app_markup,
         }
@@ -107,16 +117,25 @@ def build_bot_command_response(*, command_text: str, telegram_user_id: int, link
     if cmd == '/help':
         return {
             'text': (
+                '<b>MyGebeya Partner Mini App — Help</b>\n\n'
                 'Available commands:\n'
-                '/start - Open the Mini App\n'
-                '/app - Launch Reseller App\n'
-                '/help - Show help'
+                '/start — Welcome &amp; open the Mini App\n'
+                '/app — Launch the Reseller App\n'
+                '/help — Show help\n\n'
+                'Need to link your account? Open the app → <b>Profile</b> → <b>Link Telegram</b>.'
             ),
             'reply_markup': open_app_markup,
         }
 
+    full_name = html.escape(linked_identity.user.full_name)
+    role = html.escape(linked_identity.user.role)
     return {
-        'text': f'Hello {linked_identity.user.full_name} ({linked_identity.user.role}). Tap below to open the platform.',
+        'text': (
+            f'<b>Welcome back to MyGebeya Partner Mini App, {full_name}!</b>\n'
+            f'Role: <code>{role}</code>\n\n'
+            'Tap <b>Open Reseller App</b> below to sell, check live stock, and track your orders &amp; rewards.\n\n'
+            'Commands: /app • /help'
+        ),
         'reply_markup': open_app_markup,
     }
 
