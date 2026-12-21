@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useTelegram } from './useTelegram';
 import {
   API_BASE,
+  formatTelegramHandle,
   linkTelegramIdentity,
   loginWithPassword,
+  setCachedLoginIdentifier,
   setTokens,
   type ApiUser,
 } from '@/lib/api';
@@ -12,6 +14,7 @@ import { LoginScreen } from '@/components/LoginScreen';
 interface AuthState {
   status: 'loading' | 'authenticated' | 'unlinked' | 'inactive' | 'error';
   message?: string;
+  tgUser?: { id?: number; username?: string; first_name?: string };
 }
 
 export function TelegramAuthGuard({
@@ -23,7 +26,7 @@ export function TelegramAuthGuard({
   onAuthenticatedUser?: (user: ApiUser) => Promise<void> | void;
   skipAutoAuth?: boolean;
 }) {
-  const { isTelegram, isReady, initData } = useTelegram();
+  const { isTelegram, isReady, initData, telegramUser } = useTelegram();
   const [auth, setAuth] = useState<AuthState>({
     status: isTelegram && !skipAutoAuth ? 'loading' : 'authenticated',
   });
@@ -50,7 +53,10 @@ export function TelegramAuthGuard({
       }
 
       if (data.code === 'telegram_not_linked') {
-        setAuth({ status: 'unlinked', message: data.detail });
+        const tgUser = (data.telegram_user as AuthState['tgUser'] | undefined) ?? telegramUser ?? undefined;
+        const cached = formatTelegramHandle(tgUser?.username);
+        if (cached) setCachedLoginIdentifier(cached);
+        setAuth({ status: 'unlinked', message: data.detail, tgUser });
       } else if (data.code === 'account_inactive') {
         setAuth({ status: 'inactive', message: data.detail });
       } else {
@@ -62,7 +68,7 @@ export function TelegramAuthGuard({
         message: 'Unable to reach server. Please check your connection and try again.',
       });
     }
-  }, [isTelegram, skipAutoAuth, initData, onAuthenticatedUser]);
+  }, [isTelegram, skipAutoAuth, initData, telegramUser, onAuthenticatedUser]);
 
   useEffect(() => {
     if (isReady && isTelegram && !skipAutoAuth) {
@@ -86,11 +92,18 @@ export function TelegramAuthGuard({
   }
 
   if (auth.status === 'unlinked') {
+    const detectedUser = auth.tgUser ?? telegramUser ?? undefined;
     return (
       <LoginScreen
-        title="Link Telegram Account"
-        subtitle="Sign in once with your shop account to connect Telegram."
+        title="Sign in or Register"
+        subtitle="Sign in with your password to link Telegram, or register as a new partner reseller."
         banner={auth.message}
+        defaultIdentifier={formatTelegramHandle(detectedUser?.username)}
+        telegramPrefill={{
+          username: detectedUser?.username,
+          firstName: detectedUser?.first_name,
+          initData,
+        }}
         onSubmit={async (identifier, password) => {
           const res = await loginWithPassword(identifier, password);
           await linkTelegramIdentity(initData);
@@ -115,6 +128,13 @@ export function TelegramAuthGuard({
             className="w-full py-2.5 px-4 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
           >
             Retry Verification
+          </button>
+          <button
+            type="button"
+            onClick={() => setAuth({ status: 'unlinked', tgUser: telegramUser ?? undefined })}
+            className="w-full py-2 px-4 rounded-lg border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50"
+          >
+            Sign in with password
           </button>
         </div>
       </div>

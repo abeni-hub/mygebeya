@@ -8,6 +8,7 @@ from .views import (
     MeView,
     PasswordResetRequestView,
     RefreshView,
+    ResellerRegisterView,
     UserViewSet,
 )
 
@@ -16,6 +17,7 @@ router.register('users', UserViewSet, basename='users')
 
 auth_urlpatterns = [
     path('login/', LoginView.as_view(), name='auth-login'),
+    path('register/', ResellerRegisterView.as_view(), name='auth-register'),
     path('refresh/', RefreshView.as_view(), name='auth-refresh'),
     path('logout/', LogoutView.as_view(), name='auth-logout'),
     path('me/', MeView.as_view(), name='auth-me'),

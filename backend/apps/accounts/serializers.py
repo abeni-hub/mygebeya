@@ -1,9 +1,20 @@
+from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.common.utils import generate_code
+from apps.integrations.models import TelegramIdentity
+from apps.integrations.telegram import verify_telegram_webapp_init_data
+from apps.notifications.models import Notification
+from apps.notifications.services import emit_notification
+from apps.organizations.models import Organization
 from .models import ResellerProfile, User
+
+
+def _clean_telegram_username(value: str | None) -> str:
+    return (value or '').strip().lstrip('@')
 
 
 class ResellerProfileSerializer(serializers.ModelSerializer):
@@ -30,10 +41,14 @@ class UserSerializer(serializers.ModelSerializer):
             'is_active',
             'date_joined',
             'reseller_profile',
+            'telegram_username',
             'telegram',
             'town',
         ]
         read_only_fields = ['id', 'date_joined', 'organization']
+
+    def validate_telegram_username(self, value: str) -> str:
+        return _clean_telegram_username(value)
 
     def get_telegram(self, obj: User) -> dict:
         identity = getattr(obj, 'telegram_identity', None)
@@ -57,11 +72,15 @@ class UserSerializer(serializers.ModelSerializer):
 class UserCreateSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
     town = serializers.CharField(write_only=True, required=False, default='')
+    telegram_username = serializers.CharField(required=False, allow_blank=True, default='')
 
     class Meta:
         model = User
-        fields = ['id', 'phone', 'email', 'full_name', 'role', 'password', 'is_active', 'town']
+        fields = ['id', 'phone', 'email', 'full_name', 'role', 'password', 'is_active', 'town', 'telegram_username']
         read_only_fields = ['id']
+
+    def validate_telegram_username(self, value: str) -> str:
+        return _clean_telegram_username(value)
 
     def create(self, validated_data):
         town = validated_data.pop('town', '')
@@ -88,13 +107,20 @@ class LoginSerializer(serializers.Serializer):
         identifier = attrs.get('identifier') or attrs.get('phone') or attrs.get('email')
         password = attrs.get('password')
         if not identifier:
-            raise serializers.ValidationError({'identifier': 'Phone or email is required.'})
+            raise serializers.ValidationError({'identifier': 'Phone, email, or Telegram username is required.'})
 
-        user = User.objects.filter(Q(phone=identifier) | Q(email__iexact=identifier)).first()
+        identifier = identifier.strip()
+        tg_username = _clean_telegram_username(identifier)
+        lookup = Q(phone=identifier) | Q(email__iexact=identifier)
+        if tg_username:
+            lookup |= Q(telegram_username__iexact=tg_username) | Q(telegram_identity__username__iexact=tg_username)
+
+        candidates = list(User.objects.filter(lookup).distinct()[:2])
+        user = candidates[0] if len(candidates) == 1 else next((u for u in candidates if u.check_password(password)), None)
         if not user or not user.check_password(password):
             raise serializers.ValidationError({'detail': 'Invalid credentials.'})
         if not user.is_active:
-            raise serializers.ValidationError({'detail': 'This account has been deactivated.'})
+            raise serializers.ValidationError({'detail': 'Your account is pending owner approval or has been deactivated.'})
 
         refresh = RefreshToken.for_user(user)
         return {
@@ -111,3 +137,102 @@ class ChangePasswordSerializer(serializers.Serializer):
 
 class PasswordResetRequestSerializer(serializers.Serializer):
     identifier = serializers.CharField()
+
+
+class ResellerRegisterSerializer(serializers.Serializer):
+    full_name = serializers.CharField(max_length=200)
+    phone = serializers.CharField(max_length=32)
+    email = serializers.EmailField(required=False, allow_blank=True, default='')
+    town = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
+    telegram_username = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
+    password = serializers.CharField(write_only=True, min_length=8)
+    init_data = serializers.CharField(write_only=True, required=False, allow_blank=True, default='')
+
+    def validate(self, attrs):
+        phone = attrs['phone'].strip()
+        email = (attrs.get('email') or '').strip()
+        tg_username = _clean_telegram_username(attrs.get('telegram_username'))
+        init_data = (attrs.get('init_data') or '').strip()
+
+        tg_user = None
+        if init_data:
+            tg_user = verify_telegram_webapp_init_data(
+                init_data=init_data,
+                bot_token=settings.TELEGRAM_BOT_TOKEN,
+                max_age_seconds=settings.TELEGRAM_AUTH_MAX_AGE,
+            )
+            tg_id = int(tg_user['id'])
+            if TelegramIdentity.objects.filter(telegram_user_id=tg_id).exists():
+                raise serializers.ValidationError(
+                    {'detail': 'This Telegram account is already registered. Please sign in.'}
+                )
+            verified_username = _clean_telegram_username(tg_user.get('username'))
+            if verified_username:
+                tg_username = verified_username
+
+        if not phone:
+            raise serializers.ValidationError({'phone': 'Phone number is required.'})
+        if User.objects.filter(phone=phone).exists():
+            raise serializers.ValidationError({'phone': 'An account with this phone number already exists.'})
+        if email and User.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError({'email': 'An account with this email already exists.'})
+        if tg_username and (
+            User.objects.filter(telegram_username__iexact=tg_username).exists()
+            or TelegramIdentity.objects.filter(username__iexact=tg_username).exists()
+        ):
+            raise serializers.ValidationError(
+                {'telegram_username': 'This Telegram username is already registered. Please sign in.'}
+            )
+
+        org = Organization.objects.order_by('created_at').first()
+        if not org:
+            raise serializers.ValidationError({'detail': 'Shop organization is not configured yet.'})
+
+        attrs['phone'] = phone
+        attrs['email'] = email or None
+        attrs['full_name'] = attrs['full_name'].strip()
+        attrs['town'] = (attrs.get('town') or '').strip()
+        attrs['telegram_username'] = tg_username
+        attrs['_tg_user'] = tg_user
+        attrs['_org'] = org
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        tg_user = validated_data.pop('_tg_user', None)
+        org = validated_data.pop('_org')
+        validated_data.pop('init_data', None)
+        town = validated_data.pop('town', '')
+        password = validated_data.pop('password')
+
+        user = User.objects.create_user(
+            organization=org,
+            role=User.Role.RESELLER,
+            is_active=False,
+            password=password,
+            **validated_data,
+        )
+        ResellerProfile.objects.create(
+            user=user,
+            code=generate_code('RS', user.full_name),
+            town=town,
+            status=ResellerProfile.Status.INACTIVE,
+        )
+        if tg_user:
+            TelegramIdentity.objects.create(
+                user=user,
+                telegram_user_id=int(tg_user['id']),
+                username=_clean_telegram_username(tg_user.get('username')) or user.telegram_username,
+                first_name=tg_user.get('first_name', ''),
+                notifications_enabled=True,
+            )
+
+        if org.owner_id:
+            emit_notification(
+                organization=org,
+                audience=Notification.Audience.OWNER,
+                recipient=org.owner,
+                title='New reseller registration pending approval',
+                body=f"{user.full_name} ({user.phone}) requested reseller access.",
+            )
+        return user

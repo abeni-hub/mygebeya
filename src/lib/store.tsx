@@ -678,6 +678,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           full_name: r.name,
           phone: r.phone,
           town: r.town,
+          telegram_username: (r.telegramUsername ?? '').trim().replace(/^@+/, ''),
           role: 'reseller',
           password: r.password && r.password.length >= 8 ? r.password : 'ResellerPass123!',
           is_active: true,
@@ -695,6 +696,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           full_name: r.name,
           phone: r.phone,
           town: r.town,
+          telegram_username: (r.telegramUsername ?? '').trim().replace(/^@+/, ''),
         }),
       });
       await refreshData();
@@ -708,7 +710,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({}),
       });
       await refreshData();
-    }, status === 'active' ? 'Reseller reactivated.' : 'Reseller deactivated.');
+    }, status === 'active' ? 'Reseller approved / activated.' : 'Reseller deactivated.');
   }, [refreshData, runMutation]);
 
   // ---- zones ----

@@ -151,3 +151,63 @@ def test_telegram_webhook_security_commands_dedup_and_e2e_sale(
     }, format='json')
     assert sale_res.status_code == 201
     assert sale_res.data['reseller_earning'] == '1200.00'
+
+
+@pytest.mark.django_db
+def test_reseller_self_registration_pending_approval_and_username_login(api_client, settings, org, owner_user):
+    settings.TELEGRAM_BOT_TOKEN = '999999:TEST_TOKEN'
+    settings.TELEGRAM_AUTH_MAX_AGE = 300
+
+    init_data = _sign_init_data(
+        settings.TELEGRAM_BOT_TOKEN,
+        {'id': 444555, 'username': 'AbebePartner', 'first_name': 'Abebe'},
+    )
+
+    # 1. Self-register inside Telegram Mini App -> pending owner approval
+    reg_res = api_client.post('/api/v1/auth/register/', {
+        'full_name': 'Abebe Kebede',
+        'phone': '+251911556677',
+        'town': 'Piassa',
+        'telegram_username': '@ignored_override',
+        'password': 'PartnerPassword123!',
+        'init_data': init_data,
+    }, format='json')
+    assert reg_res.status_code == 201
+    assert reg_res.data['pending_approval'] is True
+    assert reg_res.data['user']['is_active'] is False
+    assert reg_res.data['user']['telegram_username'] == 'AbebePartner'
+    user_id = reg_res.data['user']['id']
+
+    # 2. Cannot sign in by password or Telegram auto-auth until Owner approves
+    pending_login = api_client.post('/api/v1/auth/login/', {
+        'identifier': '@abebepartner',
+        'password': 'PartnerPassword123!',
+    }, format='json')
+    assert pending_login.status_code == 400
+
+    pending_tg = api_client.post('/api/v1/auth/telegram/', {'init_data': init_data}, format='json')
+    assert pending_tg.status_code == 403
+    assert pending_tg.data['code'] == 'account_inactive'
+
+    # 3. '@' alone must never match blank usernames
+    blank_at = api_client.post('/api/v1/auth/login/', {'identifier': '@', 'password': 'PartnerPassword123!'}, format='json')
+    assert blank_at.status_code == 400
+
+    # 4. Owner approves reseller
+    api_client.force_authenticate(user=owner_user)
+    approve_res = api_client.post(f'/api/v1/users/{user_id}/activate/', {}, format='json')
+    assert approve_res.status_code == 200
+    assert approve_res.data['is_active'] is True
+
+    # 5. Approved reseller can sign in using cached @telegram_username OR auto-login via Telegram initData
+    api_client.force_authenticate(user=None)
+    login_at = api_client.post('/api/v1/auth/login/', {
+        'identifier': '@AbebePartner',
+        'password': 'PartnerPassword123!',
+    }, format='json')
+    assert login_at.status_code == 200
+    assert login_at.data['user']['telegram_username'] == 'AbebePartner'
+
+    auto_tg = api_client.post('/api/v1/auth/telegram/', {'init_data': init_data}, format='json')
+    assert auto_tg.status_code == 200
+    assert auto_tg.data['user']['id'] == user_id

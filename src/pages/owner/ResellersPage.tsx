@@ -5,6 +5,7 @@ import { PageHeader, SearchInput, EmptyState, StatCard, SectionCard } from '@/co
 import { Badge } from '@/components/Badges';
 import { Dialog, Field } from '@/components/Dialog';
 import { formatETB, formatDate, initials, weekKeyOf } from '@/lib/format';
+import { formatTelegramHandle } from '@/lib/api';
 import type { Reseller } from '@/types';
 
 function ResellerDialog({
@@ -20,6 +21,7 @@ function ResellerDialog({
   const [form, setForm] = useState({
     name: initial?.name ?? '',
     phone: initial?.phone ?? '',
+    telegramUsername: formatTelegramHandle(initial?.telegramUsername),
     town: initial?.town ?? '',
     password: '',
   });
@@ -38,6 +40,7 @@ function ResellerDialog({
         id: initial?.id ?? '',
         name: form.name.trim(),
         phone: form.phone.trim(),
+        telegramUsername: form.telegramUsername.trim().replace(/^@+/, ''),
         town: form.town.trim() || 'Addis Ababa',
         joinedAt: initial?.joinedAt ?? new Date().toISOString().slice(0, 10),
         status: initial?.status ?? 'active',
@@ -63,6 +66,9 @@ function ResellerDialog({
         </Field>
         <Field label="Phone">
           <input className="input" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="+251 9.. ... ..." />
+        </Field>
+        <Field label="Telegram username (optional)">
+          <input className="input" value={form.telegramUsername} onChange={(e) => set('telegramUsername', e.target.value)} placeholder="@username" />
         </Field>
         <Field label="Area / town">
           <input className="input" value={form.town} onChange={(e) => set('town', e.target.value)} placeholder="e.g. Bole, Addis Ababa" />
@@ -107,9 +113,14 @@ function ResellerDetailDialog({
         <div className="flex items-center gap-4">
           <span className="w-14 h-14 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-lg font-bold">{initials(reseller.name)}</span>
           <div className="text-sm">
-            <p className="flex items-center gap-1.5 text-neutral-600"><Phone size={13} /> {reseller.phone}</p>
+            <p className="flex items-center gap-1.5 text-neutral-600">
+              <Phone size={13} /> {reseller.phone}
+              {reseller.telegramUsername && (
+                <span className="text-xs text-neutral-500">· {formatTelegramHandle(reseller.telegramUsername)}</span>
+              )}
+            </p>
             <div className="mt-1.5">
-              {reseller.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="gray">Inactive</Badge>}
+              {reseller.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
             </div>
           </div>
         </div>
@@ -172,16 +183,27 @@ export default function ResellersPage() {
     [resellers, sales, pointsLedger],
   );
 
-  const filtered = stats.filter(
-    (r) =>
-      !query ||
-      r.name.toLowerCase().includes(query.toLowerCase()) ||
-      r.town.toLowerCase().includes(query.toLowerCase()),
-  );
+  const filtered = stats
+    .filter(
+      (r) =>
+        !query ||
+        r.name.toLowerCase().includes(query.toLowerCase()) ||
+        r.town.toLowerCase().includes(query.toLowerCase()) ||
+        r.phone.toLowerCase().includes(query.toLowerCase()) ||
+        (r.telegramUsername ?? '').toLowerCase().includes(query.toLowerCase().replace(/^@+/, '')),
+    )
+    .sort((a, b) => (a.status === b.status ? 0 : a.status === 'inactive' ? -1 : 1));
 
   const handleSave = async (r: Reseller & { password?: string }) => {
-    if (!r.id) await addReseller({ name: r.name, phone: r.phone, town: r.town, password: r.password });
-    else await saveReseller(r);
+    if (!r.id) {
+      await addReseller({
+        name: r.name,
+        phone: r.phone,
+        telegramUsername: r.telegramUsername,
+        town: r.town,
+        password: r.password,
+      });
+    } else await saveReseller(r);
     setDialogOpen(false);
     setEditing(null);
   };
@@ -239,23 +261,28 @@ export default function ResellersPage() {
                         </div>
                       </button>
                     </td>
-                    <td className="table-td text-sm">{r.phone}</td>
+                    <td className="table-td text-sm">
+                      <p>{r.phone}</p>
+                      {r.telegramUsername && (
+                        <p className="text-xs text-neutral-400">{formatTelegramHandle(r.telegramUsername)}</p>
+                      )}
+                    </td>
                     <td className="table-td text-sm">{formatDate(r.joinedAt)}</td>
                     <td className="table-td text-sm tabular-nums">{r.saleCount} ({r.units} units)</td>
                     <td className="table-td font-semibold">{formatETB(r.totalSales)}</td>
                     <td className="table-td text-sm tabular-nums">{r.points}</td>
                     <td className="table-td">
-                      {r.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="gray">Inactive</Badge>}
+                      {r.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
                     </td>
                     <td className="table-td text-right">
                       <div className="flex gap-1 justify-end items-center">
                         <button className="btn-ghost btn-sm" onClick={() => setDetail(r)} aria-label={`View ${r.name}`}><View size={14} /></button>
                         <button className="btn-ghost btn-sm" onClick={() => { setEditing(r); setDialogOpen(true); }} aria-label={`Edit ${r.name}`}><Pencil size={14} /></button>
                         <button
-                          className="btn-secondary btn-sm"
+                          className={r.status === 'active' ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'}
                           onClick={() => setResellerStatus(r.id, r.status === 'active' ? 'inactive' : 'active')}
                         >
-                          {r.status === 'active' ? 'Deactivate' : 'Reactivate'}
+                          {r.status === 'active' ? 'Deactivate' : 'Approve'}
                         </button>
                       </div>
                     </td>

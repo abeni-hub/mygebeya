@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useEffect, useMemo, useState } from 'react';
+import { formatTelegramHandle, setCachedLoginIdentifier } from '@/lib/api';
 import {
   applySafeAreaInsets,
   applyTelegramTheme,
@@ -7,6 +8,12 @@ import {
   type TelegramWebApp,
 } from './telegram';
 
+export interface TelegramWebUser {
+  id: number;
+  first_name?: string;
+  username?: string;
+}
+
 export interface TelegramContextValue {
   webApp: TelegramWebApp | null;
   isTelegram: boolean;
@@ -14,6 +21,7 @@ export interface TelegramContextValue {
   colorScheme: 'light' | 'dark';
   initData: string;
   startParam: string;
+  telegramUser: TelegramWebUser | null;
   setClosingConfirmation: (enabled: boolean) => void;
   bindBackButton: (visible: boolean, onBack: () => void) => () => void;
 }
@@ -23,8 +31,14 @@ export const TelegramContext = createContext<TelegramContextValue | null>(null);
 export function TelegramProvider({ children }: { children: React.ReactNode }) {
   const webApp = getTelegramWebApp();
   const isTelegram = isRunningInTelegram();
+  const telegramUser = webApp?.initDataUnsafe?.user ?? null;
   const [isReady, setIsReady] = useState(false);
   const [colorScheme, setColorScheme] = useState<'light' | 'dark'>(webApp?.colorScheme ?? 'light');
+
+  useEffect(() => {
+    const cached = formatTelegramHandle(telegramUser?.username);
+    if (cached) setCachedLoginIdentifier(cached);
+  }, [telegramUser?.username]);
 
   useEffect(() => {
     if (!webApp) {
@@ -90,10 +104,11 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
       colorScheme,
       initData: webApp?.initData ?? '',
       startParam: webApp?.initDataUnsafe?.start_param ?? '',
+      telegramUser,
       setClosingConfirmation,
       bindBackButton,
     }),
-    [webApp, isTelegram, isReady, colorScheme, setClosingConfirmation, bindBackButton],
+    [webApp, isTelegram, isReady, colorScheme, telegramUser, setClosingConfirmation, bindBackButton],
   );
 
   return <TelegramContext.Provider value={value}>{children}</TelegramContext.Provider>;

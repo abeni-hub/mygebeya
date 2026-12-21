@@ -16,6 +16,7 @@ from .serializers import (
     ChangePasswordSerializer,
     LoginSerializer,
     PasswordResetRequestSerializer,
+    ResellerRegisterSerializer,
     UserCreateSerializer,
     UserSerializer,
 )
@@ -30,6 +31,25 @@ class LoginView(APIView):
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return Response(serializer.validated_data, status=status.HTTP_200_OK)
+
+
+class ResellerRegisterView(APIView):
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
+
+    def post(self, request):
+        serializer = ResellerRegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        return Response(
+            {
+                'detail': 'Registration submitted and pending owner approval.',
+                'pending_approval': True,
+                'user': UserSerializer(user).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class RefreshView(TokenRefreshView):

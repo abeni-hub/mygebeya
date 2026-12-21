@@ -90,6 +90,7 @@ export interface Reseller {
   id: string;
   name: string;
   phone: string;
+  telegramUsername?: string;
   town: string;
   joinedAt: string;
   status: 'active' | 'inactive';

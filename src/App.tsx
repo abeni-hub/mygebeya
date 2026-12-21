@@ -51,7 +51,7 @@ const PAGES_FOR: Record<string, string[]> = {
 
 function Router() {
   const { role, currentUser, authChecked, signedOut, login, hydrateFromUser } = useStore();
-  const { isTelegram, startParam, bindBackButton } = useTelegram();
+  const { isTelegram, initData, startParam, telegramUser, bindBackButton } = useTelegram();
   const [page, setPage] = useState('overview');
 
   const allowedPages = PAGES_FOR[role] ?? RESELLER_PAGES;
@@ -115,6 +115,11 @@ function Router() {
   if ((!currentUser && !isTelegram) || (!currentUser && signedOut)) {
     return (
       <LoginScreen
+        telegramPrefill={
+          isTelegram
+            ? { username: telegramUser?.username, firstName: telegramUser?.first_name, initData }
+            : undefined
+        }
         onSubmit={async (identifier, password) => {
           await login(identifier, password);
         }}

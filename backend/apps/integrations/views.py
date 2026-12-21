@@ -61,6 +61,9 @@ class TelegramAuthView(APIView):
         identity.first_name = tg_user.get('first_name', identity.first_name)
         identity.last_authenticated_at = timezone.now()
         identity.save(update_fields=['username', 'first_name', 'last_authenticated_at', 'updated_at'])
+        if identity.username and user.telegram_username != identity.username:
+            user.telegram_username = identity.username
+            user.save(update_fields=['telegram_username'])
 
         refresh = RefreshToken.for_user(user)
         return Response(
@@ -98,6 +101,9 @@ class TelegramLinkView(APIView):
                 'notifications_enabled': bool(request.data.get('notifications_enabled', False)),
             },
         )
+        if identity.username and request.user.telegram_username != identity.username:
+            request.user.telegram_username = identity.username
+            request.user.save(update_fields=['telegram_username'])
         return Response({
             'telegram_user_id': identity.telegram_user_id,
             'username': identity.username,

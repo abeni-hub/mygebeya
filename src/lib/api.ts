@@ -26,6 +26,30 @@ export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:
 
 const ACCESS_KEY = 'access_token';
 const REFRESH_KEY = 'refresh_token';
+const CACHED_IDENTIFIER_KEY = 'mygebeya_cached_login_id';
+
+export function formatTelegramHandle(username?: string | null): string {
+  const clean = (username ?? '').trim().replace(/^@+/, '');
+  return clean ? `@${clean}` : '';
+}
+
+export function getCachedLoginIdentifier(): string {
+  try {
+    return localStorage.getItem(CACHED_IDENTIFIER_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setCachedLoginIdentifier(identifier: string): void {
+  const trimmed = identifier.trim();
+  if (!trimmed) return;
+  try {
+    localStorage.setItem(CACHED_IDENTIFIER_KEY, trimmed);
+  } catch {
+    // ignore storage errors in restricted webviews
+  }
+}
 
 export interface ApiUser {
   id: string;
@@ -43,6 +67,7 @@ export interface ApiUser {
     status: 'active' | 'inactive';
     joined_at: string;
   } | null;
+  telegram_username?: string;
   telegram?: {
     linked: boolean;
     username: string;
@@ -208,6 +233,33 @@ export async function loginWithPassword(identifier: string, password: string): P
     body: JSON.stringify({ identifier, password }),
   });
   setTokens(data.access, data.refresh);
+  const tgHandle = formatTelegramHandle(data.user.telegram_username || data.user.telegram?.username);
+  setCachedLoginIdentifier(tgHandle || identifier);
+  return data;
+}
+
+export interface RegisterResellerPayload {
+  full_name: string;
+  phone: string;
+  email?: string;
+  town?: string;
+  telegram_username?: string;
+  password: string;
+  init_data?: string;
+}
+
+export async function registerReseller(
+  payload: RegisterResellerPayload,
+): Promise<{ detail: string; pending_approval: boolean; user: ApiUser }> {
+  const data = await apiRequest<{ detail: string; pending_approval: boolean; user: ApiUser }>('/auth/register/', {
+    method: 'POST',
+    skipAuth: true,
+    body: JSON.stringify(payload),
+  });
+  const cached =
+    formatTelegramHandle(data.user.telegram_username || data.user.telegram?.username || payload.telegram_username) ||
+    payload.phone.trim();
+  if (cached) setCachedLoginIdentifier(cached);
   return data;
 }
 
@@ -355,6 +407,7 @@ export function adaptReseller(u: ApiUser): Reseller {
     id: u.id,
     name: u.full_name,
     phone: u.phone,
+    telegramUsername: u.telegram_username || u.telegram?.username || '',
     town: u.reseller_profile?.town || '',
     joinedAt: u.reseller_profile?.joined_at || u.date_joined.slice(0, 10),
     status: u.is_active ? 'active' : 'inactive',
