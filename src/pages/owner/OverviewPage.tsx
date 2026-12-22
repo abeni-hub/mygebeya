@@ -17,8 +17,9 @@ import {
   Users,
 } from 'lucide-react';
 import { useStore, resellerEarningsOf } from '@/lib/store';
-import { PageHeader, StatCard, SectionCard, LoadingCards } from '@/components/ui';
+import { PageHeader, StatCard, StatGrid, SectionCard, LoadingCards } from '@/components/ui';
 import { Badge, ReservationBadge, DeliveryStatusBadge } from '@/components/Badges';
+import { cardThumbUrl } from '@/lib/product';
 import { cn, formatETB, formatNumber, relativeTime } from '@/lib/format';
 import { ProductFormDialog } from './ProductForm';
 
@@ -86,18 +87,18 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <StatCard label="Total products" value={products.length} sub={`${available.length} available`} icon={<Package size={18} />} />
-        <StatCard label="Available products" value={available.length} sub="Ready to sell" icon={<PackageCheck size={18} />} tone="good" />
-        <StatCard label="Sold-out products" value={soldOut.length} sub="Need restocking" icon={<PackageX size={18} />} tone="bad" />
-        <StatCard label="Pending reservations" value={pendingReservations.length} sub="Awaiting approval" icon={<Clock size={18} />} tone="warn" />
-        <StatCard label="Today's sales" value={today.length} sub={formatETB(today.reduce((s, x) => s + x.unitPrice * x.quantity, 0))} icon={<Receipt size={18} />} />
-        <StatCard label="Branches" value={branches.filter((b) => b.active).length} sub={`${arrivalsToday.length} arrivals today`} icon={<MapPin size={18} />} />
-        <StatCard label="Pending transfers" value={pendingTransfers.length} sub="Between branches" icon={<Truck size={18} />} tone={pendingTransfers.length ? 'warn' : 'good'} />
-        <StatCard label="Active resellers" value={activeResellers.length} sub={`of ${resellers.length} registered`} icon={<Users size={18} />} />
-        <StatCard label="Outstanding payouts" value={formatETB(outstanding)} sub="Owed to resellers" icon={<ShoppingCart size={18} />} tone={outstanding > 0 ? 'warn' : 'good'} />
-        <StatCard label="Total points awarded" value={formatNumber(totalPoints)} sub="Across all resellers" icon={<Gift size={18} />} />
-      </div>
+      <StatGrid>
+        <StatCard label="Total products" value={products.length} sub={`${available.length} available`} icon={<Package size={16} />} />
+        <StatCard label="Available products" value={available.length} sub="Ready to sell" icon={<PackageCheck size={16} />} tone="good" />
+        <StatCard label="Sold-out products" value={soldOut.length} sub="Need restocking" icon={<PackageX size={16} />} tone="bad" />
+        <StatCard label="Pending reservations" value={pendingReservations.length} sub="Awaiting approval" icon={<Clock size={16} />} tone="warn" />
+        <StatCard label="Today's sales" value={today.length} sub={formatETB(today.reduce((s, x) => s + x.unitPrice * x.quantity, 0))} icon={<Receipt size={16} />} />
+        <StatCard label="Branches" value={branches.filter((b) => b.active).length} sub={`${arrivalsToday.length} arrivals today`} icon={<MapPin size={16} />} />
+        <StatCard label="Pending transfers" value={pendingTransfers.length} sub="Between branches" icon={<Truck size={16} />} tone={pendingTransfers.length ? 'warn' : 'good'} />
+        <StatCard label="Active resellers" value={activeResellers.length} sub={`of ${resellers.length} total`} icon={<Users size={16} />} />
+        <StatCard label="Payouts due" value={formatETB(outstanding)} sub="Owed to resellers" icon={<ShoppingCart size={16} />} tone={outstanding > 0 ? 'warn' : 'good'} />
+        <StatCard label="Points awarded" value={formatNumber(totalPoints)} sub="All resellers" icon={<Gift size={16} />} />
+      </StatGrid>
 
       {pendingResellers.length > 0 && (
         <SectionCard
@@ -218,10 +219,10 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
               const reseller = resellers.find((r) => r.id === s.resellerId);
               return (
                 <li key={s.id} className="flex items-center gap-3 px-5 py-3">
-                  {product?.photos[0] ? (
-                    <img src={product.photos[0].url} alt="" className="w-10 h-10 rounded-lg object-cover border border-neutral-200" />
+                  {product && cardThumbUrl(product) ? (
+                    <img src={cardThumbUrl(product)!} alt={product.name} className="w-10 h-10 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
                   ) : (
-                    <div className="w-10 h-10 rounded-lg bg-neutral-100" />
+                    <div className="w-10 h-10 rounded-lg bg-neutral-100 shrink-0" />
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium truncate">{product?.name ?? 'Unknown product'}</p>
@@ -262,7 +263,7 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
                 <li key={p.id} className="px-5 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{p.name}</p>
-                    <p className="text-xs text-neutral-500">{p.category}</p>
+                    <p className="type-caption font-mono">{p.code}</p>
                   </div>
                   <Badge tone="amber"><AlertTriangle size={12} /> {p.quantity} left</Badge>
                 </li>

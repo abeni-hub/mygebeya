@@ -205,8 +205,15 @@ class ResellerRegisterSerializer(serializers.Serializer):
 
         if not phone:
             raise serializers.ValidationError({'phone': 'Phone number is required.'})
-        if User.objects.filter(phone__in=_phone_candidates(phone)).exists():
-            raise serializers.ValidationError({'phone': 'An account with this phone number already exists.'})
+        existing_phone_user = User.objects.select_related('organization').filter(phone__in=_phone_candidates(phone)).first()
+        if existing_phone_user:
+            if existing_phone_user.role == User.Role.RESELLER and not existing_phone_user.is_active:
+                msg = 'This phone number is already registered and waiting for owner approval. Ask your shop owner to activate your account, then sign in.'
+            elif existing_phone_user.role != User.Role.RESELLER:
+                msg = 'This phone number already belongs to a staff or owner account. Sign in instead or use another number.'
+            else:
+                msg = 'An account with this phone number already exists. Please sign in.'
+            raise serializers.ValidationError({'phone': msg})
         if email and User.objects.filter(email__iexact=email).exists():
             raise serializers.ValidationError({'email': 'An account with this email already exists.'})
         if tg_username and (

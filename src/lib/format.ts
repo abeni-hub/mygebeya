@@ -10,12 +10,39 @@ export function formatETB(amount: number): string {
   return `${sign}${etb.format(Math.abs(amount))} ETB`;
 }
 
+export function splitMoneyETB(amount: number): { num: string; unit: string } {
+  const sign = amount < 0 ? '-' : '';
+  return { num: `${sign}${etb.format(Math.abs(amount))}`, unit: 'ETB' };
+}
+
 export function formatNumber(n: number): string {
   return etb.format(n);
 }
 
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export function formatCompactDateRange(
+  startIso: string,
+  endIso: string,
+  opts: { includeYear?: boolean } = {},
+): string {
+  const { includeYear = true } = opts;
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const sameMonth = sameYear && start.getMonth() === end.getMonth();
+  const endMonth = end.toLocaleDateString('en-GB', { month: 'short' });
+  const yr = includeYear ? ` ${end.getFullYear()}` : '';
+  if (sameMonth) {
+    return `${start.getDate()}–${end.getDate()} ${endMonth}${yr}`;
+  }
+  const startMonth = start.toLocaleDateString('en-GB', { month: 'short' });
+  if (sameYear) {
+    return `${start.getDate()} ${startMonth}–${end.getDate()} ${endMonth}${yr}`;
+  }
+  return `${start.getDate()} ${startMonth}–${end.getDate()} ${endMonth}${yr}`;
 }
 
 export function formatDateTime(iso: string): string {

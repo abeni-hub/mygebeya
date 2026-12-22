@@ -47,9 +47,7 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
     }
 
     webApp.ready();
-    if (isTelegram) {
-      webApp.expand();
-    }
+    webApp.expand();
     applyTelegramTheme(webApp);
     applySafeAreaInsets(webApp);
     setColorScheme(webApp.colorScheme ?? 'light');
@@ -63,11 +61,12 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
       applySafeAreaInsets(webApp);
     };
 
-    webApp.onEvent('themeChanged', onThemeChanged);
-    webApp.onEvent('viewportChanged', onViewportChanged);
+    const events = ['viewportChanged', 'safeAreaChanged', 'contentSafeAreaChanged'] as const;
+    webApp.onEvent?.('themeChanged', onThemeChanged);
+    for (const ev of events) webApp.onEvent?.(ev, onViewportChanged);
     return () => {
-      webApp.offEvent('themeChanged', onThemeChanged);
-      webApp.offEvent('viewportChanged', onViewportChanged);
+      webApp.offEvent?.('themeChanged', onThemeChanged);
+      for (const ev of events) webApp.offEvent?.(ev, onViewportChanged);
     };
   }, [webApp, isTelegram]);
 

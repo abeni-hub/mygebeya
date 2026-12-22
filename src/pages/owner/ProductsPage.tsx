@@ -1,30 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import { LayoutGrid, MapPin, Package, PackageX, Pencil, Plus, Rows3, Trash2, View } from 'lucide-react';
 import type { Product } from '@/types';
-import { PRODUCT_CATEGORIES } from '@/types';
 import { useStore } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, ResponsiveTable } from '@/components/ui';
 import { Badge, AvailabilityBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, FormActions } from '@/components/Dialog';
 import { ProductFormDialog } from './ProductForm';
-import { brandList, matchesProductQuery, primaryPhotoOf, productSubtitle, productTitle } from '@/lib/product';
+import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import { cn, formatETB, formatDate } from '@/lib/format';
 
 function ProductThumb({ p, size = 'md' }: { p: Product; size?: 'md' | 'lg' }) {
   const cls = size === 'lg' ? 'w-14 h-14' : 'w-10 h-10';
-  const primary = primaryPhotoOf(p);
-  if (!primary) {
-    return <div className={cn(cls, 'rounded-lg bg-neutral-100 grid place-items-center text-neutral-400 shrink-0')}><Package size={16} /></div>;
+  const thumb = cardThumbUrl(p);
+  if (!thumb) {
+    return <div className={cn(cls, 'rounded-lg bg-neutral-100 grid place-items-center text-neutral-500 shrink-0')}><Package size={16} /></div>;
   }
-  return <img src={primary.url} alt={primary.alt} className={cn(cls, 'rounded-lg object-cover border border-neutral-200 shrink-0')} />;
+  return <img src={thumb} alt={p.name} className={cn(cls, 'rounded-lg object-cover border border-neutral-200 shrink-0')} loading="lazy" decoding="async" />;
 }
 
 function ProductIdentity({ p, size = 'md' }: { p: Product; size?: 'md' | 'sm' }) {
   return (
     <div className="min-w-0">
       <p className={cn('font-semibold leading-snug truncate', size === 'sm' ? 'text-sm' : 'text-base')}>{productTitle(p)}</p>
-      {productSubtitle(p) && <p className="text-xs text-neutral-500 truncate">{productSubtitle(p)}</p>}
-      <p className="text-[11px] text-neutral-400 font-mono mt-0.5">{p.code}</p>
+      <p className="text-[11px] text-neutral-500 font-mono mt-0.5">{p.code}</p>
     </div>
   );
 }
@@ -37,7 +35,7 @@ export function ProductDetailDialog({ product, onClose, onEdit, onUpdateStock }:
       open={!!product}
       onClose={onClose}
       title={productTitle(product)}
-      description={`${product.brand} · ${product.category} · Added ${formatDate(product.createdAt)}`}
+      description={`${product.code} · Added ${formatDate(product.createdAt)}`}
       wide
       footer={
         <FormActions>
@@ -58,22 +56,19 @@ export function ProductDetailDialog({ product, onClose, onEdit, onUpdateStock }:
           <div className="flex gap-3 overflow-x-auto pb-1">
             {product.photos.map((ph) => (
               <figure key={ph.id} className="shrink-0">
-                <img src={ph.url} alt={ph.alt} className="w-40 h-40 sm:w-52 sm:h-52 object-cover rounded-xl border border-neutral-200" />
-                <figcaption className="text-[11px] text-neutral-400 text-center mt-1">
-                  {ph.angle || 'Photo'}{ph.isMain ? ' · Primary' : ''}
+                <img src={ph.url} alt={ph.alt} className="w-40 h-40 sm:w-52 sm:h-52 object-cover rounded-xl border border-neutral-200" decoding="async" />
+                <figcaption className="type-caption text-center mt-1">
+                  {ph.isMain ? 'Cover photo' : 'Photo'}
                 </figcaption>
               </figure>
             ))}
           </div>
         ) : (
-          <div className="h-44 rounded-xl bg-neutral-100 grid place-items-center text-neutral-400"><Package size={28} /></div>
+          <div className="h-44 rounded-xl bg-neutral-100 grid place-items-center text-neutral-500"><Package size={28} /></div>
         )}
         <div className="flex flex-wrap gap-2">
-          <Badge tone="violet">{product.brand}</Badge>
-          {product.model && <Badge tone="blue">Model: {product.model}</Badge>}
-          {product.variant && <Badge tone="gray">Variant: {product.variant}</Badge>}
           <Badge tone="gray">Code: <span className="font-mono">{product.code}</span></Badge>
-          {product.barcode && <Badge tone="gray">Barcode: <span className="font-mono">{product.barcode}</span></Badge>}
+          <AvailabilityBadge status={product.status} />
         </div>
         <p className="text-sm text-neutral-600 leading-relaxed break-words">{product.description}</p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -120,8 +115,6 @@ type StockDialogState = { product: Product; perBranch: Record<string, number> } 
 export default function ProductsPage() {
   const { products, saveProduct, deleteProduct, updateStock, setBranchQuantity, initialLoading, branches } = useStore();
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('all');
-  const [brand, setBrand] = useState('all');
   const [status, setStatus] = useState('all');
   const [view, setView] = useState<'grid' | 'table'>('grid');
   const [formOpen, setFormOpen] = useState(false);
@@ -131,16 +124,12 @@ export default function ProductsPage() {
   const [stockTarget, setStockTarget] = useState<StockDialogState>(null);
   const [stockSaving, setStockSaving] = useState(false);
 
-  const brands = useMemo(() => brandList(products), [products]);
-
   const filtered = useMemo(
     () =>
       products
         .filter((p) => matchesProductQuery(p, query))
-        .filter((p) => (category === 'all' || p.category === category))
-        .filter((p) => (brand === 'all' || p.brand === brand))
         .filter((p) => (status === 'all' || p.status === status)),
-    [products, query, category, brand, status],
+    [products, query, status],
   );
 
   const openStock = (p: Product) =>
@@ -152,7 +141,7 @@ export default function ProductsPage() {
   if (initialLoading) {
     return (
       <div className="space-y-4">
-        <PageHeader title="Products" description="Manage every brand, model, variant and listing." />
+        <PageHeader title="Products" description="Manage every listing, price, reward point and stock balance." />
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {Array.from({ length: 6 }).map((_, i) => <div key={i} className="card p-4"><div className="skeleton h-28 rounded-lg" /></div>)}
         </div>
@@ -164,7 +153,7 @@ export default function ProductsPage() {
     <div>
       <PageHeader
         title="Products"
-        description={`${products.length} separate product listings across ${brands.length} brands`}
+        description={`${products.length} product listing${products.length === 1 ? '' : 's'}`}
         actions={
           <button className="btn-primary" onClick={() => { setEditing(null); setFormOpen(true); }}>
             <Plus size={16} /> Add product
@@ -173,9 +162,7 @@ export default function ProductsPage() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-5">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search by brand, model, name or product code..." className="sm:col-span-2 lg:flex-1" />
-        <Select value={category} onChange={setCategory} ariaLabel="Filter by category" options={[{ value: 'all', label: 'All categories' }, ...PRODUCT_CATEGORIES.map((c) => ({ value: c, label: c }))]} />
-        <Select value={brand} onChange={setBrand} ariaLabel="Filter by brand" options={[{ value: 'all', label: 'All brands' }, ...brands.map((b) => ({ value: b, label: b }))]} />
+        <SearchInput value={query} onChange={setQuery} placeholder="Search by product name or code..." className="sm:col-span-2 lg:flex-1" />
         <Select value={status} onChange={setStatus} ariaLabel="Filter by status" options={[{ value: 'all', label: 'All statuses' }, { value: 'available', label: 'Available' }, { value: 'sold-out', label: 'Sold out' }]} />
         <div className="flex rounded-lg border border-neutral-300 bg-white p-1 w-fit">
           <button type="button" className={cn('px-2.5 h-8 rounded-md', view === 'grid' ? 'bg-brand-600 text-white' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setView('grid')} aria-label="Grid view"><LayoutGrid size={16} /></button>
@@ -188,7 +175,7 @@ export default function ProductsPage() {
           <EmptyState
             icon={<Package size={28} />}
             title="No products match"
-            description="Search matches brand, model, product name, variant and product code. Try a different term or clear the filters."
+            description="Search matches product name, description and product code. Try a different term or clear the filter."
           />
         </div>
       ) : view === 'grid' ? (
@@ -210,23 +197,23 @@ export default function ProductsPage() {
               <p className="text-xs text-neutral-500 mt-3 line-clamp-2 leading-relaxed">{p.description}</p>
               <div className="mt-3 pt-3 border-t border-neutral-100 grid grid-cols-3 gap-2">
                 <div className="min-w-0">
-                  <p className="text-[11px] text-neutral-400 truncate">Owner price</p>
-                  <p className="font-bold text-sm truncate">{formatETB(p.wholesalePrice)}</p>
+                  <p className="type-caption truncate">Owner price</p>
+                  <p className="font-semibold text-sm tabular-nums truncate">{formatETB(p.wholesalePrice)}</p>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] text-neutral-400 truncate">{p.stockMode === 'exact' ? 'In stock' : 'Tracking'}</p>
-                  <p className="font-bold text-sm truncate">{p.stockMode === 'exact' ? `${p.quantity} units` : 'Availability'}</p>
+                  <p className="type-caption truncate">{p.stockMode === 'exact' ? 'In stock' : 'Tracking'}</p>
+                  <p className="font-semibold text-sm tabular-nums truncate">{p.stockMode === 'exact' ? `${p.quantity} units` : 'Availability'}</p>
                 </div>
                 <div className="min-w-0 text-right">
-                  <p className="text-[11px] text-neutral-400 truncate">Points</p>
-                  <p className="font-bold text-sm truncate">{p.points} pts</p>
+                  <p className="type-caption truncate">Points</p>
+                  <p className="font-semibold text-sm tabular-nums truncate">{p.points} pts</p>
                 </div>
               </div>
-              <div className="mt-3 flex flex-wrap gap-1.5 justify-end">
-                <button className="btn-ghost btn-sm" onClick={() => setDetail(p)}>View</button>
-                <button className="btn-ghost btn-sm" onClick={() => openStock(p)} disabled={p.stockMode !== 'exact'}>Stock</button>
-                <button className="btn-ghost btn-sm" onClick={() => { setEditing(p); setFormOpen(true); }} aria-label={`Edit ${productTitle(p)}`}><Pencil size={14} /></button>
-                <button className="btn-ghost btn-sm text-red-600 hover:bg-red-50" onClick={() => setDeleteTarget(p)} aria-label={`Delete ${productTitle(p)}`}><Trash2 size={14} /></button>
+              <div className="mt-3 flex flex-wrap gap-2 justify-end">
+                <button className="btn-secondary btn-action flex-1 sm:flex-none" onClick={() => setDetail(p)}>View</button>
+                <button className="btn-secondary btn-action flex-1 sm:flex-none" onClick={() => openStock(p)} disabled={p.stockMode !== 'exact'}>Stock</button>
+                <button className="btn-secondary btn-action" onClick={() => { setEditing(p); setFormOpen(true); }} aria-label={`Edit ${productTitle(p)}`}><Pencil size={14} /></button>
+                <button className="btn-danger btn-action" onClick={() => setDeleteTarget(p)} aria-label={`Delete ${productTitle(p)}`}><Trash2 size={14} /></button>
               </div>
             </div>
           ))}
@@ -234,12 +221,10 @@ export default function ProductsPage() {
       ) : (
         <div className="card overflow-hidden">
           <ResponsiveTable>
-            <table className="w-full min-w-[900px]">
+            <table className="w-full min-w-[780px]">
             <thead className="bg-neutral-50">
               <tr>
                 <th className="table-th">Product</th>
-                <th className="table-th">Brand</th>
-                <th className="table-th">Variant</th>
                 <th className="table-th">Code</th>
                 <th className="table-th">Owner price</th>
                 <th className="table-th">Points</th>
@@ -258,8 +243,6 @@ export default function ProductsPage() {
                       <ProductIdentity p={p} size="sm" />
                     </button>
                   </td>
-                  <td className="table-td"><Badge tone="violet">{p.brand}</Badge></td>
-                  <td className="table-td text-sm text-neutral-600">{p.variant || '—'}</td>
                   <td className="table-td font-mono text-xs">{p.code}</td>
                   <td className="table-td font-semibold">{formatETB(p.wholesalePrice)}</td>
                   <td className="table-td">{p.points}</td>
@@ -304,8 +287,9 @@ export default function ProductsPage() {
       <Dialog
         open={!!stockTarget}
         onClose={() => !stockSaving && setStockTarget(null)}
+        closeDisabled={stockSaving}
         title="Update stock"
-        description={stockTarget ? `${productTitle(stockTarget.product)}${stockTarget.product.variant ? ` — ${stockTarget.product.variant}` : ''} · ${stockTarget.product.code}` : ''}
+        description={stockTarget ? `${productTitle(stockTarget.product)} · ${stockTarget.product.code}` : ''}
         footer={
           stockTarget && (
             <FormActions>

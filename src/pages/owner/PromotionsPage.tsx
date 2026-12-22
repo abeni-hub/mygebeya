@@ -31,7 +31,7 @@ export default function PromotionsPage() {
       description: '',
       startDate: new Date().toISOString().slice(0, 10),
       endDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-      scope: 'categories',
+      scope: 'products',
       productIds: [],
       categories: [],
       minQuantity: 5,
@@ -136,8 +136,9 @@ export default function PromotionsPage() {
       <Dialog
         open={!!editing}
         onClose={() => { if (!saving) { setEditing(null); setForm(null); } }}
+        closeDisabled={saving}
         title={form?.id ? 'Edit promotion' : 'Create promotion'}
-        description="Configure active dates, target products or categories, and tiered discounts."
+        description="Configure active dates, target products, and tiered discounts."
         wide
         footer={
           <FormActions>
@@ -158,20 +159,20 @@ export default function PromotionsPage() {
               <Field label="Start date"><input className="input" type="date" value={form.startDate} onChange={(e) => setForm((prev) => prev ? { ...prev, startDate: e.target.value } : prev)} /></Field>
               <Field label="End date"><input className="input" type="date" value={form.endDate} onChange={(e) => setForm((prev) => prev ? { ...prev, endDate: e.target.value } : prev)} /></Field>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {form.scope === 'categories' && (
               <Field label="Applies to">
                 <select className="input" value={form.scope} onChange={(e) => setForm((prev) => prev ? { ...prev, scope: e.target.value as Promotion['scope'] } : prev)}>
-                  <option value="categories">Whole categories</option>
                   <option value="products">Specific products</option>
+                  <option value="categories">Legacy categories</option>
                 </select>
               </Field>
-              <Field label="Promotion type">
-                <select className="input" value={form.audience} onChange={(e) => setForm((prev) => prev ? { ...prev, audience: e.target.value as PromotionAudience } : prev)}>
-                  <option value="reseller-incentive">Reseller incentive (extra margin)</option>
-                  <option value="owner-price-reduction">Reduction on amount payable to owner</option>
-                </select>
-              </Field>
-            </div>
+            )}
+            <Field label="Promotion type">
+              <select className="input" value={form.audience} onChange={(e) => setForm((prev) => prev ? { ...prev, audience: e.target.value as PromotionAudience } : prev)}>
+                <option value="reseller-incentive">Reseller incentive (extra margin)</option>
+                <option value="owner-price-reduction">Reduction on amount payable to owner</option>
+              </select>
+            </Field>
             {form.scope === 'categories' ? (
               <div>
                 <span className="label">Categories</span>

@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { CalendarCheck, CheckCircle2, Clock, Gift, Home as HomeIcon, PackageCheck, Receipt, Wallet } from 'lucide-react';
 import { useStore, resellerEarningsOf } from '@/lib/store';
-import { PageHeader, StatCard, SectionCard, EmptyState } from '@/components/ui';
+import { PageHeader, StatCard, StatGrid, SectionCard, EmptyState } from '@/components/ui';
 import { ReservationBadge, DeliveryStatusBadge } from '@/components/Badges';
 import { formatETB, formatNumber, relativeTime, weekKeyOf, weekRange, formatDate } from '@/lib/format';
-import { primaryPhotoOf } from '@/lib/product';
+import { cardThumbUrl } from '@/lib/product';
 import { ProductSaleDialog } from './RecordSale';
 import type { Product } from '@/types';
 
@@ -44,16 +44,16 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <StatCard label="Products available" value={available.length} sub="Ready to sell now" icon={<PackageCheck size={18} />} />
-        <StatCard label="My sales" value={mySales.length} sub={`${mySales.reduce((s, x) => s + x.quantity, 0)} units total`} icon={<Receipt size={18} />} />
-        <StatCard label="Pending orders" value={pending.length} sub="Reservations awaiting approval" icon={<Clock size={18} />} tone={pending.length ? 'warn' : 'default'} />
-        <StatCard label="Completed sales" value={mySales.filter((s) => s.deliveryStatus === 'delivered').length} icon={<CheckCircle2 size={18} />} tone="good" />
-        <StatCard label="Total earnings" value={formatETB(totalEarnings)} sub="Margin after cost" icon={<Wallet size={18} />} tone="good" />
-        <StatCard label="Current points" value={formatNumber(myPoints)} sub="Redeemable rewards" icon={<Gift size={18} />} />
-        <StatCard label="This week's earnings" value={formatETB(weekEarnings)} sub={`${myWeekSales.length} sales`} icon={<Wallet size={18} />} />
-        <StatCard label="Last settlement" value={lastSettlement ? formatETB(lastPaid) : '—'} sub={lastSettlement ? `${lastSettlement.weekKey} · ${lastSettlement.status.replace('-', ' ')}` : 'No settlement yet'} icon={<CalendarCheck size={18} />} />
-      </div>
+      <StatGrid>
+        <StatCard label="Products available" value={available.length} sub="Ready to sell" icon={<PackageCheck size={16} />} />
+        <StatCard label="My sales" value={mySales.length} sub={`${mySales.reduce((s, x) => s + x.quantity, 0)} units total`} icon={<Receipt size={16} />} />
+        <StatCard label="Pending orders" value={pending.length} sub="Awaiting approval" icon={<Clock size={16} />} tone={pending.length ? 'warn' : 'default'} />
+        <StatCard label="Completed sales" value={mySales.filter((s) => s.deliveryStatus === 'delivered').length} icon={<CheckCircle2 size={16} />} tone="good" />
+        <StatCard label="Total earnings" value={formatETB(totalEarnings)} sub="Margin after cost" icon={<Wallet size={16} />} tone="good" />
+        <StatCard label="Current points" value={formatNumber(myPoints)} sub="Redeemable rewards" icon={<Gift size={16} />} />
+        <StatCard label="Week earnings" value={formatETB(weekEarnings)} sub={`${myWeekSales.length} sales`} icon={<Wallet size={16} />} />
+        <StatCard label="Last settlement" value={lastSettlement ? formatETB(lastPaid) : '—'} sub={lastSettlement ? `${lastSettlement.weekKey}` : 'No settlement yet'} icon={<CalendarCheck size={16} />} />
+      </StatGrid>
 
       <div className="grid lg:grid-cols-3 gap-5">
         <SectionCard title="Next settlement" description="What to expect on the next payout day." className="lg:col-span-1">
@@ -76,10 +76,10 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
             <ul className="divide-y divide-neutral-100 max-h-[320px] overflow-y-auto">
               {mySales.slice(0, 6).map((s) => {
                 const product = products.find((p) => p.id === s.productId);
-                const thumb = product ? primaryPhotoOf(product) : undefined;
+                const thumbUrl = product ? cardThumbUrl(product) : undefined;
                 return (
                   <li key={s.id} className="flex flex-wrap sm:flex-nowrap items-center gap-3 px-4 sm:px-5 py-3">
-                    {thumb && <img src={thumb.url} alt="" className="w-10 h-10 rounded-lg object-cover border border-neutral-200 shrink-0" />}
+                    {thumbUrl && <img src={thumbUrl} alt={product?.name ?? ''} className="w-10 h-10 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />}
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium truncate">{product?.name ?? s.productId} ×{s.quantity}</p>
                       <p className="text-xs text-neutral-500">{s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)}</p>

@@ -11,6 +11,14 @@ from apps.integrations.r2 import r2_storage
 from apps.integrations.urls import telegram_auth_urlpatterns
 
 
+def cached_media_serve(request, path, document_root=None, show_indexes=False):
+    response = serve(request, path, document_root=document_root or settings.MEDIA_ROOT, show_indexes=show_indexes)
+    if response.status_code in (200, 304) and not response.has_header('Cache-Control'):
+        # Media filenames use UUID keys so responses are safe to cache long-term.
+        response['Cache-Control'] = 'public, max-age=31536000, immutable'
+    return response
+
+
 def health_check(_request):
     with connection.cursor() as cursor:
         cursor.execute('SELECT 1')
@@ -41,5 +49,5 @@ urlpatterns = [
 
 if not r2_storage.is_configured:
     urlpatterns += [
-        re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
+        re_path(r'^media/(?P<path>.*)$', cached_media_serve),
     ]

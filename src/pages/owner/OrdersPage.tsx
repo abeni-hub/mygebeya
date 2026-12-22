@@ -4,7 +4,7 @@ import { useStore } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { OrderBadge, ReservationBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog } from '@/components/Dialog';
-import { primaryPhotoOf } from '@/lib/product';
+import { cardThumbUrl } from '@/lib/product';
 import { cn, formatETB, formatDateTime, relativeTime } from '@/lib/format';
 import type { Order, Reservation } from '@/types';
 
@@ -135,8 +135,8 @@ export default function OrdersPage() {
                   </div>
                   {o.status === 'confirmed' && (
                     <div className="flex justify-end pt-1">
-                      <button className="btn-danger btn-sm" onClick={() => setCancelOrder(o)}>
-                        <X size={13} /> Cancel order
+                      <button className="btn-danger btn-action w-full sm:w-auto" onClick={() => setCancelOrder(o)}>
+                        <X size={14} /> Cancel order
                       </button>
                     </div>
                   )}
@@ -224,13 +224,13 @@ function ReservationCard({
 }) {
   const product = products.find((p) => p.id === r.productId);
   const reseller = resellers.find((x) => x.id === r.resellerId);
-  const thumb = product ? primaryPhotoOf(product) : undefined;
+  const thumbUrl = product ? cardThumbUrl(product) : undefined;
   return (
     <div className="card p-4 flex flex-col">
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex gap-3 min-w-0 flex-1">
-          {thumb ? (
-            <img src={thumb.url} alt="" className="w-11 h-11 rounded-lg object-cover border border-neutral-200 shrink-0" />
+          {thumbUrl ? (
+            <img src={thumbUrl} alt={product?.name ?? ''} className="w-11 h-11 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
           ) : (
             <div className="w-11 h-11 rounded-lg bg-neutral-100 shrink-0" />
           )}
@@ -246,16 +246,16 @@ function ReservationCard({
         <p className="text-xs text-neutral-500">{r.customerPhone}</p>
         {r.note && <p className="text-xs text-neutral-500 mt-1.5 italic break-words">“{r.note}”</p>}
       </div>
-      <div className="mt-3 pt-3 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-1 text-xs text-neutral-400">
+      <div className="mt-3 pt-3 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-1 type-caption">
         <span>Requested {relativeTime(r.createdAt)}</span>
         <span>Expires {formatDateTime(r.expiresAt)}</span>
       </div>
       {r.status === 'pending' && (
-        <div className="mt-3 flex gap-2">
-          <button className="btn-primary btn-sm flex-1" disabled={busy} onClick={() => onSet(r.id, 'approved')}>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button className="btn-primary btn-action w-full" disabled={busy} onClick={() => onSet(r.id, 'approved')}>
             <Check size={14} /> Approve
           </button>
-          <button className="btn-danger btn-sm flex-1" disabled={busy} onClick={() => onSet(r.id, 'rejected')}>
+          <button className="btn-danger btn-action w-full" disabled={busy} onClick={() => onSet(r.id, 'rejected')}>
             <X size={14} /> Reject
           </button>
         </div>

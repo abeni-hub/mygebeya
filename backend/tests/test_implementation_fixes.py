@@ -222,7 +222,11 @@ def test_superuser_explicitly_without_organization_gets_clean_403_not_500(api_cl
 
 @pytest.mark.django_db
 def test_health_endpoint_and_local_image_upload_fallback(api_client, org, owner_user, branches, settings, tmp_path):
-    settings.MEDIA_ROOT = tmp_path
+    from django.core.files.storage import default_storage
+    from django.utils.functional import empty
+
+    settings.MEDIA_ROOT = str(tmp_path)
+    default_storage._wrapped = empty
     health = api_client.get('/health/')
     assert health.status_code == 200
     assert health.json() == {'status': 'ok'}
@@ -250,3 +254,26 @@ def test_health_endpoint_and_local_image_upload_fallback(api_client, org, owner_
     assert up.status_code == 200
     assert up.data['upload_status'] == 'confirmed'
     assert '/media/products/' in up.data['url']
+
+    # Real raster upload via single-step upload-direct creates optimized WebP + thumbnail + immutable cache headers
+    from io import BytesIO
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new('RGB', (1600, 1200), color=(31, 102, 81)).save(buf, format='JPEG', quality=90)
+    real_file = SimpleUploadedFile('real_watch.jpg', buf.getvalue(), content_type='image/jpeg')
+    direct = api_client.post('/api/v1/product-images/upload-direct/', {
+        'product': str(prod.id),
+        'file': real_file,
+        'is_primary': 'true',
+        'display_order': '0',
+    }, format='multipart')
+    assert direct.status_code == 201
+    assert direct.data['upload_status'] == 'confirmed'
+    assert direct.data['thumbnail_url']
+    assert direct.data['width'] <= 1400 and direct.data['height'] <= 1400
+
+    media_path = direct.data['thumbnail_url'].split('http://testserver', 1)[-1]
+    media_resp = api_client.get(media_path)
+    assert media_resp.status_code == 200
+    assert 'immutable' in media_resp.headers.get('Cache-Control', '')

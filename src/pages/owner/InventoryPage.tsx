@@ -2,9 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Boxes, PackageX, Save } from 'lucide-react';
 import type { Product } from '@/types';
 import { useStore } from '@/lib/store';
-import { PageHeader, SearchInput, StatCard, Select, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
+import { PageHeader, SearchInput, StatCard, StatGrid, Select, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge, AvailabilityBadge } from '@/components/Badges';
-import { matchesProductQuery, primaryPhotoOf, productTitle } from '@/lib/product';
+import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import { cn, formatNumber } from '@/lib/format';
 
 export default function InventoryPage() {
@@ -78,12 +78,12 @@ export default function InventoryPage() {
     <div>
       <PageHeader title="Inventory" description="Track stock levels, mark availability, and flag products running out." />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <StatCard label="Tracked units" value={formatNumber(totalUnits)} sub="Across exact-tracked" icon={<Boxes size={18} />} />
-        <StatCard label="Low stock" value={lowStock.length} sub={`<= ${threshold} units`} icon={<AlertTriangle size={18} />} tone="warn" />
-        <StatCard label="Sold out" value={soldOut.length} sub="Need restocking" icon={<PackageX size={18} />} tone="bad" />
-        <StatCard label="Availability-only" value={products.filter((p) => p.stockMode === 'availability-only').length} sub="Exact count hidden" icon={<Boxes size={18} />} />
-      </div>
+      <StatGrid>
+        <StatCard label="Tracked units" value={formatNumber(totalUnits)} sub="Exact-tracked" icon={<Boxes size={16} />} />
+        <StatCard label="Low stock" value={lowStock.length} sub={`<= ${threshold} units`} icon={<AlertTriangle size={16} />} tone="warn" />
+        <StatCard label="Sold out" value={soldOut.length} sub="Need restocking" icon={<PackageX size={16} />} tone="bad" />
+        <StatCard label="Availability only" value={products.filter((p) => p.stockMode === 'availability-only').length} sub="Count hidden" icon={<Boxes size={16} />} />
+      </StatGrid>
 
       {lowStock.length > 0 && (
         <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-3">
@@ -125,18 +125,18 @@ export default function InventoryPage() {
             const isDirty = !!drafts[p.id];
             const qtyNum = d.qty ?? 0;
             const low = d.mode === 'exact' && qtyNum > 0 && qtyNum <= threshold;
-            const thumb = primaryPhotoOf(p);
+            const thumbUrl = cardThumbUrl(p);
             return (
               <ResponsiveDataCard key={p.id} className={cn(isDirty && 'bg-brand-50/40')}>
                 <div className="flex items-start gap-3">
-                  {thumb ? (
-                    <img src={thumb.url} alt="" className="w-11 h-11 rounded-lg object-cover border border-neutral-200 shrink-0" />
+                  {thumbUrl ? (
+                    <img src={thumbUrl} alt={p.name} className="w-11 h-11 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
                   ) : (
                     <div className="w-11 h-11 rounded-lg bg-neutral-100 shrink-0" />
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="font-medium text-sm leading-snug break-words">{productTitle(p)}</p>
-                    <p className="text-xs text-neutral-400 mt-0.5 truncate">{p.brand} · <span className="font-mono">{p.code}</span> · {formatNumber(p.wholesalePrice)} ETB</p>
+                    <p className="type-caption mt-0.5 truncate"><span className="font-mono">{p.code}</span> · {formatNumber(p.wholesalePrice)} ETB</p>
                   </div>
                   <div className="shrink-0">{renderHealth(d.mode, qtyNum, low)}</div>
                 </div>
@@ -147,7 +147,7 @@ export default function InventoryPage() {
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                   <select
-                    className="input h-9 text-xs"
+                    className="input h-[42px] sm:h-9 text-[16px] sm:text-xs"
                     value={d.mode}
                     onChange={(e) => {
                       const mode = e.target.value as Product['stockMode'];
@@ -160,7 +160,7 @@ export default function InventoryPage() {
                   </select>
                   {d.mode === 'exact' ? (
                     <input
-                      className="input h-9 text-sm"
+                      className="input h-[42px] sm:h-9 text-[16px] sm:text-sm"
                       type="number"
                       min={0}
                       value={d.qty ?? 0}
@@ -169,7 +169,7 @@ export default function InventoryPage() {
                     />
                   ) : (
                     <select
-                      className="input h-9 text-xs"
+                      className="input h-[42px] sm:h-9 text-[16px] sm:text-xs"
                       value={d.status}
                       onChange={(e) => setDraft(p.id, { ...d, status: e.target.value as Product['status'] })}
                       aria-label={`Availability for ${p.name}`}
@@ -181,11 +181,11 @@ export default function InventoryPage() {
                 </div>
                 <div className="flex justify-end">
                   <button
-                    className="btn-primary btn-sm"
+                    className="btn-primary btn-action w-full sm:w-auto"
                     disabled={!isDirty || savingId === p.id}
                     onClick={() => void save(p)}
                   >
-                    <Save size={13} /> {savingId === p.id ? 'Saving...' : 'Save'}
+                    <Save size={14} /> {savingId === p.id ? 'Saving...' : 'Save'}
                   </button>
                 </div>
               </ResponsiveDataCard>
@@ -203,7 +203,6 @@ export default function InventoryPage() {
               <thead className="bg-neutral-50">
                 <tr>
                   <th className="table-th">Product</th>
-                  <th className="table-th">Brand</th>
                   <th className="table-th">Code</th>
                   <th className="table-th">Owner price</th>
                   <th className="table-th">{branchFilter === 'all' ? 'Total stock' : 'At branch'}</th>
@@ -220,23 +219,21 @@ export default function InventoryPage() {
                   const isDirty = !!drafts[p.id];
                   const qtyNum = d.qty ?? 0;
                   const low = d.mode === 'exact' && qtyNum > 0 && qtyNum <= threshold;
-                  const thumb = primaryPhotoOf(p);
+                  const thumbUrl = cardThumbUrl(p);
                   return (
                     <tr key={p.id} className={cn(isDirty && 'bg-brand-50/40')}>
                       <td className="table-td">
                         <div className="flex items-center gap-3 min-w-0">
-                          {thumb ? (
-                            <img src={thumb.url} alt="" className="w-9 h-9 rounded-lg object-cover border border-neutral-200 shrink-0" />
+                          {thumbUrl ? (
+                            <img src={thumbUrl} alt={p.name} className="w-9 h-9 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
                           ) : (
                             <div className="w-9 h-9 rounded-lg bg-neutral-100 shrink-0" />
                           )}
                           <div className="min-w-0">
-                            <p className="font-medium truncate max-w-[180px]">{productTitle(p)}</p>
-                            <p className="text-xs text-neutral-400">{p.category} · <span className="font-mono">{p.code}</span></p>
+                            <p className="font-medium truncate max-w-[200px]">{productTitle(p)}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="table-td"><Badge tone="violet">{p.brand}</Badge></td>
                       <td className="table-td font-mono text-xs">{p.code}</td>
                       <td className="table-td font-semibold">{formatNumber(p.wholesalePrice)}</td>
                       <td className="table-td font-semibold tabular-nums">{branchFilter === 'all' ? p.quantity ?? '—' : branchQtyOf(p)}</td>

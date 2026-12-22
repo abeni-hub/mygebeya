@@ -115,7 +115,7 @@ export function LoginScreen({
   const hasDetectedTgUsername = Boolean(formatTelegramHandle(telegramPrefill?.username));
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-neutral-50 p-4">
+    <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--app-bg)] p-3 sm:p-4">
       <div className="w-full max-w-md card p-6 sm:p-8 space-y-5">
         <div className="flex items-center gap-3">
           <span className="w-10 h-10 rounded-xl bg-brand-600 text-white grid place-items-center shrink-0">

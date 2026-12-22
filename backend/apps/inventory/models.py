@@ -39,7 +39,7 @@ class Product(TimeStampedUUIDModel):
     barcode = models.CharField(max_length=64, blank=True, default='')
     manufacturer_model_number = models.CharField(max_length=100, blank=True, default='')
     description = models.TextField(blank=True, default='')
-    category = models.CharField(max_length=32, choices=Category.choices, default=Category.WATCHES, db_index=True)
+    category = models.CharField(max_length=32, choices=Category.choices, blank=True, default='', db_index=True)
     wholesale_price = models.DecimalField(max_digits=12, decimal_places=2)
     points = models.PositiveIntegerField(default=0)
     stock_mode = models.CharField(max_length=24, choices=StockMode.choices, default=StockMode.EXACT)
@@ -72,7 +72,7 @@ class Product(TimeStampedUUIDModel):
 
     def save(self, *args, **kwargs):
         if not self.code:
-            self.code = generate_code('PRD', self.brand or self.name)
+            self.code = generate_code('PRD', self.name or self.brand)
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:

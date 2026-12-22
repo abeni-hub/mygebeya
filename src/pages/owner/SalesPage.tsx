@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Truck } from 'lucide-react';
 import { useStore, resellerEarningsOf, ownerDueOf } from '@/lib/store';
-import { PageHeader, SearchInput, Select, EmptyState, StatCard, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
+import { PageHeader, SearchInput, Select, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { DeliveryStatusBadge } from '@/components/Badges';
 import { Dialog } from '@/components/Dialog';
 import { formatETB, formatDateTime, relativeTime } from '@/lib/format';
@@ -84,12 +84,12 @@ export default function SalesPage() {
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
+      <StatGrid>
         <StatCard label="Sales today" value={todaySales.length} sub={formatETB(revenue)} />
-        <StatCard label="Wholesale value" value={formatETB(ownerDue)} sub="Across filtered sales" />
-        <StatCard label="In transit" value={sales.filter((s) => s.deliveryStatus === 'in-transit').length} sub="Deliveries on the road" />
+        <StatCard label="Wholesale value" value={formatETB(ownerDue)} sub="Filtered sales" />
+        <StatCard label="In transit" value={sales.filter((s) => s.deliveryStatus === 'in-transit').length} sub="On the road" />
         <StatCard label="Failed / returned" value={failedDeliveries.length} sub="Need follow-up" tone="bad" />
-      </div>
+      </StatGrid>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-4">
         <SearchInput value={query} onChange={setQuery} placeholder="Search sales..." className="sm:col-span-2 lg:flex-1" />
@@ -133,7 +133,7 @@ export default function SalesPage() {
                         {product?.name ?? '—'} ×{s.quantity}
                       </button>
                       <p className="text-xs text-neutral-500 mt-0.5 truncate">{reseller?.name ?? '—'} · {s.customerName}</p>
-                      <p className="text-[11px] text-neutral-400 mt-0.5">{relativeTime(s.createdAt)}</p>
+                      <p className="type-caption mt-0.5">{relativeTime(s.createdAt)}</p>
                     </div>
                     <DeliveryStatusBadge status={s.deliveryStatus} />
                   </div>
@@ -142,9 +142,9 @@ export default function SalesPage() {
                     <span className="text-neutral-500">Earns {formatETB(resellerEarningsOf(s))}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <button className="btn-ghost btn-sm" onClick={() => setDetail(s)}>Details</button>
+                    <button className="btn-secondary btn-action" onClick={() => setDetail(s)}>Details</button>
                     <select
-                      className="input h-9 text-xs w-36"
+                      className="input h-[42px] sm:h-9 text-[16px] sm:text-xs w-40"
                       disabled={updatingId === s.id}
                       value={s.deliveryStatus}
                       onChange={(e) => void changeDelivery(s.id, e.target.value as DeliveryStatus)}

@@ -87,7 +87,7 @@ export function ImageUploadGallery({
                 )}
               >
                 <div className="relative aspect-square bg-neutral-100">
-                  <img src={p.url} alt={p.alt} className="w-full h-full object-cover" />
+                  <img src={p.thumbnailUrl || p.url} alt={p.alt} className="w-full h-full object-cover" loading="lazy" decoding="async" />
                   <button
                     type="button"
                     className="absolute top-1.5 right-1.5 bg-white/95 rounded-full p-1 text-neutral-700 hover:text-red-600 shadow"
@@ -98,7 +98,7 @@ export function ImageUploadGallery({
                   </button>
                   {isMain ? (
                     <span className="absolute bottom-1.5 left-1.5 rounded-md bg-brand-600 text-white text-[10px] font-semibold px-1.5 py-0.5 flex items-center gap-1">
-                      <Star size={10} fill="currentColor" /> Primary
+                      <Star size={10} fill="currentColor" /> Cover
                     </span>
                   ) : (
                     <button
@@ -106,7 +106,7 @@ export function ImageUploadGallery({
                       className="absolute bottom-1.5 left-1.5 rounded-md bg-white/95 border border-neutral-200 text-neutral-700 hover:text-brand-700 text-[10px] font-medium px-1.5 py-0.5 shadow-sm"
                       onClick={() => setMain(p.id)}
                     >
-                      Set primary
+                      Set cover
                     </button>
                   )}
                 </div>
@@ -184,7 +184,7 @@ export function ImageUploadGallery({
                   onClick={() => addSample(s.url, s.alt)}
                   aria-label={`Add photo ${s.alt}`}
                 >
-                  <img src={s.url} alt={s.alt} className="w-full h-full object-cover" />
+                  <img src={s.url} alt={s.alt} className="w-full h-full object-cover" loading="lazy" decoding="async" />
                 </button>
               ))}
             </div>

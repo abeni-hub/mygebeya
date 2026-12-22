@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { CalendarCheck, CheckCircle2, Wallet } from 'lucide-react';
 import { useStore, settlementLineFor, resellerEarningsOf } from '@/lib/store';
-import { PageHeader, SectionCard, EmptyState, StatCard, Select, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
-import { SettlementBadge } from '@/components/Badges';
+import { PageHeader, SectionCard, EmptyState, StatCard, StatGrid, Select, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
+import { Badge, SettlementBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
-import { formatETB, formatDate, weekKeyOf, weekRange } from '@/lib/format';
+import { formatCompactDateRange, formatETB, formatDate, weekKeyOf, weekRange } from '@/lib/format';
 import type { Settlement } from '@/types';
 
 function recentWeeks(count = 8): string[] {
@@ -85,17 +85,33 @@ export default function SettlementsPage() {
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <StatCard label="Period" value={`${formatDate(range.start)} – ${formatDate(range.end)}`} sub={selectedWeek} icon={<CalendarCheck size={18} />} />
-        <StatCard label="Completed sales" value={weekSales.length} sub={`${weekSales.reduce((s, x) => s + x.quantity, 0)} units`} icon={<CheckCircle2 size={18} />} />
-        <StatCard label="Wholesale due" value={formatETB(weekSales.reduce((s, x) => s + x.wholesalePrice * x.quantity, 0))} icon={<Wallet size={18} />} />
+      <StatGrid>
+        <StatCard
+          label="Period"
+          value={formatCompactDateRange(range.start, range.end)}
+          mobileValue={formatCompactDateRange(range.start, range.end, { includeYear: false })}
+          sub={selectedWeek}
+          icon={<CalendarCheck size={16} />}
+        />
+        <StatCard
+          label="Completed sales"
+          value={weekSales.length}
+          sub={`${weekSales.reduce((s, x) => s + x.quantity, 0)} units`}
+          icon={<CheckCircle2 size={16} />}
+        />
+        <StatCard
+          label="Wholesale due"
+          value={formatETB(weekSales.reduce((s, x) => s + x.wholesalePrice * x.quantity, 0))}
+          sub="Owed to shop"
+          icon={<Wallet size={16} />}
+        />
         <StatCard
           label="Status"
-          value={settlement ? settlement.status.replace('-', ' ') : 'Not generated'}
-          sub={settlement ? `${settlement.payments.length} payments recorded` : 'Generate a draft below'}
-          icon={<CheckCircle2 size={18} />}
+          value={settlement ? <SettlementBadge status={settlement.status} /> : <Badge tone="gray">Not generated</Badge>}
+          sub={settlement ? `${settlement.payments.length} recorded` : 'Create a draft below'}
+          icon={<CheckCircle2 size={16} />}
         />
-      </div>
+      </StatGrid>
 
       {!settlement ? (
         <SectionCard title="Reseller totals" description="Preview from live sales data, then generate the settlement." bodyClassName="p-0">
@@ -207,6 +223,7 @@ export default function SettlementsPage() {
       <Dialog
         open={!!payTarget}
         onClose={() => !saving && setPayTarget(null)}
+        closeDisabled={saving}
         title="Record payment"
         description={`Paying ${resellers.find((r) => r.id === payTarget?.line.resellerId)?.name ?? 'reseller'}.`}
         footer={
@@ -280,7 +297,7 @@ function ResellerLines({
                 </div>
                 <div className="text-right shrink-0">
                   <p className="font-bold text-sm">{formatETB(l.resellerEarnings)}</p>
-                  <p className="text-[11px] text-neutral-400">Wholesale {formatETB(l.salesTotal)}</p>
+                  <p className="text-xs text-neutral-600">Wholesale {formatETB(l.salesTotal)}</p>
                 </div>
               </div>
               {mode !== 'preview' && (

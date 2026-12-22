@@ -8,16 +8,16 @@ import {
   Truck,
   XCircle,
 } from 'lucide-react';
-import { cn, formatETB } from '@/lib/format';
+import { cn, splitMoneyETB } from '@/lib/format';
 import type { DeliveryStatus, OrderStatus, ReservationStatus, SaleStatus, SettlementStatus } from '@/types';
 
 export type BadgeTone = 'green' | 'amber' | 'red' | 'gray' | 'blue' | 'violet' | 'dark';
 
 const TONES: Record<BadgeTone, string> = {
   green: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  amber: 'bg-amber-50 text-amber-700 border-amber-200',
+  amber: 'bg-amber-50 text-amber-800 border-amber-200',
   red: 'bg-red-50 text-red-700 border-red-200',
-  gray: 'bg-neutral-100 text-neutral-600 border-neutral-200',
+  gray: 'bg-neutral-100 text-neutral-700 border-neutral-200',
   blue: 'bg-sky-50 text-sky-700 border-sky-200',
   violet: 'bg-teal-50 text-teal-700 border-teal-200',
   dark: 'bg-neutral-900 text-white border-neutral-900',
@@ -25,7 +25,7 @@ const TONES: Record<BadgeTone, string> = {
 
 export function Badge({ tone = 'gray', children, className }: { tone?: BadgeTone; children: React.ReactNode; className?: string }) {
   return (
-    <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium', TONES[tone], className)}>
+    <span className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap', TONES[tone], className)}>
       {children}
     </span>
   );
@@ -111,5 +111,11 @@ export function SettlementBadge({ status }: { status: SettlementStatus }) {
 }
 
 export function Money({ amount, className }: { amount: number; className?: string }) {
-  return <span className={cn('font-semibold tabular-nums', className)}>{formatETB(amount)}</span>;
+  const { num, unit } = splitMoneyETB(amount);
+  return (
+    <span className={cn('font-semibold tabular-nums', className)}>
+      {num}
+      <span className="ml-1 text-[0.75em] font-normal text-[var(--app-text-muted)]">{unit}</span>
+    </span>
+  );
 }

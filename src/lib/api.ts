@@ -1,3 +1,4 @@
+import { optimizeImageForUpload } from './image';
 import type {
   AppNotification,
   AppSettings,
@@ -285,6 +286,7 @@ export async function unlinkTelegramAccount(): Promise<void> {
 }
 
 export async function uploadProductPhoto(productId: string, photo: ProductPhoto, index: number): Promise<string> {
+  const isPrimary = Boolean(photo.isMain);
   if (!photo.file) {
     const created = await apiRequest<{ id: string }>('/product-images/', {
       method: 'POST',
@@ -294,12 +296,34 @@ export async function uploadProductPhoto(productId: string, photo: ProductPhoto,
         alt: photo.alt,
         angle: photo.angle || 'Front',
         display_order: index,
-        is_primary: index === 0 || Boolean(photo.isMain),
+        is_primary: isPrimary,
       }),
     });
     return created.id;
   }
-  const file = photo.file;
+
+  const file = await optimizeImageForUpload(photo.file);
+  const directForm = new FormData();
+  directForm.append('product', productId);
+  directForm.append('file', file);
+  directForm.append('angle', photo.angle || 'Front');
+  directForm.append('alt', photo.alt || '');
+  directForm.append('display_order', String(index));
+  directForm.append('is_primary', isPrimary ? 'true' : 'false');
+
+  try {
+    const uploaded = await apiRequest<{ id: string }>('/product-images/upload-direct/', {
+      method: 'POST',
+      body: directForm,
+    });
+    return uploaded.id;
+  } catch (err) {
+    // 409 indicates R2 presigned upload is active on the server
+    if (!(err instanceof ApiError && err.status === 409)) {
+      throw err;
+    }
+  }
+
   const mimeType = file.type || 'image/jpeg';
   const presign = await apiRequest<{
     id: string;
@@ -313,7 +337,7 @@ export async function uploadProductPhoto(productId: string, photo: ProductPhoto,
       file_size_bytes: file.size,
       angle: photo.angle || 'Front',
       alt: photo.alt,
-      is_primary: index === 0 || Boolean(photo.isMain),
+      is_primary: isPrimary,
     }),
   });
 
@@ -376,22 +400,31 @@ export function adaptProduct(p: any): Product {
   const rawImgs = Array.isArray(p.images) && p.images.length > 0
     ? p.images
     : p.primary_image
-      ? [{ id: p.primary_image.id, url: p.primary_image.url, angle: p.primary_image.angle, alt: p.name, is_primary: true, file_size_bytes: 0 }]
+      ? [{
+          id: p.primary_image.id,
+          url: p.primary_image.full_url || p.primary_image.url,
+          thumbnail_url: p.primary_image.thumbnail_url || p.primary_image.url,
+          angle: p.primary_image.angle,
+          alt: p.name,
+          is_primary: true,
+          file_size_bytes: 0,
+        }]
       : [];
   return {
     id: p.id,
     name: p.name,
-    brand: p.brand || 'Unbranded',
+    brand: p.brand || undefined,
     model: p.model || undefined,
     variant: p.variant || undefined,
     code: p.code,
     barcode: p.barcode || undefined,
     description: p.description || '',
-    category: (p.category || 'Watches') as ProductCategory,
+    category: (p.category || undefined) as ProductCategory | undefined,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     photos: rawImgs.map((img: any) => ({
       id: img.id,
       url: img.url,
+      thumbnailUrl: img.thumbnail_url || undefined,
       alt: img.alt || p.name,
       angle: img.angle || 'Front',
       isMain: Boolean(img.is_primary),

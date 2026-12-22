@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Gift, Plus, Trash2, Trophy, X } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { PageHeader, SectionCard, StatCard, EmptyState } from '@/components/ui';
+import { PageHeader, SectionCard, StatCard, StatGrid, EmptyState } from '@/components/ui';
 import { Badge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { initials, relativeTime } from '@/lib/format';
@@ -92,12 +92,12 @@ export default function PointsPage() {
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <StatCard label="Points awarded" value={totalPositive} icon={<Gift size={18} />} />
-        <StatCard label="Points redeemed" value={redeemed} icon={<Gift size={18} />} />
-        <StatCard label="Active balance" value={totalPositive - redeemed} tone="good" icon={<Gift size={18} />} />
-        <StatCard label="Top earner" value={perReseller[0]?.name.split(' ')[0] ?? '—'} sub={`${perReseller[0]?.balance ?? 0} points`} tone="good" icon={<Trophy size={18} />} />
-      </div>
+      <StatGrid>
+        <StatCard label="Points awarded" value={totalPositive} icon={<Gift size={16} />} />
+        <StatCard label="Points redeemed" value={redeemed} icon={<Gift size={16} />} />
+        <StatCard label="Active balance" value={totalPositive - redeemed} tone="good" icon={<Gift size={16} />} />
+        <StatCard label="Top earner" value={perReseller[0]?.name.split(' ')[0] ?? '—'} sub={`${perReseller[0]?.balance ?? 0} points`} tone="good" icon={<Trophy size={16} />} />
+      </StatGrid>
 
       <div className="grid lg:grid-cols-2 gap-5 mb-5">
         <SectionCard title="Reward catalog" description="Active rewards resellers can redeem with points." bodyClassName="p-0">
@@ -113,8 +113,8 @@ export default function PointsPage() {
                   </div>
                   <div className="flex items-center gap-1.5 ml-auto shrink-0">
                     <Badge tone={rw.active ? 'green' : 'gray'}>{rw.active ? 'Active' : 'Inactive'}</Badge>
-                    <button className="btn-ghost btn-sm" onClick={() => { setError(''); setRewardDialog(rw); }}>Edit</button>
-                    <button className="btn-ghost btn-sm text-red-600" onClick={() => setDeleteTarget(rw)} aria-label={`Delete ${rw.name}`}><Trash2 size={14} /></button>
+                    <button className="btn-secondary btn-action" onClick={() => { setError(''); setRewardDialog(rw); }}>Edit</button>
+                    <button className="btn-danger btn-action" onClick={() => setDeleteTarget(rw)} aria-label={`Delete ${rw.name}`}><Trash2 size={14} /></button>
                   </div>
                 </li>
               ))}

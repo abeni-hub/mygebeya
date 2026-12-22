@@ -12,11 +12,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { PageHeader, SectionCard, StatCard, SearchInput } from '@/components/ui';
+import { PageHeader, SectionCard, StatCard, StatGrid, SearchInput } from '@/components/ui';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { Badge } from '@/components/Badges';
 import { cn, formatDateTime, relativeTime, uid } from '@/lib/format';
-import { productTitle, productSubtitle } from '@/lib/product';
+import { productTitle } from '@/lib/product';
 import type { Branch, StockTransfer } from '@/types';
 
 function TransferBadge({ status }: { status: StockTransfer['status'] }) {
@@ -89,12 +89,12 @@ export default function BranchesPage() {
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Branches" value={branches.filter((b) => b.active).length} sub={`${branches.length} total`} icon={<MapPin size={18} />} />
-        <StatCard label="Arrivals today" value={arrivalsToday.length} sub="Movements logged" icon={<PackageCheck size={18} />} tone="good" />
-        <StatCard label="Pending transfers" value={pendingTransfers.length} sub="Awaiting action" icon={<Truck size={18} />} tone={pendingTransfers.length ? 'warn' : 'good'} />
-        <StatCard label="Stock movements" value={movements.length} sub="All time" icon={<ClipboardList size={18} />} />
-      </div>
+      <StatGrid>
+        <StatCard label="Branches" value={branches.filter((b) => b.active).length} sub={`${branches.length} total`} icon={<MapPin size={16} />} />
+        <StatCard label="Arrivals today" value={arrivalsToday.length} sub="Movements logged" icon={<PackageCheck size={16} />} tone="good" />
+        <StatCard label="Pending transfers" value={pendingTransfers.length} sub="Awaiting action" icon={<Truck size={16} />} tone={pendingTransfers.length ? 'warn' : 'good'} />
+        <StatCard label="Stock movements" value={movements.length} sub="All time" icon={<ClipboardList size={16} />} />
+      </StatGrid>
 
       <div className="flex gap-1 mb-5 border-b border-neutral-200 overflow-x-auto">
         {(['branches', 'transfers', 'history'] as const).map((t) => (
@@ -204,8 +204,8 @@ export default function BranchesPage() {
                       <TransferBadge status={t.status} />
                     </div>
                     <p className="text-sm font-medium mt-1">
-                      {product ? productTitle(product) : 'Unknown product'}{' '}
-                      <span className="text-neutral-400 font-normal">{product ? productSubtitle(product) : ''}</span>
+                      {product ? productTitle(product) : 'Unknown product'}
+                      {product && <span className="ml-2 text-xs font-mono text-neutral-500">{product.code}</span>}
                     </p>
                     <p className="text-sm text-neutral-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                       <span>{from?.name}</span>
@@ -344,7 +344,7 @@ export default function BranchesPage() {
         <ArrivalDialog
           branchId={arrivalFor}
           branches={branches}
-          products={products.map((p) => ({ id: p.id, code: p.code, label: `${productTitle(p)}${p.variant ? ` (${p.variant})` : ''} — ${p.code}` }))}
+          products={products.map((p) => ({ id: p.id, code: p.code, label: `${productTitle(p)} — ${p.code}` }))}
           onClose={() => setArrivalFor(null)}
           onSubmit={async (input) => {
             await recordArrival(input);
@@ -359,7 +359,7 @@ export default function BranchesPage() {
         <TransferDialog
           fromBranchId={transferFrom}
           branches={branches}
-          products={products.map((p) => ({ id: p.id, code: p.code, label: `${productTitle(p)}${p.variant ? ` (${p.variant})` : ''} — ${p.code}` }))}
+          products={products.map((p) => ({ id: p.id, code: p.code, label: `${productTitle(p)} — ${p.code}` }))}
           onClose={() => setTransferFrom(null)}
           onSubmit={async (input) => {
             await requestTransfer(input);

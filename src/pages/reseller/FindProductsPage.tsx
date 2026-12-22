@@ -5,9 +5,9 @@ import { PageHeader, SearchInput, Select, EmptyState, Skeleton } from '@/compone
 import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { Dialog, FormActions } from '@/components/Dialog';
 import { ProductSaleDialog } from './RecordSale';
-import { brandList, matchesProductQuery, primaryPhotoOf, productTitle } from '@/lib/product';
+import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import { cn, formatETB, formatDate } from '@/lib/format';
-import { PRODUCT_CATEGORIES, type Product } from '@/types';
+import type { Product } from '@/types';
 
 export function BranchAvailability({ product, compact }: { product: Product; compact?: boolean }) {
   const { branches } = useStore();
@@ -95,8 +95,6 @@ export function SwipeableGallery({ product }: { product: Product }) {
 export default function FindProductsPage() {
   const { products, initialLoading, requestReservation } = useStore();
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('all');
-  const [brand, setBrand] = useState('all');
   const [availability, setAvailability] = useState('all');
   const [sort, setSort] = useState('recent');
   const [detail, setDetail] = useState<Product | null>(null);
@@ -106,17 +104,13 @@ export default function FindProductsPage() {
   const filtered = useMemo(() => {
     let list = products
       .filter((p) => matchesProductQuery(p, query))
-      .filter((p) => category === 'all' || p.category === category)
-      .filter((p) => brand === 'all' || p.brand === brand)
       .filter((p) => availability === 'all' || p.status === availability);
     if (sort === 'recent') list = list.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (sort === 'price-asc') list = list.slice().sort((a, b) => a.wholesalePrice - b.wholesalePrice);
     if (sort === 'price-desc') list = list.slice().sort((a, b) => b.wholesalePrice - a.wholesalePrice);
     if (sort === 'points') list = list.slice().sort((a, b) => b.points - a.points);
     return list;
-  }, [products, query, category, brand, availability, sort]);
-
-  const brands = useMemo(() => brandList(products), [products]);
+  }, [products, query, availability, sort]);
 
   const submitReservation = async (quantity: number, customerName: string, customerPhone: string, note: string) => {
     if (!reserving) return;
@@ -129,9 +123,7 @@ export default function FindProductsPage() {
       <PageHeader title="Find Products" description="Browse the shop's catalog with wholesale prices and reward points." />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-5">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search by name..." className="sm:col-span-2 lg:flex-1" />
-        <Select value={category} onChange={setCategory} ariaLabel="Filter by category" options={[{ value: 'all', label: 'All categories' }, ...PRODUCT_CATEGORIES.map((c) => ({ value: c, label: c }))]} />
-        <Select value={brand} onChange={setBrand} ariaLabel="Filter by brand" options={[{ value: 'all', label: 'All brands' }, ...brands.map((b) => ({ value: b, label: b }))]} />
+        <SearchInput value={query} onChange={setQuery} placeholder="Search by product name or code..." className="sm:col-span-2 lg:flex-1" />
         <Select value={availability} onChange={setAvailability} ariaLabel="Filter by availability" options={[{ value: 'all', label: 'All availability' }, { value: 'available', label: 'Available' }, { value: 'sold-out', label: 'Sold out' }]} />
         <Select value={sort} onChange={setSort} ariaLabel="Sort" options={[{ value: 'recent', label: 'Recently added' }, { value: 'price-asc', label: 'Price: low to high' }, { value: 'price-desc', label: 'Price: high to low' }, { value: 'points', label: 'Most points' }]} />
       </div>
@@ -141,7 +133,7 @@ export default function FindProductsPage() {
           {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-72 rounded-xl" />)}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="card"><EmptyState icon={<Search size={28} />} title="Nothing found" description="Try another name, category or availability filter." /></div>
+        <div className="card"><EmptyState icon={<Search size={28} />} title="Nothing found" description="Try another product name or availability filter." /></div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((p) => (
@@ -161,7 +153,7 @@ export default function FindProductsPage() {
         open={!!detail}
         onClose={() => setDetail(null)}
         title={detail ? productTitle(detail) : ''}
-        description={detail ? `${detail.category} · Added ${formatDate(detail.createdAt)}` : ''}
+        description={detail ? `${detail.code} · Added ${formatDate(detail.createdAt)}` : ''}
         wide
         footer={
           detail && detail.status === 'available' ? (
@@ -201,7 +193,7 @@ export default function FindProductsPage() {
       </Dialog>
 
       {/* Reservation request dialog */}
-      <Dialog open={!!reserving} onClose={() => setReserving(null)} title="Request reservation" description={reserving ? `Hold ${productTitle(reserving)}${reserving.variant ? ` (${reserving.variant})` : ''} — code ${reserving.code} — for a customer.` : ''}>
+      <Dialog open={!!reserving} onClose={() => setReserving(null)} title="Request reservation" description={reserving ? `Hold ${productTitle(reserving)} — code ${reserving.code} — for a customer.` : ''}>
         <ReservationForm onSubmit={submitReservation} onCancel={() => setReserving(null)} />
       </Dialog>
 
@@ -224,12 +216,12 @@ export function ProductCard({
   onReserve: () => void;
 }) {
   const lastPiece = p.stockMode === 'exact' && p.quantity === 1;
-  const thumb = primaryPhotoOf(p);
+  const thumbUrl = cardThumbUrl(p);
   return (
     <div className="card overflow-hidden flex flex-col hover:shadow-pop transition-shadow group">
       <button className="relative block aspect-square overflow-hidden bg-neutral-100 w-full" onClick={onView} aria-label={`View ${productTitle(p)}`}>
-        {thumb && (
-          <img src={thumb.url} alt={thumb.alt} className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" />
+        {thumbUrl && (
+          <img src={thumbUrl} alt={p.name} className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" decoding="async" />
         )}
         <div className="absolute top-3 left-3 flex flex-col gap-1.5 items-start">
           {p.status === 'available' ? <Badge tone="green"><PackageCheck size={12} /> Available</Badge> : <Badge tone="red">Sold out</Badge>}
@@ -242,27 +234,25 @@ export function ProductCard({
           <Star size={12} className="text-amber-500" /> {p.points} pts
         </span>
       </button>
-      <div className="p-4 flex flex-col flex-1">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-brand-700">{p.brand}</p>
-        <button className="text-left font-semibold text-sm leading-snug line-clamp-2 hover:text-brand-700 mt-0.5" onClick={onView}>
-          {p.model || p.name}
-          {p.variant && <span className="block text-xs font-normal text-neutral-500 mt-0.5">{p.variant}</span>}
+      <div className="p-3 sm:p-4 flex flex-col flex-1">
+        <button className="text-left font-semibold text-sm leading-snug line-clamp-2 hover:text-brand-700" onClick={onView}>
+          {productTitle(p)}
         </button>
-        <p className="text-[11px] text-neutral-400 font-mono mt-1.5">{p.code}</p>
-        <p className="text-xs text-neutral-500 mt-1.5 line-clamp-2 leading-relaxed flex-1">{p.description}</p>
+        <p className="text-[11px] text-neutral-500 font-mono mt-1">{p.code}</p>
+        <p className="text-xs text-neutral-600 mt-1.5 line-clamp-2 leading-relaxed flex-1">{p.description}</p>
         <div className="mt-2"><BranchAvailability product={p} compact /></div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-[11px] text-neutral-400">Wholesale</p>
+            <p className="type-caption">Wholesale</p>
             <p className="font-bold text-brand-800">{formatETB(p.wholesalePrice)}</p>
           </div>
           {p.stockMode === 'exact' && p.quantity !== null && p.quantity > 0 && (
             <Badge tone={p.quantity === 1 ? 'amber' : 'gray'}>{p.quantity === 1 ? 'Last piece' : `${p.quantity} units`}</Badge>
           )}
         </div>
-        <div className="mt-3 flex gap-2">
-          <button className="btn-secondary btn-sm flex-1" disabled={p.status !== 'available'} onClick={onReserve}>Reserve</button>
-          <button className="btn-primary btn-sm flex-1" disabled={p.status !== 'available'} onClick={onSell}>Record sale</button>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button className="btn-secondary btn-action w-full" disabled={p.status !== 'available'} onClick={onReserve}>Reserve</button>
+          <button className="btn-primary btn-action w-full" disabled={p.status !== 'available'} onClick={onSell}>Record sale</button>
         </div>
       </div>
     </div>

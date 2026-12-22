@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Phone, MapPin, CalendarDays, Wallet, Gift, Send } from 'lucide-react';
 import { useStore, resellerEarningsOf } from '@/lib/store';
-import { PageHeader, SectionCard, StatCard } from '@/components/ui';
+import { PageHeader, SectionCard, StatCard, StatGrid } from '@/components/ui';
 import { Badge } from '@/components/Badges';
 import { ConfirmDeleteDialog } from '@/components/Dialog';
 import { formatTelegramHandle } from '@/lib/api';
@@ -46,12 +46,12 @@ export default function ProfilePage() {
         {me.status === 'active' ? <Badge tone="green">Active reseller</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
       </div>
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
+      <StatGrid>
         <StatCard label="Completed sales" value={mySales.length} />
         <StatCard label="Total earnings" value={formatETB(earnings)} tone="good" />
         <StatCard label="Current points" value={points} tone="good" />
         <StatCard label="Settlement day" value={settings.weeklySettlementDay} />
-      </div>
+      </StatGrid>
 
       <div className="grid lg:grid-cols-2 gap-5">
         <SectionCard title="How it works" description="Program terms from your shop.">

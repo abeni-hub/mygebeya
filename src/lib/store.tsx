@@ -464,60 +464,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const saveProduct = useCallback(async (p: Product) => {
     await runMutation(async () => {
       const isExisting = isUuid(p.id) && products.some((x) => x.id === p.id);
-      const backendStatus = p.status === 'available' ? 'active' : 'sold-out';
+      let targetProductId = p.id;
+      let stockChanged = false;
+
       if (isExisting) {
+        const existing = products.find((x) => x.id === p.id);
         await apiRequest(`/products/${p.id}/`, {
           method: 'PATCH',
           body: JSON.stringify({
             name: p.name,
-            brand: p.brand,
-            model: p.model ?? '',
-            variant: p.variant ?? '',
-            barcode: p.barcode ?? '',
             description: p.description,
-            category: p.category,
             wholesale_price: p.wholesalePrice.toFixed(2),
             points: p.points,
-            stock_mode: p.stockMode,
-            status: backendStatus,
           }),
         });
-        const existing = products.find((x) => x.id === p.id);
+
         const keepIds = new Set(p.photos.map((ph) => ph.id));
-        for (const oldPh of existing?.photos ?? []) {
-          if (isUuid(oldPh.id) && !keepIds.has(oldPh.id)) {
-            await apiRequest(`/product-images/${oldPh.id}/`, { method: 'DELETE' });
-          }
-        }
-        const orderedIds: string[] = [];
-        let primaryUuid: string | null = null;
-        for (let idx = 0; idx < p.photos.length; idx++) {
-          const ph = p.photos[idx];
-          let resolvedId: string;
-          if (!ph.file && isUuid(ph.id)) {
-            resolvedId = ph.id;
-            const prevPh = existing?.photos.find((oldPh) => oldPh.id === ph.id);
-            if (prevPh && ph.angle && prevPh.angle !== ph.angle) {
-              await apiRequest(`/product-images/${ph.id}/`, {
-                method: 'PATCH',
-                body: JSON.stringify({ angle: ph.angle }),
-              });
+        const toDelete = (existing?.photos ?? []).filter((oldPh) => isUuid(oldPh.id) && !keepIds.has(oldPh.id));
+        await Promise.all(
+          toDelete.map((oldPh) => apiRequest(`/product-images/${oldPh.id}/`, { method: 'DELETE' })),
+        );
+
+        const resolvedEntries = await Promise.all(
+          p.photos.map(async (ph, idx) => {
+            if (!ph.file && isUuid(ph.id)) {
+              const prevPh = existing?.photos.find((oldPh) => oldPh.id === ph.id);
+              if (prevPh && ph.angle && prevPh.angle !== ph.angle) {
+                await apiRequest(`/product-images/${ph.id}/`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ angle: ph.angle }),
+                });
+              }
+              return { id: ph.id, isMain: Boolean(ph.isMain) };
             }
-          } else {
-            resolvedId = await uploadProductPhoto(p.id, ph, idx);
-          }
-          orderedIds.push(resolvedId);
-          if (ph.isMain) primaryUuid = resolvedId;
-        }
+            const id = await uploadProductPhoto(p.id, ph, idx);
+            return { id, isMain: Boolean(ph.isMain) };
+          }),
+        );
+
+        const orderedIds = resolvedEntries.map((x) => x.id);
+        const primaryUuid = resolvedEntries.find((x) => x.isMain)?.id ?? orderedIds[0];
         if (orderedIds.length > 0) {
           await reorderProductImages(p.id, orderedIds);
-          await setPrimaryProductImage(primaryUuid ?? orderedIds[0]);
+          if (primaryUuid) await setPrimaryProductImage(primaryUuid);
         }
+
         if (p.stockMode === 'exact' && p.branchStock.length > 0) {
           for (const bs of p.branchStock) {
             const prevQty = existing?.branchStock.find((x) => x.branchId === bs.branchId)?.quantity ?? 0;
             const delta = bs.quantity - prevQty;
             if (delta !== 0) {
+              stockChanged = true;
               await apiRequest('/stock-movements/adjust/', {
                 method: 'POST',
                 body: JSON.stringify({
@@ -532,49 +529,56 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } else {
-        const primaryBranchId = p.branchStock[0]?.branchId || currentBranchId || branches[0]?.id || null;
+        const initQty = p.stockMode === 'exact' ? (p.quantity ?? 0) : 0;
+        const primaryBranchId =
+          p.branchStock[0]?.branchId || (initQty > 0 ? currentBranchId || branches[0]?.id || null : null);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const created = await apiRequest<any>('/products/', {
           method: 'POST',
           body: JSON.stringify({
             name: p.name,
-            brand: p.brand,
-            model: p.model ?? '',
-            variant: p.variant ?? '',
-            barcode: p.barcode ?? '',
             description: p.description,
-            category: p.category,
             wholesale_price: p.wholesalePrice.toFixed(2),
             points: p.points,
-            stock_mode: p.stockMode,
+            stock_mode: p.stockMode || 'exact',
             branch_id: primaryBranchId,
-            initial_quantity: p.stockMode === 'exact' ? (p.quantity ?? 0) : 0,
+            initial_quantity: initQty,
             note: 'Initial stock',
           }),
         });
-        const uploadedIds: string[] = [];
-        let primaryUuid: string | null = null;
-        for (let idx = 0; idx < p.photos.length; idx++) {
-          const ph = p.photos[idx];
-          const newId = await uploadProductPhoto(created.id, ph, idx);
-          uploadedIds.push(newId);
-          if (ph.isMain) primaryUuid = newId;
-        }
-        if (uploadedIds.length > 0) {
-          await reorderProductImages(created.id, uploadedIds);
-          await setPrimaryProductImage(primaryUuid ?? uploadedIds[0]);
+        targetProductId = created.id;
+        stockChanged = initQty > 0;
+        if (p.photos.length > 0) {
+          const uploadedIds = await Promise.all(
+            p.photos.map((ph, idx) => uploadProductPhoto(created.id, ph, idx)),
+          );
+          const primaryIdx = Math.max(0, p.photos.findIndex((ph) => ph.isMain));
+          const needsReorder = p.photos.length > 1 && uploadedIds.length > 1;
+          if (needsReorder) await reorderProductImages(created.id, uploadedIds);
+          if (uploadedIds[primaryIdx]) await setPrimaryProductImage(uploadedIds[primaryIdx]);
         }
       }
-      await refreshData();
+
+      // Fetch only the saved product (and movements if stock changed) instead of reloading all 18 endpoints
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const fresh = adaptProduct(await apiRequest<any>(`/products/${targetProductId}/`));
+      setProducts((prev) =>
+        isExisting ? prev.map((x) => (x.id === fresh.id ? fresh : x)) : [fresh, ...prev],
+      );
+      if (stockChanged && currentUser?.role !== 'reseller') {
+        void fetchAllPages('/stock-movements/')
+          .then((rows) => setMovements(rows.map(adaptMovement)))
+          .catch(() => {});
+      }
     }, `Product "${p.name}" saved.`);
-  }, [branches, currentBranchId, products, refreshData, runMutation]);
+  }, [branches, currentBranchId, currentUser?.role, products, runMutation]);
 
   const deleteProduct = useCallback(async (id: string) => {
     await runMutation(async () => {
       await apiRequest(`/products/${id}/`, { method: 'DELETE' });
-      await refreshData();
+      setProducts((prev) => prev.filter((x) => x.id !== id));
     }, 'Product removed.');
-  }, [refreshData, runMutation]);
+  }, [runMutation]);
 
   const setBranchQuantity = useCallback(async (productId: string, branchId: string, quantity: number) => {
     const product = products.find((p) => p.id === productId);

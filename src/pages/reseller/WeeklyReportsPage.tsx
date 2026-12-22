@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { CalendarCheck, Copy, Download } from 'lucide-react';
 import { useStore, resellerEarningsOf } from '@/lib/store';
-import { PageHeader, SectionCard, EmptyState, Select, StatCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
+import { PageHeader, SectionCard, EmptyState, Select, StatCard, StatGrid, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { SettlementBadge, Badge } from '@/components/Badges';
 import { formatETB, formatDate, weekKeyOf, weekRange } from '@/lib/format';
 
@@ -78,12 +78,16 @@ export default function WeeklyReportsPage() {
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
+      <StatGrid>
         <StatCard label="Earnings" value={formatETB(earnings)} sub={week} />
         <StatCard label="Completed sales" value={mySales.length} sub={`${mySales.reduce((s, x) => s + x.quantity, 0)} units`} />
         <StatCard label="Points earned" value={points} />
-        <StatCard label="Settlement" value={settlement ? settlement.status.replace('-', ' ') : 'Not settled'} sub={paid ? `${formatETB(paid)} paid` : 'No payment yet'} />
-      </div>
+        <StatCard
+          label="Settlement"
+          value={settlement ? <SettlementBadge status={settlement.status} /> : <Badge tone="gray">Not settled</Badge>}
+          sub={paid ? `${formatETB(paid)} paid` : 'No payment yet'}
+        />
+      </StatGrid>
 
       {mySales.length === 0 && !settlement ? (
         <div className="card">

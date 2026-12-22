@@ -1,26 +1,24 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Package, Plus, RotateCcw, Save } from 'lucide-react';
+import { useState } from 'react';
+import { CheckCircle2, Package, Plus, RotateCcw, Save } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, SectionCard } from '@/components/ui';
 import { Field } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
 import { formatETB, uid } from '@/lib/format';
-import { findSimilarProducts, generateProductCode, productTitle } from '@/lib/product';
+import { generateProductCode } from '@/lib/product';
 import { SAMPLE_PHOTOS } from './ProductForm';
-import type { Product, ProductCategory, ProductPhoto } from '@/types';
+import type { Product, ProductPhoto } from '@/types';
 
 const BLANK = {
   name: '',
-  brand: '',
   description: '',
-  category: 'Watches' as ProductCategory,
   price: 0,
   points: 0,
   quantity: 1,
 };
 
 export default function QuickRegisterPage() {
-  const { products, branches, currentBranchId, role, settings, saveProduct, pushToast } = useStore();
+  const { branches, currentBranchId, role, settings, saveProduct, pushToast } = useStore();
 
   const [form, setForm] = useState({ ...BLANK });
   const [photos, setPhotos] = useState<ProductPhoto[]>([]);
@@ -30,19 +28,6 @@ export default function QuickRegisterPage() {
   const [saving, setSaving] = useState(false);
 
   const branchId = selectedBranchId || currentBranchId || branches.find((b) => b.active)?.id || '';
-
-  const brandSuggestions = useMemo(
-    () => Array.from(new Set(products.map((p) => p.brand))).sort((a, b) => a.localeCompare(b)),
-    [products],
-  );
-
-  const similar = useMemo(
-    () =>
-      form.name.trim() && form.brand.trim()
-        ? findSimilarProducts(products, { brand: form.brand.trim(), model: form.name.trim(), variant: '', excludeId: undefined })
-        : [],
-    [products, form.name, form.brand],
-  );
 
   const set = <K extends keyof typeof BLANK>(key: K, value: (typeof BLANK)[K]) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -60,17 +45,12 @@ export default function QuickRegisterPage() {
     if (!branchId) return setError('Choose the branch where this stock is located.');
     if (form.quantity < 0) return setError('Quantity cannot be negative.');
 
-    const brand = form.brand.trim() || 'Unbranded';
     const quantity = Math.max(0, Number(form.quantity));
     const product: Product = {
       id: uid('PRD').toUpperCase(),
       name: form.name.trim(),
-      brand,
-      model: undefined,
-      variant: undefined,
-      code: generateProductCode(brand),
-      description: form.description.trim() || 'Registered quickly at the branch. Details can be completed later.',
-      category: form.category,
+      code: generateProductCode(form.name.trim()),
+      description: form.description.trim() || 'Registered quickly at the branch.',
       photos,
       wholesalePrice: Number(form.price),
       points: Number(form.points) || 0,
@@ -103,8 +83,8 @@ export default function QuickRegisterPage() {
             <CheckCircle2 size={28} />
           </div>
           <h2 className="mt-4 text-xl font-display font-bold">Product registered</h2>
-          <p className="text-sm text-neutral-500 mt-1 break-words">
-            {productTitle(saved)} · <span className="font-mono">{saved.code}</span>
+          <p className="text-sm text-neutral-600 mt-1 break-words">
+            {saved.name} · <span className="font-mono">{saved.code}</span>
           </p>
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
             <div className="rounded-lg bg-neutral-50 border border-neutral-100 py-2.5">
@@ -145,25 +125,10 @@ export default function QuickRegisterPage() {
       />
 
       <div className="space-y-5">
-        <SectionCard title="What is it?" description="Name is enough to start — brand is optional but helps resellers search.">
+        <SectionCard title="What is it?" description="Enter the product name and an optional description.">
           <div className="space-y-4">
             <Field label="Product name">
               <input className="input" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Leather crossbody bag" autoFocus />
-            </Field>
-            <Field label="Brand (optional)" hint="Start typing to pick from brands you already carry.">
-              <input className="input" value={form.brand} onChange={(e) => set('brand', e.target.value)} placeholder="e.g. Fossil" list="brand-suggestions" />
-              <datalist id="brand-suggestions">
-                {brandSuggestions.map((b) => (
-                  <option key={b} value={b} />
-                ))}
-              </datalist>
-            </Field>
-            <Field label="Category">
-              <select className="input" value={form.category} onChange={(e) => set('category', e.target.value as ProductCategory)}>
-                {(['Watches', 'Perfumes', 'Glasses', 'Accessories'] as ProductCategory[]).map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
             </Field>
             <Field label="Short description (optional)">
               <textarea className="input min-h-[70px] py-2" value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="One or two lines resellers can read to customers..." />
@@ -171,12 +136,12 @@ export default function QuickRegisterPage() {
           </div>
         </SectionCard>
 
-        <SectionCard title="Photos" description="Select primary image, set angle, and reorder photos.">
+        <SectionCard title="Photos" description="Select cover image and reorder photos.">
           <ImageUploadGallery
             photos={photos}
             onChange={setPhotos}
             samplePhotos={SAMPLE_PHOTOS}
-            showAnglePicker
+            showAnglePicker={false}
             uploadLabel="Take or upload photos"
             uploadVariant="primary"
           />
@@ -203,19 +168,7 @@ export default function QuickRegisterPage() {
           </div>
         </SectionCard>
 
-        {similar.length > 0 && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3">
-            <p className="text-sm font-medium text-amber-800 flex items-center gap-2">
-              <AlertTriangle size={15} /> Looks similar to an existing listing
-            </p>
-            <p className="text-xs text-amber-700 mt-1">
-              {similar.map((s) => productTitle(s) + (s.variant ? ` (${s.variant})` : '')).join(', ')} — under the same brand.
-              Saving keeps both as separate listings; nothing is merged.
-            </p>
-          </div>
-        )}
-
-        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+        {error && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
       </div>
 
       {/* Sticky save bar — sits cleanly above mobile bottom nav and Telegram safe-area */}

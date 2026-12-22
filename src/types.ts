@@ -11,6 +11,7 @@ export const PHOTO_ANGLES: PhotoAngle[] = ['Front', 'Back', 'Side', 'Close-up', 
 export interface ProductPhoto {
   id: string;
   url: string;
+  thumbnailUrl?: string;
   alt: string;
   angle?: PhotoAngle;
   isMain?: boolean;
@@ -25,14 +26,14 @@ export interface BranchStock {
 
 export interface Product {
   id: string;
-  name: string; // original name exactly as entered by the owner
-  brand: string; // e.g. Fossil, Patek Philippe
-  model?: string; // optional official model name, e.g. Grant Chronograph
-  variant?: string; // optional distinguishing characteristic, e.g. Black, 42mm
-  code: string; // unique internal product code / SKU (auto-generated)
-  barcode?: string; // optional manufacturer barcode
+  name: string;
+  brand?: string;
+  model?: string;
+  variant?: string;
+  code: string; // unique internal product code (auto-generated PRD-XXXX)
+  barcode?: string;
   description: string;
-  category: ProductCategory;
+  category?: ProductCategory;
   photos: ProductPhoto[];
   wholesalePrice: number; // ETB, what the reseller pays the owner
   points: number; // reward points earned per unit sold

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StoreProvider, useStore } from '@/lib/store';
 import { TelegramProvider } from '@/lib/telegram/TelegramProvider';
 import { TelegramAuthGuard } from '@/lib/telegram/TelegramAuthGuard';
@@ -57,7 +57,23 @@ function Router() {
   const allowedPages = PAGES_FOR[role] ?? RESELLER_PAGES;
   const homePage = HOME_FOR[role] ?? 'home';
   const activePage = allowedPages.includes(page) ? page : homePage;
-  const setPageSafe = (p: string) => setPage(p);
+  const historyRef = useRef<string[]>([]);
+
+  const setPageSafe = useCallback(
+    (next: string) => {
+      setPage((prev) => {
+        if (prev && prev !== next && allowedPages.includes(prev)) {
+          const stack = historyRef.current;
+          if (stack[stack.length - 1] !== prev) {
+            stack.push(prev);
+            if (stack.length > 20) stack.shift();
+          }
+        }
+        return next;
+      });
+    },
+    [allowedPages],
+  );
 
   useEffect(() => {
     const deep = parseDeepLinkStartParam(startParam);
@@ -69,12 +85,15 @@ function Router() {
   useEffect(() => {
     if (!currentUser) return undefined;
     const isHome = activePage === homePage;
-    return bindBackButton(!isHome, () => setPage(homePage));
-  }, [activePage, homePage, currentUser, bindBackButton]);
+    return bindBackButton(!isHome, () => {
+      const prev = historyRef.current.pop();
+      setPage(prev && allowedPages.includes(prev) ? prev : homePage);
+    });
+  }, [activePage, homePage, allowedPages, currentUser, bindBackButton]);
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-neutral-50">
+      <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--app-bg)]">
         <div className="w-8 h-8 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
       </div>
     );
@@ -134,7 +153,7 @@ function Router() {
           <div key={activePage} className="animate-fade-up">{content}</div>
         </AppShell>
       ) : (
-        <div className="min-h-screen flex items-center justify-center bg-neutral-50">
+        <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--app-bg)]">
           <div className="w-8 h-8 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
         </div>
       )}

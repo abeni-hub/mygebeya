@@ -1,28 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import type { Product, ProductCategory, StockMode } from '@/types';
-import { PRODUCT_CATEGORIES } from '@/types';
-import { Dialog, Field, FormActions, FormSection } from '@/components/Dialog';
+import React, { useEffect, useState } from 'react';
+import type { Product } from '@/types';
+import { Dialog, Field, FormActions } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
 import { uid } from '@/lib/format';
-import { generateProductCode, findSimilarProducts, productTitle } from '@/lib/product';
-import { useStore } from '@/lib/store';
-import { AlertTriangle } from 'lucide-react';
-
-const BLANK = {
-  name: '',
-  brand: '',
-  newBrand: '',
-  description: '',
-  category: 'Watches' as ProductCategory,
-  photos: [] as Product['photos'],
-  wholesalePrice: 0,
-  points: 0,
-  quantity: 0,
-  branchId: '',
-  perBranch: {} as Record<string, number>,
-  stockMode: 'exact' as StockMode,
-  status: 'available' as Product['status'],
-};
+import { generateProductCode } from '@/lib/product';
 
 export const SAMPLE_PHOTOS = [
   { url: 'https://images.pexels.com/photos/8839887/pexels-photo-8839887.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Black wristwatch' },
@@ -55,11 +36,11 @@ export function ProductFormDialog({
   initial: Product | null;
   onSave: (p: Product) => Promise<void> | void;
 }) {
-  const { products, branches } = useStore();
-  const activeBranches = useMemo(() => branches.filter((b) => b.active), [branches]);
-  const defaultBranchId = activeBranches[0]?.id ?? branches[0]?.id ?? '';
-  const brands = useMemo(() => Array.from(new Set(products.map((p) => p.brand))).sort((a, b) => a.localeCompare(b)), [products]);
-  const [form, setForm] = useState({ ...BLANK });
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [priceInput, setPriceInput] = useState('');
+  const [pointsInput, setPointsInput] = useState('0');
+  const [photos, setPhotos] = useState<Product['photos']>([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -67,81 +48,56 @@ export function ProductFormDialog({
     if (!open) return;
     setError('');
     if (initial) {
-      const perBranch = Object.fromEntries(
-        branches.map((b) => [b.id, initial.branchStock.find((x) => x.branchId === b.id)?.quantity ?? 0]),
-      );
-      setForm({
-        name: initial.name,
-        brand: initial.brand,
-        newBrand: '',
-        description: initial.description,
-        category: initial.category,
-        photos: initial.photos.map((ph) => ({ ...ph })),
-        wholesalePrice: initial.wholesalePrice,
-        points: initial.points,
-        quantity: initial.quantity ?? 0,
-        branchId: initial.branchStock[0]?.branchId ?? defaultBranchId,
-        perBranch,
-        stockMode: initial.stockMode,
-        status: initial.status,
-      });
+      setName(initial.name);
+      setDescription(initial.description ?? '');
+      setPriceInput(initial.wholesalePrice > 0 ? String(initial.wholesalePrice) : '');
+      setPointsInput(String(initial.points ?? 0));
+      setPhotos(initial.photos.map((ph) => ({ ...ph })));
     } else {
-      setForm({ ...BLANK, branchId: defaultBranchId, perBranch: {} });
+      setName('');
+      setDescription('');
+      setPriceInput('');
+      setPointsInput('0');
+      setPhotos([]);
     }
-  }, [open, initial, branches, defaultBranchId]);
-
-  const set = <K extends keyof typeof BLANK>(key: K, value: (typeof BLANK)[K]) => {
-    setForm((f) => ({ ...f, [key]: value }));
-  };
-
-  const effectiveBrand = form.brand === '__new__' ? form.newBrand.trim() : form.brand;
-
-  const similar = useMemo(
-    () => findSimilarProducts(products, { brand: effectiveBrand, model: initial?.model, variant: initial?.variant, excludeId: initial?.id }),
-    [products, effectiveBrand, initial?.model, initial?.variant, initial?.id],
-  );
+  }, [open, initial]);
 
   const submit = async () => {
     if (saving) return;
-    if (!form.name.trim()) return setError('Product name is required.');
-    if (!effectiveBrand) return setError('Brand is required — pick an existing one or create a new brand.');
-    if (form.wholesalePrice <= 0) return setError('Owner wholesale price must be greater than zero.');
-    if (form.photos.length === 0) return setError('Add at least one product photo.');
+    const trimmedName = name.trim();
+    const parsedPrice = Number(priceInput);
+    const trimmedPoints = pointsInput.trim();
+    const parsedPoints = Number(trimmedPoints);
 
-    const nextBranchStock =
-      form.stockMode !== 'exact'
-        ? []
-        : initial
-          ? Object.entries(form.perBranch).map(([branchId, quantity]) => ({ branchId, quantity: Math.max(0, Number(quantity) || 0) }))
-          : form.branchId
-            ? [{ branchId: form.branchId, quantity: Math.max(0, Number(form.quantity ?? 0)) }]
-            : [];
+    if (photos.length === 0) return setError('Please add at least one product photo.');
+    if (!trimmedName) return setError('Product name is required.');
+    if (!priceInput.trim() || !Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      return setError('Price must be a positive number in ETB.');
+    }
+    if (trimmedPoints === '' || !Number.isInteger(parsedPoints) || parsedPoints < 0) {
+      return setError('Points must be a whole number (0 or more).');
+    }
 
-    const totalQty =
-      form.stockMode === 'exact'
-        ? nextBranchStock.reduce((sum, x) => sum + x.quantity, 0)
-        : null;
+    const normalizedPhotos = photos.map((ph, idx) => ({
+      ...ph,
+      isMain: photos.some((x) => x.isMain) ? Boolean(ph.isMain) : idx === 0,
+    }));
 
-    const brand = effectiveBrand;
     const product: Product = {
       id: initial?.id ?? uid('PRD').toUpperCase(),
-      name: form.name.trim(),
-      brand,
-      model: initial?.model,
-      variant: initial?.variant,
-      code: initial?.code ?? generateProductCode(brand),
-      barcode: initial?.barcode,
-      description: form.description.trim() || 'No description provided.',
-      category: form.category,
-      photos: form.photos,
-      wholesalePrice: Number(form.wholesalePrice),
-      points: Number(form.points) || 0,
-      quantity: totalQty,
-      branchStock: nextBranchStock,
-      stockMode: form.stockMode,
-      status: form.stockMode === 'exact' && totalQty === 0 ? 'sold-out' : form.status,
+      name: trimmedName,
+      code: initial?.code ?? generateProductCode(trimmedName),
+      description: description.trim(),
+      photos: normalizedPhotos,
+      wholesalePrice: parsedPrice,
+      points: parsedPoints,
+      quantity: initial ? initial.quantity : 0,
+      branchStock: initial ? initial.branchStock : [],
+      stockMode: initial ? initial.stockMode : 'exact',
+      status: initial ? initial.status : 'sold-out',
       createdAt: initial?.createdAt || new Date().toISOString(),
     };
+
     setError('');
     setSaving(true);
     try {
@@ -158,8 +114,9 @@ export function ProductFormDialog({
     <Dialog
       open={open}
       onClose={() => !saving && onClose()}
+      closeDisabled={saving}
       title={initial ? 'Edit product' : 'Add product'}
-      description="Register each sellable product separately. Optional fields can be left empty."
+      description="Add photos, product details, owner price, and reward points."
       wide
       footer={
         <FormActions>
@@ -172,133 +129,62 @@ export function ProductFormDialog({
         </FormActions>
       }
     >
-      <div className="space-y-5">
-        <FormSection title="Product identity" description="Brand, category, and reseller catalog title.">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <Field label="Brand *" hint="Pick an existing brand or create a new one.">
-              <select className="input" value={form.brand} onChange={(e) => set('brand', e.target.value)}>
-                <option value="">Select brand...</option>
-                {brands.map((b) => (
-                  <option key={b} value={b}>{b}</option>
-                ))}
-                <option value="__new__">+ Create new brand</option>
-              </select>
-            </Field>
-            <Field label="Category">
-              <select className="input" value={form.category} onChange={(e) => set('category', e.target.value as ProductCategory)}>
-                {PRODUCT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </Field>
-            {form.brand === '__new__' && (
-              <Field label="New brand name *">
-                <input className="input" value={form.newBrand} onChange={(e) => set('newBrand', e.target.value)} placeholder="e.g. Casio" />
-              </Field>
-            )}
-          </div>
-
-          <Field label="Catalog name *" hint="Visible to resellers when browsing and selling.">
-            <input className="input" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Fossil Grant Chronograph" />
-          </Field>
-
-          <Field label="Description (optional)">
-            <textarea className="input min-h-[76px] py-2" value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="Short description resellers can share with customers..." />
-          </Field>
-        </FormSection>
-
-        <FormSection title="Product photos *" description="Select a primary image, reorder angles, or add new photos.">
+      <div className="space-y-4">
+        <Field label="Product photos *" hint="Select one or more photos and pick a cover image (defaults to the first).">
           <ImageUploadGallery
-            photos={form.photos}
-            onChange={(next) => set('photos', next)}
+            photos={photos}
+            onChange={setPhotos}
             samplePhotos={SAMPLE_PHOTOS}
-            showAnglePicker
+            showAnglePicker={false}
+            uploadLabel="Upload photos"
           />
-        </FormSection>
+        </Field>
 
-        <FormSection title="Pricing & rewards">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <Field label="Owner wholesale price (ETB) *" hint="Amount a reseller pays per unit.">
-              <input className="input" type="number" min={0} value={form.wholesalePrice || ''} onChange={(e) => set('wholesalePrice', Number(e.target.value))} placeholder="e.g. 4500" />
-            </Field>
-            <Field label="Reward points per unit" hint="Points earned per unit sold.">
-              <input className="input" type="number" min={0} value={form.points || ''} onChange={(e) => set('points', Number(e.target.value))} placeholder="e.g. 3" />
-            </Field>
-          </div>
-        </FormSection>
+        <Field label="Product name *">
+          <input
+            className="input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Classic Chronograph Watch"
+          />
+        </Field>
 
-        <FormSection title="Inventory & branches">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <Field label="Stock tracking mode" hint="Availability-only hides exact counts from resellers.">
-              <select className="input" value={form.stockMode} onChange={(e) => set('stockMode', e.target.value as StockMode)}>
-                <option value="exact">Exact quantity tracking</option>
-                <option value="availability-only">Availability only (quantity unknown)</option>
-              </select>
-            </Field>
-            {form.stockMode !== 'exact' ? (
-              <Field label="Availability status">
-                <select className="input" value={form.status} onChange={(e) => set('status', e.target.value as Product['status'])}>
-                  <option value="available">Available</option>
-                  <option value="sold-out">Sold out</option>
-                </select>
-              </Field>
-            ) : !initial ? (
-              <>
-                <Field label="Initial quantity">
-                  <input className="input" type="number" min={0} value={form.quantity ?? 0} onChange={(e) => set('quantity', Number(e.target.value))} />
-                </Field>
-                <Field label="Initial branch" hint="Which branch holds this stock.">
-                  <select className="input" value={form.branchId} onChange={(e) => set('branchId', e.target.value)}>
-                    {activeBranches.map((b) => (
-                      <option key={b.id} value={b.id}>{b.name}</option>
-                    ))}
-                  </select>
-                </Field>
-              </>
-            ) : null}
-          </div>
+        <Field label="Description (optional)">
+          <textarea
+            className="input min-h-[84px] py-2"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Optional description resellers can share with customers..."
+          />
+        </Field>
 
-          {initial && form.stockMode === 'exact' && branches.length > 0 && (
-            <div className="rounded-lg border border-neutral-200 p-3 space-y-2.5 bg-neutral-50/50">
-              <p className="text-xs font-medium text-neutral-600">Quantity per branch (changes log stock movements automatically)</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {branches.map((b) => (
-                  <div key={b.id} className="flex items-center gap-2 bg-white rounded-lg border border-neutral-200 px-3 py-1.5">
-                    <span className="text-sm text-neutral-700 flex-1 min-w-0 truncate">{b.name}</span>
-                    <input
-                      className="input h-8 w-20 text-sm text-right"
-                      type="number"
-                      min={0}
-                      value={form.perBranch[b.id] ?? 0}
-                      onChange={(e) =>
-                        set('perBranch', {
-                          ...form.perBranch,
-                          [b.id]: Math.max(0, Number(e.target.value)),
-                        })
-                      }
-                      aria-label={`Quantity at ${b.name}`}
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </FormSection>
-
-        {similar.length > 0 && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3">
-            <p className="text-sm font-medium text-amber-800 flex items-center gap-2">
-              <AlertTriangle size={15} className="shrink-0" /> Possible duplicates found
-            </p>
-            <p className="text-xs text-amber-700 mt-1 break-words">
-              You already have {similar.length} similar listing{similar.length > 1 ? 's' : ''} under {effectiveBrand}:{' '}
-              {similar.map((s) => productTitle(s) + (s.variant ? ` (${s.variant})` : '')).join(', ')}. Saving creates a separate listing.
-            </p>
-          </div>
-        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Price (ETB) *" hint="Owner price per unit.">
+            <input
+              className="input"
+              type="number"
+              min={0.01}
+              step="any"
+              value={priceInput}
+              onChange={(e) => setPriceInput(e.target.value)}
+              placeholder="e.g. 4500"
+            />
+          </Field>
+          <Field label="Points *" hint="Whole number earned per unit sold (0 or more).">
+            <input
+              className="input"
+              type="number"
+              min={0}
+              step={1}
+              value={pointsInput}
+              onChange={(e) => setPointsInput(e.target.value)}
+              placeholder="e.g. 3"
+            />
+          </Field>
+        </div>
 
         {error && (
-          <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>
+          <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>
         )}
       </div>
     </Dialog>

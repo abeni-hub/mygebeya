@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Phone, UserPlus, Users, View } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { PageHeader, SearchInput, EmptyState, StatCard, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
+import { PageHeader, SearchInput, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { formatETB, formatDate, initials, weekKeyOf } from '@/lib/format';
@@ -57,6 +57,7 @@ function ResellerDialog({
     <Dialog
       open
       onClose={() => !saving && onClose()}
+      closeDisabled={saving}
       title={isNew ? 'Add reseller' : `Edit ${initial?.name}`}
       description={isNew ? 'Create an active reseller login for this shop.' : 'Update the reseller profile details.'}
       footer={
@@ -232,12 +233,12 @@ export default function ResellersPage() {
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Total resellers" value={resellers.length} icon={<Users size={18} />} />
-        <StatCard label="Active" value={resellers.filter((r) => r.status === 'active').length} tone="good" icon={<Users size={18} />} />
-        <StatCard label="Sales this week" value={sales.filter((s) => s.weekKey === weekKeyOf(new Date())).length} icon={<Users size={18} />} />
-        <StatCard label="Top seller" value={stats.slice().sort((a, b) => b.totalSales - a.totalSales)[0]?.name.split(' ')[0] ?? '—'} sub="By revenue" icon={<Users size={18} />} />
-      </div>
+      <StatGrid>
+        <StatCard label="Total resellers" value={resellers.length} icon={<Users size={16} />} />
+        <StatCard label="Active" value={resellers.filter((r) => r.status === 'active').length} tone="good" icon={<Users size={16} />} />
+        <StatCard label="Sales this week" value={sales.filter((s) => s.weekKey === weekKeyOf(new Date())).length} icon={<Users size={16} />} />
+        <StatCard label="Top seller" value={stats.slice().sort((a, b) => b.totalSales - a.totalSales)[0]?.name.split(' ')[0] ?? '—'} sub="By revenue" icon={<Users size={16} />} />
+      </StatGrid>
 
       <div className="mb-4">
         <SearchInput value={query} onChange={setQuery} placeholder="Search resellers by name or area..." className="max-w-md" />
@@ -258,34 +259,35 @@ export default function ResellersPage() {
                     <button className="font-medium text-sm text-left hover:text-brand-700 truncate max-w-full" onClick={() => setDetail(r)}>
                       {r.name}
                     </button>
-                    <p className="text-xs text-neutral-500 truncate">
+                    <p className="type-caption truncate">
                       {r.phone}{r.telegramUsername ? ` · ${formatTelegramHandle(r.telegramUsername)}` : ''}
                     </p>
-                    {r.town && <p className="text-xs text-neutral-400 truncate">{r.town}</p>}
+                    {r.town && <p className="type-caption truncate">{r.town}</p>}
                   </div>
                   <div className="shrink-0">
-                    {r.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
+                    {r.status === 'active' ? <Badge tone="green">Active</Badge> : <Badge tone="amber">Pending</Badge>}
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-xs pt-1">
+                <div className="grid grid-cols-3 gap-2 pt-1">
                   <div>
-                    <p className="text-neutral-400">Sales</p>
-                    <p className="font-medium">{r.saleCount} ({r.units})</p>
+                    <p className="type-caption">Sales</p>
+                    <p className="text-sm font-medium tabular-nums">{r.saleCount} ({r.units})</p>
                   </div>
                   <div>
-                    <p className="text-neutral-400">Revenue</p>
-                    <p className="font-semibold">{formatETB(r.totalSales)}</p>
+                    <p className="type-caption">Revenue</p>
+                    <p className="text-sm font-semibold tabular-nums">{formatETB(r.totalSales)}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-neutral-400">Points</p>
-                    <p className="font-medium">{r.points} pts</p>
+                    <p className="type-caption">Points</p>
+                    <p className="text-sm font-medium tabular-nums">{r.points} pts</p>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5 justify-end pt-1">
-                  <button className="btn-ghost btn-sm" onClick={() => setDetail(r)}>View</button>
-                  <button className="btn-ghost btn-sm" onClick={() => { setEditing(r); setDialogOpen(true); }}>Edit</button>
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <button type="button" className="btn-secondary btn-action w-full" onClick={() => setDetail(r)}>View</button>
+                  <button type="button" className="btn-secondary btn-action w-full" onClick={() => { setEditing(r); setDialogOpen(true); }}>Edit</button>
                   <button
-                    className={r.status === 'active' ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'}
+                    type="button"
+                    className={r.status === 'active' ? 'btn-danger btn-action w-full' : 'btn-primary btn-action w-full'}
                     disabled={busyId === r.id}
                     onClick={async () => {
                       if (r.status === 'active') {
@@ -326,14 +328,14 @@ export default function ResellersPage() {
                           <span className="w-9 h-9 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-xs font-bold">{initials(r.name)}</span>
                           <div>
                             <p className="font-medium">{r.name}</p>
-                            <p className="text-xs text-neutral-400">{r.town}</p>
+                            <p className="type-caption">{r.town}</p>
                           </div>
                         </button>
                       </td>
                       <td className="table-td text-sm">
                         <p>{r.phone}</p>
                         {r.telegramUsername && (
-                          <p className="text-xs text-neutral-400">{formatTelegramHandle(r.telegramUsername)}</p>
+                          <p className="type-caption">{formatTelegramHandle(r.telegramUsername)}</p>
                         )}
                       </td>
                       <td className="table-td text-sm">{formatDate(r.joinedAt)}</td>

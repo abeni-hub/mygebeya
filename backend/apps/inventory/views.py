@@ -1,6 +1,10 @@
+from io import BytesIO
 import uuid
+from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.shortcuts import get_object_or_404
+from PIL import Image, ImageOps
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -181,26 +185,118 @@ class ProductImageViewSet(viewsets.ModelViewSet):
             'storage_mode': 'r2' if r2_storage.is_configured else 'local',
         }, status=status.HTTP_201_CREATED)
 
+    @action(detail=False, methods=['post'], url_path='upload-direct', parser_classes=[MultiPartParser, FormParser])
+    def upload_direct(self, request):
+        """Create, optimize, thumbnail, and confirm a local image in one request."""
+        if r2_storage.is_configured:
+            return Response({'detail': 'Use presigned upload for R2 storage.', 'storage_mode': 'r2'}, status=status.HTTP_409_CONFLICT)
+        product_id = request.data.get('product')
+        uploaded = request.FILES.get('file')
+        if not product_id or not uploaded:
+            return Response({'detail': 'Both product and file are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        product = get_object_or_404(Product, id=product_id, organization=request.user.organization)
+        angle = request.data.get('angle') or ProductImage.Angle.FRONT
+        if angle not in ProductImage.Angle.values:
+            angle = ProductImage.Angle.FRONT
+        alt = (request.data.get('alt') or '').strip() or f'{product.name} ({angle})'
+        try:
+            display_order = max(0, int(request.data.get('display_order', 0)))
+        except (TypeError, ValueError):
+            display_order = 0
+        is_primary = str(request.data.get('is_primary', '')).lower() in ('1', 'true', 'yes')
+
+        img = ProductImage(
+            product=product,
+            storage_key=f'pending/{uuid.uuid4().hex}',
+            url='https://pending.local/placeholder',
+            angle=angle,
+            alt=alt,
+            display_order=display_order,
+            is_primary=is_primary,
+            upload_status=ProductImage.UploadStatus.CONFIRMED,
+            uploaded_by=request.user,
+        )
+        self._store_processed_file(request, img, uploaded)
+        with transaction.atomic():
+            Product.objects.select_for_update().get(id=product.id)
+            img.save()
+            if img.is_primary or not product.images.filter(upload_status=ProductImage.UploadStatus.CONFIRMED, is_primary=True).exclude(id=img.id).exists():
+                set_primary_product_image(img)
+        return Response(ProductImageSerializer(img).data, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _store_processed_file(request, img: ProductImage, uploaded) -> None:
+        org_settings = getattr(request.user.organization, 'settings', None)
+        max_upload_kb = max(org_settings.max_photo_kb if org_settings else 5120, 5120)
+        optimize = org_settings.optimize_images if org_settings else True
+        make_thumb = org_settings.generate_thumbnails if org_settings else True
+        mime = uploaded.content_type or img.mime_type or 'image/jpeg'
+        ext = r2_storage.validate_image_metadata(mime, uploaded.size, max_kb=max_upload_kb)
+        raw_bytes = uploaded.read()
+
+        main_bytes = raw_bytes
+        main_ext = ext
+        main_mime = mime
+        thumb_bytes = None
+        width = None
+        height = None
+
+        try:
+            with Image.open(BytesIO(raw_bytes)) as parsed:
+                oriented = ImageOps.exif_transpose(parsed)
+                if oriented.mode not in ('RGB', 'RGBA'):
+                    oriented = oriented.convert('RGBA' if 'A' in oriented.getbands() else 'RGB')
+                width, height = oriented.size
+
+                if optimize:
+                    main_img = oriented.copy()
+                    main_img.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+                    width, height = main_img.size
+                    buf = BytesIO()
+                    main_img.save(buf, format='WEBP', quality=82, method=4)
+                    main_bytes = buf.getvalue()
+                    main_ext = 'webp'
+                    main_mime = 'image/webp'
+
+                if make_thumb:
+                    thumb_img = oriented.copy()
+                    thumb_img.thumbnail((400, 400), Image.Resampling.LANCZOS)
+                    tbuf = BytesIO()
+                    thumb_img.save(tbuf, format='WEBP', quality=76, method=4)
+                    thumb_bytes = tbuf.getvalue()
+        except Exception:
+            # Keep raw bytes if non-raster or synthetic test payload cannot be decoded
+            thumb_bytes = None
+
+        file_token = uuid.uuid4().hex
+        rel_path = f'products/{img.product_id}/{file_token}.{main_ext}'
+        saved_path = default_storage.save(rel_path, ContentFile(main_bytes))
+        img.storage_key = saved_path
+        img.url = request.build_absolute_uri(default_storage.url(saved_path))
+        img.file_size_bytes = len(main_bytes)
+        img.mime_type = main_mime
+        img.width = width
+        img.height = height
+        img.upload_status = ProductImage.UploadStatus.CONFIRMED
+
+        if thumb_bytes:
+            thumb_rel = f'products/{img.product_id}/thumbs/{file_token}.webp'
+            thumb_saved = default_storage.save(thumb_rel, ContentFile(thumb_bytes))
+            img.thumbnail_key = thumb_saved
+            img.thumbnail_url = request.build_absolute_uri(default_storage.url(thumb_saved))
+
     @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser])
     def upload(self, request, pk=None):
         img = self.get_object()
         uploaded = request.FILES.get('file')
         if not uploaded:
             return Response({'detail': 'Image file is required.'}, status=status.HTTP_400_BAD_REQUEST)
-        org_settings = getattr(request.user.organization, 'settings', None)
-        max_kb = org_settings.max_photo_kb if org_settings else 5120
-        mime = uploaded.content_type or img.mime_type
-        ext = r2_storage.validate_image_metadata(mime, uploaded.size, max_kb=max_kb)
-        rel_path = f'products/{img.product_id}/{uuid.uuid4().hex}.{ext}'
-        saved_path = default_storage.save(rel_path, uploaded)
-        img.storage_key = saved_path
-        img.url = request.build_absolute_uri(default_storage.url(saved_path))
-        img.file_size_bytes = uploaded.size
-        img.mime_type = mime
-        img.upload_status = ProductImage.UploadStatus.CONFIRMED
-        img.save(update_fields=['storage_key', 'url', 'file_size_bytes', 'mime_type', 'upload_status', 'updated_at'])
-        if img.is_primary or not img.product.images.filter(upload_status=ProductImage.UploadStatus.CONFIRMED, is_primary=True).exists():
-            set_primary_product_image(img)
+        self._store_processed_file(request, img, uploaded)
+        with transaction.atomic():
+            Product.objects.select_for_update().get(id=img.product_id)
+            img.save()
+            if img.is_primary or not img.product.images.filter(upload_status=ProductImage.UploadStatus.CONFIRMED, is_primary=True).exclude(id=img.id).exists():
+                set_primary_product_image(img)
         return Response(ProductImageSerializer(img).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
@@ -237,9 +333,12 @@ class ProductImageViewSet(viewsets.ModelViewSet):
         return Response(ProductImageSerializer(imgs, many=True).data)
 
     def perform_destroy(self, instance):
-        r2_storage.delete_object(instance.storage_key)
-        if not r2_storage.is_configured and instance.storage_key and default_storage.exists(instance.storage_key):
-            default_storage.delete(instance.storage_key)
+        for key in (instance.storage_key, instance.thumbnail_key):
+            if not key:
+                continue
+            r2_storage.delete_object(key)
+            if not r2_storage.is_configured and default_storage.exists(key):
+                default_storage.delete(key)
         instance.delete()
 
 

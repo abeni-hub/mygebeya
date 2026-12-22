@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Gift, Trophy } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { PageHeader, StatCard, SectionCard, EmptyState } from '@/components/ui';
+import { PageHeader, StatCard, StatGrid, SectionCard, EmptyState } from '@/components/ui';
 import { Badge } from '@/components/Badges';
 import { formatNumber, relativeTime } from '@/lib/format';
 
@@ -20,12 +20,12 @@ export default function ResellerPointsPage() {
         description={`You earn points per unit sold (shop rule: 1 point per ${settings.pointsPerBirr} ETB).`}
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <StatCard label="Current balance" value={formatNumber(balance)} icon={<Gift size={18} />} tone="good" />
-        <StatCard label="Points earned" value={formatNumber(earned)} icon={<Gift size={18} />} />
-        <StatCard label="Points redeemed" value={formatNumber(redeemed)} icon={<Gift size={18} />} />
-        <StatCard label="Lifetime sales" value={mine.filter((p) => p.points > 0).length} sub="Point-earning entries" icon={<Trophy size={18} />} />
-      </div>
+      <StatGrid>
+        <StatCard label="Current balance" value={formatNumber(balance)} icon={<Gift size={16} />} tone="good" />
+        <StatCard label="Points earned" value={formatNumber(earned)} icon={<Gift size={16} />} />
+        <StatCard label="Points redeemed" value={formatNumber(redeemed)} icon={<Gift size={16} />} />
+        <StatCard label="Lifetime sales" value={mine.filter((p) => p.points > 0).length} sub="Point entries" icon={<Trophy size={16} />} />
+      </StatGrid>
 
       <div className="grid lg:grid-cols-2 gap-5">
         <SectionCard title="Available rewards" description="Redeem your points for rewards set up by the shop.">

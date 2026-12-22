@@ -1,4 +1,5 @@
 import pytest
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from apps.accounts.models import ResellerProfile, User
@@ -95,6 +96,13 @@ def reseller_two(org):
     )
     ResellerProfile.objects.create(user=user, code='RS-002', town='Piassa')
     return user
+
+
+@pytest.fixture(autouse=True)
+def clear_throttle_cache():
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture

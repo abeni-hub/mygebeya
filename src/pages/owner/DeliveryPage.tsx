@@ -74,8 +74,8 @@ export default function DeliveryPage() {
                 </div>
                 <div className="flex items-center gap-2 ml-auto shrink-0">
                   <span className="font-semibold text-sm tabular-nums">{formatETB(z.estimatedFee)}</span>
-                  <button className="btn-ghost btn-sm" onClick={() => { setError(''); setEditing(z); setForm({ name: z.name, subCity: z.subCity, estimatedFee: z.estimatedFee, notes: z.notes }); }}>Edit</button>
-                  <button className="btn-ghost btn-sm text-red-600 hover:bg-red-50" onClick={() => setDeleteTarget(z)} aria-label={`Delete ${z.name}`}><Trash2 size={14} /></button>
+                  <button className="btn-secondary btn-action" onClick={() => { setError(''); setEditing(z); setForm({ name: z.name, subCity: z.subCity, estimatedFee: z.estimatedFee, notes: z.notes }); }}>Edit</button>
+                  <button className="btn-danger btn-action" onClick={() => setDeleteTarget(z)} aria-label={`Delete ${z.name}`}><Trash2 size={14} /></button>
                 </div>
               </li>
             ))}
@@ -100,7 +100,7 @@ export default function DeliveryPage() {
                     {' · '}paid by <span className="capitalize">{d.feePayer}</span>
                   </div>
                   <select
-                    className="input h-9 text-xs w-32"
+                    className="input h-[42px] sm:h-9 text-[16px] sm:text-xs w-36"
                     value={d.status}
                     onChange={(e) => void updateStatus(d.orderId, e.target.value as DeliveryRecord['status'])}
                     aria-label={`Status for ${d.orderId}`}

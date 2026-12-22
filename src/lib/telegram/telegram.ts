@@ -81,22 +81,30 @@ export function isRunningInTelegram(): boolean {
 export function applyTelegramTheme(wa: TelegramWebApp | null): void {
   if (typeof document === 'undefined' || !wa) return;
   const root = document.documentElement;
-  root.dataset.tgTheme = wa.colorScheme;
+  root.dataset.tgTheme = wa.colorScheme || 'light';
   const tp = wa.themeParams || {};
-  if (tp.bg_color) root.style.setProperty('--tg-bg-color', tp.bg_color);
-  if (tp.text_color) root.style.setProperty('--tg-text-color', tp.text_color);
-  if (tp.secondary_bg_color) root.style.setProperty('--tg-secondary-bg-color', tp.secondary_bg_color);
-  if (tp.button_color) root.style.setProperty('--tg-button-color', tp.button_color);
-  if (tp.button_text_color) root.style.setProperty('--tg-button-text-color', tp.button_text_color);
+  const vars: [string, string | undefined][] = [
+    ['--tg-bg-color', tp.bg_color],
+    ['--tg-text-color', tp.text_color],
+    ['--tg-hint-color', tp.hint_color],
+    ['--tg-link-color', tp.link_color],
+    ['--tg-secondary-bg-color', tp.secondary_bg_color],
+    ['--tg-button-color', tp.button_color],
+    ['--tg-button-text-color', tp.button_text_color],
+  ];
+  for (const [name, value] of vars) {
+    if (value) root.style.setProperty(name, value);
+  }
 }
 
 export function applySafeAreaInsets(wa: TelegramWebApp | null): void {
   if (typeof document === 'undefined' || !wa) return;
   const root = document.documentElement;
-  const top = (wa.safeAreaInset?.top ?? 0) + (wa.contentSafeAreaInset?.top ?? 0);
-  const bottom = (wa.safeAreaInset?.bottom ?? 0) + (wa.contentSafeAreaInset?.bottom ?? 0);
-  root.style.setProperty('--tg-safe-top', `${top}px`);
-  root.style.setProperty('--tg-safe-bottom', `${bottom}px`);
+  const sides: (keyof TelegramSafeAreaInset)[] = ['top', 'bottom', 'left', 'right'];
+  for (const side of sides) {
+    const val = (wa.safeAreaInset?.[side] ?? 0) + (wa.contentSafeAreaInset?.[side] ?? 0);
+    root.style.setProperty(`--tg-safe-${side}`, `${val}px`);
+  }
 }
 
 export function parseDeepLinkStartParam(startParam: string | undefined): { page?: string; entityId?: string } {

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from rest_framework import serializers
 from .models import BranchStock, Product, ProductImage, StockBatch, StockMovement, StockTransfer
 
@@ -143,14 +144,16 @@ class ProductListSerializer(ProductSerializer):
         return {
             'id': str(primary.id),
             'url': primary.thumbnail_url or primary.url,
+            'full_url': primary.url,
+            'thumbnail_url': primary.thumbnail_url,
             'angle': primary.angle,
         }
 
 
 class ProductCreateInputSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
-    category = serializers.ChoiceField(choices=Product.Category.choices, default=Product.Category.WATCHES)
-    wholesale_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0)
+    category = serializers.ChoiceField(choices=Product.Category.choices, required=False, allow_blank=True, default='')
+    wholesale_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
     points = serializers.IntegerField(min_value=0, default=0)
     brand = serializers.CharField(required=False, allow_blank=True, default='')
     model = serializers.CharField(required=False, allow_blank=True, default='')

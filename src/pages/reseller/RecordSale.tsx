@@ -3,9 +3,9 @@ import { Bike, CheckCircle2, ChevronLeft, ChevronRight, Store } from 'lucide-rea
 import { useStore } from '@/lib/store';
 import { Dialog, Field } from '@/components/Dialog';
 import { AvailabilityBadge, Badge } from '@/components/Badges';
-import { SearchInput, Select } from '@/components/ui';
+import { PageHeader, SearchInput, Select } from '@/components/ui';
 import { cn, formatETB } from '@/lib/format';
-import { matchesProductQuery, primaryPhotoOf, productTitle } from '@/lib/product';
+import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import type { DeliveryFeeMethod, DeliveryFeePayer, Product } from '@/types';
 
 // Standalone wizard page
@@ -14,8 +14,7 @@ export function RecordSalePage() {
 
   return (
     <div>
-      <h1 className="text-3xl sm:text-[32px] font-bold leading-tight">Record Sale</h1>
-      <p className="text-sm text-neutral-500 mt-1 mb-6">Log a customer sale in a few quick steps. Earnings are calculated for you.</p>
+      <PageHeader title="Record Sale" description="Log a customer sale in a few quick steps. Earnings are calculated for you." />
       {!selected ? (
         <ProductPicker onPick={setSelected} />
       ) : (
@@ -43,25 +42,24 @@ function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
       <SearchInput
         value={query}
         onChange={setQuery}
-        placeholder="Search by brand, model, name or product code..."
+        placeholder="Search by product name or code..."
         className="mb-4 max-w-md"
       />
-      <p className="text-xs text-neutral-400 mb-3">Each card is one exact listing — check the code before choosing, brands can have several models.</p>
+      <p className="type-caption mb-3">Select a product below to record a sale.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
         {list.map((p) => {
-          const thumb = primaryPhotoOf(p);
+          const thumbUrl = cardThumbUrl(p);
           return (
             <button key={p.id} className="card p-3 flex items-center gap-3 text-left hover:shadow-pop hover:border-brand-300 transition min-w-0" onClick={() => onPick(p)}>
-              {thumb ? (
-                <img src={thumb.url} alt="" className="w-14 h-14 rounded-lg object-cover border border-neutral-200 shrink-0" />
+              {thumbUrl ? (
+                <img src={thumbUrl} alt={p.name} className="w-14 h-14 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
               ) : (
                 <div className="w-14 h-14 rounded-lg bg-neutral-100 shrink-0" />
               )}
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-brand-700">{p.brand}</p>
-                <p className="text-sm font-semibold truncate">{p.model || p.name}{p.variant ? ` · ${p.variant}` : ''}</p>
-                <p className="text-[11px] text-neutral-400 font-mono">{p.code}</p>
-                <p className="text-xs text-neutral-500">Wholesale {formatETB(p.wholesalePrice)} · {p.points} pts</p>
+                <p className="text-sm font-semibold truncate">{productTitle(p)}</p>
+                <p className="text-[11px] text-neutral-500 font-mono">{p.code}</p>
+                <p className="type-caption">Wholesale {formatETB(p.wholesalePrice)} · {p.points} pts</p>
               </div>
             </button>
           );
@@ -156,12 +154,11 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
       {step === 0 && (
         <div className="space-y-4">
           <div className="card p-3 flex flex-wrap sm:flex-nowrap items-center gap-3">
-            {primaryPhotoOf(product) && <img src={primaryPhotoOf(product)!.url} alt="" className="w-14 h-14 rounded-lg object-cover shrink-0" />}
+            {cardThumbUrl(product) && <img src={cardThumbUrl(product)!} alt={product.name} className="w-14 h-14 rounded-lg object-cover shrink-0" loading="lazy" decoding="async" />}
             <div className="flex-1 min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-brand-700">{product.brand}</p>
-              <p className="font-semibold text-sm truncate">{product.model || product.name}{product.variant ? ` · ${product.variant}` : ''}</p>
-              <p className="text-[11px] text-neutral-400 font-mono">{product.code}</p>
-              <p className="text-xs text-neutral-500">Your cost: {formatETB(product.wholesalePrice)} per unit</p>
+              <p className="font-semibold text-sm truncate">{productTitle(product)}</p>
+              <p className="text-[11px] text-neutral-500 font-mono">{product.code}</p>
+              <p className="type-caption">Your cost: {formatETB(product.wholesalePrice)} per unit</p>
             </div>
             <div className="shrink-0"><AvailabilityBadge status={product.status} /></div>
           </div>
@@ -280,7 +277,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
       {step === 3 && (
         <div className="space-y-4">
           <div className="card p-4 space-y-2 text-sm">
-            <Row label="Product" value={`${productTitle(product)}${product.variant ? ` (${product.variant})` : ''} ×${quantity}`} />
+            <Row label="Product" value={`${productTitle(product)} ×${quantity}`} />
             <Row label="Product code" value={product.code} />
             <Row label="Customer price" value={`${formatETB(unitPrice)} / unit`} />
             <Row label="Order total" value={formatETB(total)} strong />

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Download, Wallet } from 'lucide-react';
 import { useStore, resellerEarningsOf } from '@/lib/store';
-import { PageHeader, StatCard, SectionCard, EmptyState } from '@/components/ui';
+import { PageHeader, StatCard, StatGrid, SectionCard, EmptyState } from '@/components/ui';
 import { Badge } from '@/components/Badges';
 import { formatETB, formatDate } from '@/lib/format';
 
@@ -49,12 +49,12 @@ export default function EarningsPage() {
         }
       />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6">
-        <StatCard label="Gross earnings" value={formatETB(grossMargin)} sub="All completed sales" icon={<Wallet size={18} />} tone="good" />
-        <StatCard label="Paid out" value={formatETB(paidTotal)} sub="From settlements" icon={<Wallet size={18} />} />
-        <StatCard label="Pending adjustments" value={formatETB(pendingAdj)} sub="Awaiting approval" icon={<Wallet size={18} />} tone={pendingAdj >= 0 ? 'good' : 'warn'} />
-        <StatCard label="Completed sales" value={mySales.length} sub="Lifetime" icon={<Wallet size={18} />} />
-      </div>
+      <StatGrid>
+        <StatCard label="Gross earnings" value={formatETB(grossMargin)} sub="Completed sales" icon={<Wallet size={16} />} tone="good" />
+        <StatCard label="Paid out" value={formatETB(paidTotal)} sub="From settlements" icon={<Wallet size={16} />} />
+        <StatCard label="Adjustments" value={formatETB(pendingAdj)} sub="Pending approval" icon={<Wallet size={16} />} tone={pendingAdj >= 0 ? 'good' : 'warn'} />
+        <StatCard label="Completed sales" value={mySales.length} sub="Lifetime" icon={<Wallet size={16} />} />
+      </StatGrid>
 
       <div className="grid lg:grid-cols-2 gap-5">
         <SectionCard title="Earnings by week" description="Your margin per settlement week." bodyClassName="p-0">
