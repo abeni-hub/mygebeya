@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Bike, CheckCircle2, ChevronLeft, ChevronRight, Search, Store } from 'lucide-react';
+import { Bike, CheckCircle2, ChevronLeft, ChevronRight, Store } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { Dialog, Field } from '@/components/Dialog';
 import { AvailabilityBadge, Badge } from '@/components/Badges';
-import { Select } from '@/components/ui';
+import { SearchInput, Select } from '@/components/ui';
 import { cn, formatETB } from '@/lib/format';
 import { matchesProductQuery, primaryPhotoOf, productTitle } from '@/lib/product';
 import type { DeliveryFeeMethod, DeliveryFeePayer, Product } from '@/types';
@@ -40,10 +40,12 @@ function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
   const list = products.filter((p) => p.status === 'available' && matchesProductQuery(p, query));
   return (
     <div>
-      <div className="relative mb-4 max-w-md">
-        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-        <input className="input pl-9" placeholder="Search by brand, model, name or product code..." value={query} onChange={(e) => setQuery(e.target.value)} />
-      </div>
+      <SearchInput
+        value={query}
+        onChange={setQuery}
+        placeholder="Search by brand, model, name or product code..."
+        className="mb-4 max-w-md"
+      />
       <p className="text-xs text-neutral-400 mb-3">Each card is one exact listing — check the code before choosing, brands can have several models.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
         {list.map((p) => {

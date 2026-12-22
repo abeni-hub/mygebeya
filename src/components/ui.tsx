@@ -65,10 +65,15 @@ export function SearchInput({
   className?: string;
 }) {
   return (
-    <div className={cn('relative min-w-0', className)}>
-      <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
+    <div className={cn('relative w-full min-w-0 lg:min-w-[220px]', className)}>
+      <span
+        className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400 bg-transparent"
+        aria-hidden="true"
+      >
+        <Search size={16} />
+      </span>
       <input
-        className="input pl-9 pr-9"
+        className="input pl-10 pr-9"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder ?? 'Search...'}
@@ -77,7 +82,7 @@ export function SearchInput({
       {value && (
         <button
           type="button"
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1"
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 p-1 bg-transparent"
           onClick={() => onChange('')}
           aria-label="Clear search"
         >
@@ -103,7 +108,10 @@ export function Select({
 }) {
   return (
     <select
-      className={cn('input appearance-none pr-8 bg-[url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%2712%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23737373%27 stroke-width=%272%27%3E%3Cpath d=%27m6 9 6 6 6-6%27/%3E%3C/svg%3E")] bg-no-repeat bg-[right_0.75rem_center]', className)}
+      className={cn(
+        'input w-full lg:w-auto lg:min-w-[9.5rem] lg:shrink-0 appearance-none pr-8 bg-[url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%2712%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23737373%27 stroke-width=%272%27%3E%3Cpath d=%27m6 9 6 6 6-6%27/%3E%3C/svg%3E")] bg-no-repeat bg-[right_0.75rem_center]',
+        className,
+      )}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label={ariaLabel}

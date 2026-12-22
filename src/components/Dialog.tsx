@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, X } from 'lucide-react';
 import { cn } from '@/lib/format';
 
@@ -9,10 +10,12 @@ function useBodyScrollLock(active: boolean) {
   useEffect(() => {
     if (!active) return undefined;
     openDialogLocks += 1;
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
     return () => {
       openDialogLocks = Math.max(0, openDialogLocks - 1);
       if (openDialogLocks === 0) {
+        document.documentElement.style.overflow = '';
         document.body.style.overflow = '';
       }
     };
@@ -49,33 +52,33 @@ export function Dialog({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       className={cn(
-        'fixed inset-0 flex items-end sm:items-center justify-center p-0 sm:p-4 lg:p-6',
-        nested ? 'z-[60]' : 'z-50',
+        'fixed inset-0 flex items-center justify-center p-3 sm:p-6',
+        nested ? 'z-[110]' : 'z-[100]',
       )}
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className="absolute inset-0 bg-neutral-900/45 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="fixed inset-0 bg-neutral-900/50 backdrop-blur-[2px]" onClick={onClose} />
       <div
         className={cn(
-          'relative bg-white w-full rounded-t-2xl sm:rounded-2xl shadow-pop border border-neutral-200 max-h-[92dvh] sm:max-h-[90dvh] flex flex-col animate-fade-up min-w-0 overflow-hidden',
+          'relative z-10 bg-white w-full rounded-2xl shadow-pop border border-neutral-200 max-h-[90dvh] flex flex-col min-w-0 overflow-hidden',
           wide ? 'sm:max-w-3xl' : 'sm:max-w-lg',
         )}
       >
-        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-neutral-100 shrink-0">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-neutral-100 shrink-0 bg-white">
           <div className="min-w-0 flex-1">
             <h2 className="text-base sm:text-lg font-semibold leading-snug break-words">{title}</h2>
             {description && <p className="text-xs sm:text-sm text-neutral-500 mt-0.5 break-words">{description}</p>}
           </div>
           <button
             type="button"
-            className="btn-ghost btn-sm shrink-0 -mr-1"
+            className="btn-ghost btn-sm shrink-0 -mr-1 -mt-0.5"
             onClick={onClose}
             aria-label="Close dialog"
           >
@@ -94,7 +97,8 @@ export function Dialog({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -124,14 +128,14 @@ export function ResponsiveDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
-  return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title ?? 'Navigation menu'}>
-      <div className="absolute inset-0 bg-neutral-900/45 backdrop-blur-[1px]" onClick={onClose} />
+  return createPortal(
+    <div className="fixed inset-0 z-[100]" role="dialog" aria-modal="true" aria-label={title ?? 'Navigation menu'}>
+      <div className="fixed inset-0 bg-neutral-900/50 backdrop-blur-[1px]" onClick={onClose} />
       <aside
         className={cn(
-          'absolute inset-y-0 w-72 max-w-[85vw] bg-white shadow-pop flex flex-col overflow-hidden',
+          'fixed inset-y-0 z-10 w-72 max-w-[85vw] bg-white shadow-pop flex flex-col overflow-hidden',
           side === 'left' ? 'left-0' : 'right-0',
         )}
         style={{
@@ -141,7 +145,8 @@ export function ResponsiveDrawer({
       >
         {children}
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

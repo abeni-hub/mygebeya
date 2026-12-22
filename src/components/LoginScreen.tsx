@@ -181,10 +181,10 @@ export function LoginScreen({
                 Telegram username, phone, or email
               </label>
               <div className="relative">
-                <AtSign size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <AtSign size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                 <input
                   id="login-identifier"
-                  className="input pl-9"
+                  className="input pl-10"
                   value={identifier}
                   onChange={(e) => { setTouchedId(true); setIdentifier(e.target.value); }}
                   placeholder="e.g. @username, +251911100100, or email"
@@ -201,11 +201,11 @@ export function LoginScreen({
             <div>
               <label className="label" htmlFor="login-password">Password</label>
               <div className="relative">
-                <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <Lock size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                 <input
                   id="login-password"
                   type="password"
-                  className="input pl-9"
+                  className="input pl-10"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
@@ -231,10 +231,10 @@ export function LoginScreen({
                 Telegram username {hasDetectedTgUsername ? '(from Telegram)' : '(optional)'}
               </label>
               <div className="relative">
-                <AtSign size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <AtSign size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                 <input
                   id="reg-tg-username"
-                  className="input pl-9"
+                  className="input pl-10"
                   value={regUsername}
                   onChange={(e) => setRegUsername(e.target.value)}
                   readOnly={hasDetectedTgUsername}
@@ -246,10 +246,10 @@ export function LoginScreen({
             <div>
               <label className="label" htmlFor="reg-name">Full name</label>
               <div className="relative">
-                <User size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <User size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                 <input
                   id="reg-name"
-                  className="input pl-9"
+                  className="input pl-10"
                   value={regName}
                   onChange={(e) => setRegName(e.target.value)}
                   placeholder="e.g. Selam Bekele"
@@ -260,10 +260,10 @@ export function LoginScreen({
             <div>
               <label className="label" htmlFor="reg-phone">Phone number</label>
               <div className="relative">
-                <Phone size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <Phone size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                 <input
                   id="reg-phone"
-                  className="input pl-9"
+                  className="input pl-10"
                   value={regPhone}
                   onChange={(e) => setRegPhone(e.target.value)}
                   placeholder="+251911000000"
@@ -274,10 +274,10 @@ export function LoginScreen({
             <div>
               <label className="label" htmlFor="reg-town">Area / town (optional)</label>
               <div className="relative">
-                <MapPin size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <MapPin size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                 <input
                   id="reg-town"
-                  className="input pl-9"
+                  className="input pl-10"
                   value={regTown}
                   onChange={(e) => setRegTown(e.target.value)}
                   placeholder="e.g. Bole, Addis Ababa"
@@ -288,11 +288,11 @@ export function LoginScreen({
             <div>
               <label className="label" htmlFor="reg-password">Password (min 8 characters)</label>
               <div className="relative">
-                <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <Lock size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
                 <input
                   id="reg-password"
                   type="password"
-                  className="input pl-9"
+                  className="input pl-10"
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
                   placeholder="Create a password"

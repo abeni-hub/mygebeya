@@ -68,7 +68,7 @@ export default function OrdersPage() {
         description="Review customer interest, approve reservations and track confirmed orders."
       />
 
-      <div className="flex flex-col sm:flex-row gap-2 mb-5">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 mb-5">
         <div className="grid grid-cols-2 sm:inline-flex rounded-lg border border-neutral-300 bg-white p-1 w-full sm:w-fit shrink-0">
           {(['reservations', 'orders'] as Tab[]).map((t) => (
             <button
@@ -84,12 +84,13 @@ export default function OrdersPage() {
             </button>
           ))}
         </div>
-        <SearchInput value={query} onChange={setQuery} placeholder="Search by customer or product..." className="flex-1" />
+        <SearchInput value={query} onChange={setQuery} placeholder="Search by customer or product..." className="w-full sm:flex-1 sm:min-w-[200px]" />
         {tab === 'reservations' && (
           <Select
             value={resFilter}
             onChange={(v) => setResFilter(v as ResFilter)}
             ariaLabel="Filter reservations"
+            className="sm:w-44 sm:shrink-0"
             options={[
               { value: 'all', label: `All (${reservations.length})` },
               { value: 'pending', label: `Pending (${counts.pending})` },

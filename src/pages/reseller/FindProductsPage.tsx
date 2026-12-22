@@ -128,7 +128,7 @@ export default function FindProductsPage() {
     <div>
       <PageHeader title="Find Products" description="Browse the shop's catalog with wholesale prices and reward points." />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex gap-2 mb-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-5">
         <SearchInput value={query} onChange={setQuery} placeholder="Search by name..." className="sm:col-span-2 lg:flex-1" />
         <Select value={category} onChange={setCategory} ariaLabel="Filter by category" options={[{ value: 'all', label: 'All categories' }, ...PRODUCT_CATEGORIES.map((c) => ({ value: c, label: c }))]} />
         <Select value={brand} onChange={setBrand} ariaLabel="Filter by brand" options={[{ value: 'all', label: 'All brands' }, ...brands.map((b) => ({ value: b, label: b }))]} />

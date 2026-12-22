@@ -91,7 +91,7 @@ export default function SalesPage() {
         <StatCard label="Failed / returned" value={failedDeliveries.length} sub="Need follow-up" tone="bad" />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex gap-2 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-4">
         <SearchInput value={query} onChange={setQuery} placeholder="Search sales..." className="sm:col-span-2 lg:flex-1" />
         <Select
           value={statusFilter}
