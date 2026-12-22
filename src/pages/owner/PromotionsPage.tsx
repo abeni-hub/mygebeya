@@ -94,8 +94,8 @@ export default function PromotionsPage() {
             <div key={p.id} className="card p-4 sm:p-5 flex flex-col min-w-0">
               <div className="flex flex-wrap items-start justify-between gap-2.5">
                 <div className="min-w-0 flex-1">
-                  <h3 className="font-semibold break-words">{p.name}</h3>
-                  <p className="text-xs text-neutral-500 mt-0.5">{formatDate(p.startDate)} – {formatDate(p.endDate)}</p>
+                  <h3 className="font-semibold text-ink break-words">{p.name}</h3>
+                  <p className="text-xs text-ink-muted mt-0.5">{formatDate(p.startDate)} – {formatDate(p.endDate)}</p>
                 </div>
                 <div className="flex flex-wrap sm:flex-col items-end gap-1.5 shrink-0">
                   {p.active ? <Badge tone="green">Active</Badge> : <Badge tone="gray">Ended</Badge>}
@@ -104,7 +104,7 @@ export default function PromotionsPage() {
                   </Badge>
                 </div>
               </div>
-              {p.description && <p className="text-sm text-neutral-600 mt-3 leading-relaxed break-words">{p.description}</p>}
+              {p.description && <p className="text-sm text-ink-secondary mt-3 leading-relaxed break-words">{p.description}</p>}
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {p.scope === 'categories'
                   ? p.categories.map((c) => <Badge key={c} tone="violet">{c}</Badge>)
@@ -113,19 +113,19 @@ export default function PromotionsPage() {
                       return <Badge key={id} tone="violet">{prod ? `${prod.name} (${prod.code})` : id}</Badge>;
                     })}
               </div>
-              <div className="mt-4 rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-                <p className="text-xs font-medium text-neutral-500 mb-2">Discount tiers {p.perItem ? '(per item)' : '(on total)'}, min {p.minQuantity} items</p>
+              <div className="mt-4 rounded-lg bg-surface-muted border border-edge p-3">
+                <p className="text-xs font-medium text-ink-muted mb-2">Discount tiers {p.perItem ? '(per item)' : '(on total)'}, min {p.minQuantity} items</p>
                 <ul className="space-y-1 text-sm">
                   {p.tiers.map((t) => (
                     <li key={t.id} className="flex justify-between gap-2">
-                      <span className="text-neutral-600">{t.minQty}{t.maxQty ? `–${t.maxQty}` : '+'} items</span>
-                      <span className="font-semibold">{t.discount} ETB off</span>
+                      <span className="text-ink-secondary">{t.minQty}{t.maxQty ? `–${t.maxQty}` : '+'} items</span>
+                      <span className="font-semibold text-ink">{t.discount} ETB off</span>
                     </li>
                   ))}
                 </ul>
               </div>
-              <div className="mt-4 pt-3 border-t border-neutral-100 flex flex-wrap justify-end gap-2">
-                <button className="btn-ghost btn-sm text-red-600 hover:bg-red-50" onClick={() => setDeleteTarget(p)}><Trash2 size={14} /> Delete</button>
+              <div className="mt-4 pt-3 border-t border-edge flex flex-wrap justify-end gap-2">
+                <button className="btn-ghost btn-sm text-danger hover:bg-danger-soft" onClick={() => setDeleteTarget(p)}><Trash2 size={14} /> Delete</button>
                 <button className="btn-secondary btn-sm" onClick={() => openEdit(p)}>Edit</button>
               </div>
             </div>
@@ -183,7 +183,7 @@ export default function PromotionsPage() {
                       <button
                         key={c}
                         type="button"
-                        className={`rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${on ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-neutral-600 border-neutral-300 hover:border-brand-400'}`}
+                        className={`rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${on ? 'bg-primary text-primary-fg border-primary' : 'bg-surface text-ink-secondary border-edge hover:border-accent-border'}`}
                         onClick={() => setForm((prev) => {
                           if (!prev) return prev;
                           const active = prev.categories.includes(c);
@@ -199,13 +199,14 @@ export default function PromotionsPage() {
             ) : (
               <div>
                 <span className="label">Products</span>
-                <div className="max-h-40 overflow-y-auto rounded-lg border border-neutral-200 divide-y divide-neutral-100">
+                <div className="max-h-40 overflow-y-auto rounded-lg border border-edge divide-y divide-edge">
                   {products.map((prod) => {
                     const checked = form.productIds.includes(prod.id);
                     return (
-                      <label key={prod.id} className="flex items-center gap-2.5 px-3 py-2 text-sm cursor-pointer hover:bg-neutral-50">
+                      <label key={prod.id} className="flex items-center gap-2.5 px-3 py-2 text-sm text-ink cursor-pointer hover:bg-surface-muted">
                         <input
                           type="checkbox"
+                          className="accent-primary"
                           checked={checked}
                           onChange={() =>
                             setForm({
@@ -217,11 +218,11 @@ export default function PromotionsPage() {
                           }
                         />
                         <span className="truncate flex-1">{prod.name}</span>
-                        <span className="text-xs font-mono text-neutral-400 shrink-0">{prod.code}</span>
+                        <span className="text-xs font-mono text-ink-muted shrink-0">{prod.code}</span>
                       </label>
                     );
                   })}
-                  {products.length === 0 && <p className="p-3 text-xs text-neutral-400">No products available.</p>}
+                  {products.length === 0 && <p className="p-3 text-xs text-ink-muted">No products available.</p>}
                 </div>
               </div>
             )}
@@ -246,22 +247,22 @@ export default function PromotionsPage() {
               </div>
               <div className="space-y-2.5">
                 {form.tiers.map((t) => (
-                  <div key={t.id} className="grid grid-cols-[1fr_auto_1fr] sm:flex sm:items-center gap-2 rounded-lg border border-neutral-100 bg-neutral-50/50 p-2 sm:border-0 sm:bg-transparent sm:p-0">
+                  <div key={t.id} className="grid grid-cols-[1fr_auto_1fr] sm:flex sm:items-center gap-2 rounded-lg border border-edge bg-surface-muted p-2 sm:border-0 sm:bg-transparent sm:p-0">
                     <input className="input h-9 sm:w-24 text-sm" type="number" min={1} value={t.minQty} onChange={(e) => setTier(t.id, { minQty: Number(e.target.value) })} aria-label="Minimum quantity" placeholder="Min" />
-                    <span className="text-xs text-neutral-400 self-center text-center">to</span>
+                    <span className="text-xs text-ink-muted self-center text-center">to</span>
                     <input className="input h-9 sm:w-24 text-sm" type="number" min={0} value={t.maxQty ?? ''} placeholder="∞" onChange={(e) => setTier(t.id, { maxQty: e.target.value ? Number(e.target.value) : null })} aria-label="Maximum quantity" />
                     <div className="col-span-3 sm:col-span-1 flex items-center gap-2 flex-1">
-                      <span className="text-xs text-neutral-400 shrink-0">items →</span>
+                      <span className="text-xs text-ink-muted shrink-0">items →</span>
                       <input className="input h-9 flex-1 sm:w-28 text-sm" type="number" min={0} value={t.discount || ''} onChange={(e) => setTier(t.id, { discount: Number(e.target.value) })} aria-label="Discount" placeholder="ETB off" />
-                      <button type="button" className="btn-ghost btn-sm text-red-600 shrink-0" onClick={() => setForm((prev) => prev ? { ...prev, tiers: prev.tiers.filter((x) => x.id !== t.id) } : prev)} aria-label="Remove tier"><Trash2 size={14} /></button>
+                      <button type="button" className="btn-ghost btn-sm text-danger hover:bg-danger-soft shrink-0" onClick={() => setForm((prev) => prev ? { ...prev, tiers: prev.tiers.filter((x) => x.id !== t.id) } : prev)} aria-label="Remove tier"><Trash2 size={14} /></button>
                     </div>
                   </div>
                 ))}
               </div>
-              <p className="text-xs text-neutral-400 mt-2">Sample: 5–6 items → 150 ETB off, 7–10 items → 300 ETB off, 11+ items → 400 ETB off.</p>
+              <p className="text-xs text-ink-muted mt-2">Sample: 5–6 items → 150 ETB off, 7–10 items → 300 ETB off, 11+ items → 400 ETB off.</p>
             </div>
 
-            {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+            {error && <p className="alert-error" role="alert">{error}</p>}
           </div>
         )}
       </Dialog>

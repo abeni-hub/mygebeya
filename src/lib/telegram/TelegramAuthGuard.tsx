@@ -82,10 +82,10 @@ export function TelegramAuthGuard({
 
   if (auth.status === 'loading') {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 text-center bg-slate-50">
+      <div className="min-h-[100dvh] flex items-center justify-center p-6 text-center bg-canvas">
         <div className="space-y-2">
-          <div className="w-8 h-8 border-2 border-slate-900 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm font-medium text-slate-700">Verifying Telegram session…</p>
+          <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-medium text-ink-secondary">Verifying Telegram session…</p>
         </div>
       </div>
     );
@@ -116,23 +116,23 @@ export function TelegramAuthGuard({
 
   if (auth.status === 'inactive' || auth.status === 'error') {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50">
-        <div className="max-w-sm w-full bg-white rounded-xl border border-slate-200 p-6 space-y-4 text-center shadow-sm">
-          <h1 className="text-lg font-semibold text-slate-900">
+      <div className="min-h-[100dvh] flex items-center justify-center p-6 bg-canvas">
+        <div className="max-w-sm w-full card p-6 space-y-4 text-center">
+          <h1 className="text-lg font-semibold text-ink">
             {auth.status === 'inactive' ? 'Account Pending Approval' : 'Authentication Error'}
           </h1>
-          <p className="text-sm text-slate-600">{auth.message}</p>
+          <p className="text-sm text-ink-secondary">{auth.message}</p>
           <button
             type="button"
             onClick={() => void authenticate()}
-            className="w-full py-2.5 px-4 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
+            className="btn-primary w-full justify-center"
           >
             Retry Verification
           </button>
           <button
             type="button"
             onClick={() => setAuth({ status: 'unlinked', tgUser: telegramUser ?? undefined })}
-            className="w-full py-2 px-4 rounded-lg border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50"
+            className="btn-secondary w-full justify-center"
           >
             Sign in with password
           </button>

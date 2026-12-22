@@ -67,18 +67,18 @@ export function Dialog({
       aria-label={title}
     >
       <div
-        className="fixed inset-0 bg-neutral-900/50 backdrop-blur-[2px]"
+        className="fixed inset-0 modal-backdrop backdrop-blur-[2px]"
         onClick={() => {
           if (!closeDisabled) onClose();
         }}
       />
       <div
         className={cn(
-          'relative z-10 w-full rounded-t-2xl sm:rounded-2xl shadow-pop border border-neutral-200 max-h-[92dvh] sm:max-h-[90dvh] flex flex-col min-w-0 overflow-hidden bg-[var(--app-surface)]',
+          'relative z-10 w-full rounded-t-2xl sm:rounded-2xl shadow-pop border border-edge max-h-[92dvh] sm:max-h-[90dvh] flex flex-col min-w-0 overflow-hidden bg-surface-raised',
           wide ? 'sm:max-w-3xl' : 'sm:max-w-lg',
         )}
       >
-        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-neutral-100 shrink-0 bg-[var(--app-surface)]">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-edge shrink-0 bg-surface-raised">
           <div className="min-w-0 flex-1">
             <h2 className="type-section-title break-words">{title}</h2>
             {description && <p className="type-caption mt-0.5 break-words">{description}</p>}
@@ -98,7 +98,7 @@ export function Dialog({
         </div>
         {footer && (
           <div
-            className="shrink-0 border-t border-neutral-100 bg-[var(--app-surface)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-end gap-2"
+            className="shrink-0 border-t border-edge bg-surface-raised px-4 sm:px-6 py-3 flex flex-wrap items-center justify-end gap-2"
             style={{ paddingBottom: 'max(0.75rem, var(--safe-bottom))' }}
           >
             {footer}
@@ -140,11 +140,11 @@ export function ResponsiveDrawer({
 
   return createPortal(
     <div className="fixed inset-0 z-[100]" role="dialog" aria-modal="true" aria-label={title ?? 'Navigation menu'}>
-      <div className="fixed inset-0 bg-neutral-900/50 backdrop-blur-[1px]" onClick={onClose} />
+      <div className="fixed inset-0 modal-backdrop backdrop-blur-[1px]" onClick={onClose} />
       <aside
         className={cn(
-          'fixed inset-y-0 z-10 w-72 max-w-[85vw] bg-[var(--app-surface)] shadow-pop flex flex-col overflow-hidden',
-          side === 'left' ? 'left-0' : 'right-0',
+          'fixed inset-y-0 z-10 w-72 max-w-[85vw] bg-surface-raised border-edge shadow-pop flex flex-col overflow-hidden',
+          side === 'left' ? 'left-0 border-r' : 'right-0 border-l',
         )}
         style={{
           paddingTop: 'var(--safe-top)',
@@ -171,8 +171,8 @@ export function FormSection({
 }) {
   return (
     <section className={cn('space-y-3 pt-1', className)}>
-      <div className="border-b border-neutral-100 pb-2">
-        <h3 className="text-sm font-semibold text-neutral-900">{title}</h3>
+      <div className="border-b border-edge pb-2">
+        <h3 className="text-sm font-semibold text-ink">{title}</h3>
         {description && <p className="type-caption mt-0.5">{description}</p>}
       </div>
       <div className="space-y-3.5">{children}</div>
@@ -252,12 +252,12 @@ export function ConfirmDeleteDialog({
         <span
           className={cn(
             'w-9 h-9 rounded-lg grid place-items-center shrink-0',
-            tone === 'danger' ? 'bg-red-50 text-red-600' : 'bg-brand-50 text-brand-700',
+            tone === 'danger' ? 'bg-danger-soft text-danger' : 'bg-accent-soft text-accent',
           )}
         >
           <AlertTriangle size={18} />
         </span>
-        <p className="text-sm text-neutral-600 leading-relaxed break-words">{description}</p>
+        <p className="text-sm text-ink-secondary leading-relaxed break-words">{description}</p>
       </div>
     </Dialog>
   );

@@ -1,4 +1,3 @@
-import React from 'react';
 import { Bell, BellOff, CheckCheck } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, EmptyState } from '@/components/ui';
@@ -29,27 +28,27 @@ export default function NotificationsPage({ audience }: { audience: 'owner' | 'r
             <button
               key={n.id}
               className={cn(
-                'w-full text-left card p-4 flex gap-3 hover:shadow-pop transition-shadow',
-                !n.read && 'border-l-4 border-l-brand-600',
+                'w-full text-left card p-4 flex gap-3 hover:border-edge-strong transition-colors',
+                !n.read && 'border-l-4 border-l-accent',
               )}
               onClick={() => markNotificationRead(n.id)}
             >
               <span className={cn(
                 'w-9 h-9 rounded-lg grid place-items-center shrink-0',
-                n.kind === 'success' && 'bg-emerald-50 text-emerald-600',
-                n.kind === 'warning' && 'bg-amber-50 text-amber-600',
-                n.kind === 'error' && 'bg-red-50 text-red-600',
-                n.kind === 'info' && 'bg-sky-50 text-sky-600',
+                n.kind === 'success' && 'bg-success-soft text-success',
+                n.kind === 'warning' && 'bg-warning-soft text-warning',
+                n.kind === 'error' && 'bg-danger-soft text-danger',
+                n.kind === 'info' && 'bg-info-soft text-info',
               )}>
                 <Bell size={16} />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold flex flex-wrap items-center gap-2 break-words">
+                <p className="text-sm font-semibold text-ink flex flex-wrap items-center gap-2 break-words">
                   <span>{n.title}</span>
-                  {!n.read && <span className="w-2 h-2 rounded-full bg-brand-600 shrink-0" aria-label="Unread" />}
+                  {!n.read && <span className="w-2 h-2 rounded-full bg-accent shrink-0" aria-label="Unread" />}
                 </p>
-                <p className="text-sm text-neutral-600 mt-0.5 break-words">{n.body}</p>
-                <p className="text-xs text-neutral-400 mt-1">{relativeTime(n.createdAt)}</p>
+                <p className="text-sm text-ink-secondary mt-0.5 break-words">{n.body}</p>
+                <p className="text-xs text-ink-muted mt-1">{relativeTime(n.createdAt)}</p>
               </div>
             </button>
           ))}

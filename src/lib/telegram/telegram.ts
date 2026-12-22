@@ -58,6 +58,13 @@ export interface TelegramWebApp {
   disableClosingConfirmation: () => void;
   onEvent: (eventType: string, cb: () => void) => void;
   offEvent: (eventType: string, cb: () => void) => void;
+  setHeaderColor?: (color: string) => void;
+  setBackgroundColor?: (color: string) => void;
+  setBottomBarColor?: (color: string) => void;
+  CloudStorage?: {
+    getItem: (key: string, cb: (error: unknown, value?: string) => void) => void;
+    setItem: (key: string, value: string, cb?: (error: unknown, stored?: boolean) => void) => void;
+  };
 }
 
 declare global {
@@ -78,23 +85,26 @@ export function isRunningInTelegram(): boolean {
   return Boolean(wa && wa.initData && wa.initData.length > 0);
 }
 
+/**
+ * Sync Telegram's WebApp header, background and bottom bar colors with the active theme.
+ * Does NOT let Telegram themeParams override brand colors.
+ */
+export function syncTelegramChromeColors(wa: TelegramWebApp | null, resolved: 'light' | 'dark'): void {
+  if (!wa) return;
+  const surfaceHex = resolved === 'dark' ? '#121A18' : '#FFFFFF';
+  const bgHex = resolved === 'dark' ? '#0B1110' : '#F6F8F7';
+  try {
+    wa.setBackgroundColor?.(bgHex);
+    wa.setHeaderColor?.(surfaceHex);
+    wa.setBottomBarColor?.(surfaceHex);
+  } catch {
+    // Older Telegram client versions ignore setBottomBarColor or custom hexes
+  }
+}
+
 export function applyTelegramTheme(wa: TelegramWebApp | null): void {
   if (typeof document === 'undefined' || !wa) return;
-  const root = document.documentElement;
-  root.dataset.tgTheme = wa.colorScheme || 'light';
-  const tp = wa.themeParams || {};
-  const vars: [string, string | undefined][] = [
-    ['--tg-bg-color', tp.bg_color],
-    ['--tg-text-color', tp.text_color],
-    ['--tg-hint-color', tp.hint_color],
-    ['--tg-link-color', tp.link_color],
-    ['--tg-secondary-bg-color', tp.secondary_bg_color],
-    ['--tg-button-color', tp.button_color],
-    ['--tg-button-text-color', tp.button_text_color],
-  ];
-  for (const [name, value] of vars) {
-    if (value) root.style.setProperty(name, value);
-  }
+  document.documentElement.dataset.tgTheme = wa.colorScheme || 'light';
 }
 
 export function applySafeAreaInsets(wa: TelegramWebApp | null): void {

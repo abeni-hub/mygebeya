@@ -242,6 +242,13 @@ export async function loginWithPassword(identifier: string, password: string): P
   return data;
 }
 
+export async function changePassword(oldPassword: string, newPassword: string): Promise<{ detail: string }> {
+  return apiRequest<{ detail: string }>('/auth/change-password/', {
+    method: 'POST',
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+  });
+}
+
 export interface RegisterResellerPayload {
   full_name: string;
   phone: string;

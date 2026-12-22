@@ -86,9 +86,9 @@ export default function InventoryPage() {
       </StatGrid>
 
       {lowStock.length > 0 && (
-        <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-start gap-3">
-          <AlertTriangle size={18} className="text-amber-600 mt-0.5 shrink-0" />
-          <div className="text-sm text-amber-800 min-w-0 break-words">
+        <div className="mb-5 alert-warning rounded-xl px-4 py-3 text-sm gap-3">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+          <div className="min-w-0 break-words">
             <span className="font-semibold">{lowStock.length} product{lowStock.length > 1 ? 's' : ''} running out:</span>{' '}
             {lowStock.map((p) => p.name).join(', ')}. Restock soon to avoid missed sales.
           </div>
@@ -119,7 +119,7 @@ export default function InventoryPage() {
 
       <SectionCard title="Stock levels" description="Edit values inline, then save each row." bodyClassName="p-0">
         {/* Mobile & compact cards */}
-        <div className="md:hidden divide-y divide-neutral-100">
+        <div className="md:hidden divide-y divide-edge">
           {rows.map((p) => {
             const d = draftFor(p);
             const isDirty = !!drafts[p.id];
@@ -127,21 +127,21 @@ export default function InventoryPage() {
             const low = d.mode === 'exact' && qtyNum > 0 && qtyNum <= threshold;
             const thumbUrl = cardThumbUrl(p);
             return (
-              <ResponsiveDataCard key={p.id} className={cn(isDirty && 'bg-brand-50/40')}>
+              <ResponsiveDataCard key={p.id} className={cn(isDirty && 'bg-accent-soft')}>
                 <div className="flex items-start gap-3">
                   {thumbUrl ? (
-                    <img src={thumbUrl} alt={p.name} className="w-11 h-11 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
+                    <img src={thumbUrl} alt={p.name} className="w-11 h-11 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />
                   ) : (
-                    <div className="w-11 h-11 rounded-lg bg-neutral-100 shrink-0" />
+                    <div className="w-11 h-11 rounded-lg bg-surface-muted shrink-0" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium text-sm leading-snug break-words">{productTitle(p)}</p>
+                    <p className="font-medium text-sm text-ink leading-snug break-words">{productTitle(p)}</p>
                     <p className="type-caption mt-0.5 truncate"><span className="font-mono">{p.code}</span> · {formatNumber(p.wholesalePrice)} ETB</p>
                   </div>
                   <div className="shrink-0">{renderHealth(d.mode, qtyNum, low)}</div>
                 </div>
                 {p.branchStock.filter((x) => x.quantity > 0).length > 0 && (
-                  <p className="text-xs text-neutral-500 break-words">
+                  <p className="text-xs text-ink-muted break-words">
                     Branches: {p.branchStock.filter((x) => x.quantity > 0).map((x) => `${branches.find((b) => b.id === x.branchId)?.name ?? x.branchId}: ${x.quantity}`).join(', ')}
                   </p>
                 )}
@@ -192,7 +192,7 @@ export default function InventoryPage() {
             );
           })}
           {rows.length === 0 && (
-            <p className="text-center text-sm text-neutral-400 py-10 px-4">Nothing matches this filter.</p>
+            <p className="text-center text-sm text-ink-muted py-10 px-4">Nothing matches this filter.</p>
           )}
         </div>
 
@@ -200,7 +200,7 @@ export default function InventoryPage() {
         <div className="hidden md:block">
           <ResponsiveTable>
             <table className="w-full min-w-[780px]">
-              <thead className="bg-neutral-50">
+              <thead>
                 <tr>
                   <th className="table-th">Product</th>
                   <th className="table-th">Code</th>
@@ -221,13 +221,13 @@ export default function InventoryPage() {
                   const low = d.mode === 'exact' && qtyNum > 0 && qtyNum <= threshold;
                   const thumbUrl = cardThumbUrl(p);
                   return (
-                    <tr key={p.id} className={cn(isDirty && 'bg-brand-50/40')}>
+                    <tr key={p.id} className={cn(isDirty && 'bg-accent-soft')}>
                       <td className="table-td">
                         <div className="flex items-center gap-3 min-w-0">
                           {thumbUrl ? (
-                            <img src={thumbUrl} alt={p.name} className="w-9 h-9 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
+                            <img src={thumbUrl} alt={p.name} className="w-9 h-9 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />
                           ) : (
-                            <div className="w-9 h-9 rounded-lg bg-neutral-100 shrink-0" />
+                            <div className="w-9 h-9 rounded-lg bg-surface-muted shrink-0" />
                           )}
                           <div className="min-w-0">
                             <p className="font-medium truncate max-w-[200px]">{productTitle(p)}</p>
@@ -239,9 +239,9 @@ export default function InventoryPage() {
                       <td className="table-td font-semibold tabular-nums">{branchFilter === 'all' ? p.quantity ?? '—' : branchQtyOf(p)}</td>
                       <td className="table-td max-w-[180px]">
                         {p.branchStock.filter((x) => x.quantity > 0).length === 0 ? (
-                          <span className="text-xs text-neutral-400">—</span>
+                          <span className="text-xs text-ink-muted">—</span>
                         ) : (
-                          <span className="text-xs text-neutral-600">
+                          <span className="text-xs text-ink-secondary">
                             {p.branchStock
                               .filter((x) => x.quantity > 0)
                               .map((x) => `${branches.find((b) => b.id === x.branchId)?.name ?? x.branchId}: ${x.quantity}`)
@@ -296,7 +296,7 @@ export default function InventoryPage() {
                 })}
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="table-td text-center text-neutral-400 py-10">Nothing matches this filter.</td>
+                    <td colSpan={10} className="table-td text-center text-ink-muted py-10">Nothing matches this filter.</td>
                   </tr>
                 )}
               </tbody>

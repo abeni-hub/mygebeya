@@ -36,11 +36,11 @@ export default function ResellerPointsPage() {
               {rewards.map((r) => {
                 const canRedeem = balance >= r.pointsCost;
                 return (
-                  <li key={r.id} className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-lg border border-neutral-200 px-4 py-3">
+                  <li key={r.id} className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-lg border border-edge px-4 py-3">
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium break-words">{r.pointsCost} pts — {r.name}</p>
-                      {r.description && <p className="text-xs text-neutral-500 break-words">{r.description}</p>}
-                      {!canRedeem && <p className="text-xs text-neutral-400">{r.pointsCost - balance} points to go</p>}
+                      <p className="text-sm font-medium text-ink break-words">{r.pointsCost} pts — {r.name}</p>
+                      {r.description && <p className="text-xs text-ink-secondary break-words">{r.description}</p>}
+                      {!canRedeem && <p className="text-xs text-ink-muted">{r.pointsCost - balance} points to go</p>}
                     </div>
                     {canRedeem ? (
                       <button
@@ -63,11 +63,11 @@ export default function ResellerPointsPage() {
           )}
 
           {rewardRedemptions.length > 0 && (
-            <div className="mt-5 pt-4 border-t border-neutral-100">
-              <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500 mb-2">My redemptions</p>
+            <div className="mt-5 pt-4 border-t border-edge">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted mb-2">My redemptions</p>
               <ul className="space-y-2">
                 {rewardRedemptions.map((rd) => (
-                  <li key={rd.id} className="flex items-center justify-between gap-2 text-sm">
+                  <li key={rd.id} className="flex items-center justify-between gap-2 text-sm text-ink">
                     <span className="truncate min-w-0">{rd.rewardName} ({rd.pointsSpent} pts)</span>
                     <Badge tone={rd.status === 'fulfilled' ? 'green' : rd.status === 'approved' ? 'blue' : rd.status === 'rejected' ? 'red' : 'amber'}>{rd.status}</Badge>
                   </li>
@@ -81,14 +81,14 @@ export default function ResellerPointsPage() {
           {mine.length === 0 ? (
             <EmptyState icon={<Gift size={28} />} title="No points yet" description="Record your first sale to start earning." />
           ) : (
-            <ul className="divide-y divide-neutral-100 max-h-[420px] overflow-y-auto">
+            <ul className="divide-y divide-edge max-h-[420px] overflow-y-auto">
               {mine.map((p) => (
                 <li key={p.id} className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{p.label}</p>
-                    <p className="text-xs text-neutral-400">{relativeTime(p.createdAt)}</p>
+                    <p className="text-sm font-medium text-ink truncate">{p.label}</p>
+                    <p className="text-xs text-ink-muted">{relativeTime(p.createdAt)}</p>
                   </div>
-                  <span className={`text-sm font-bold tabular-nums shrink-0 ${p.points >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                  <span className={`text-sm font-bold tabular-nums shrink-0 ${p.points >= 0 ? 'text-success' : 'text-danger'}`}>
                     {p.points >= 0 ? '+' : ''}{p.points}
                   </span>
                 </li>

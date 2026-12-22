@@ -30,6 +30,7 @@ import {
 import { useStore } from '@/lib/store';
 import { useTelegram } from '@/lib/telegram/useTelegram';
 import { ResponsiveDrawer } from '@/components/Dialog';
+import { ThemeSwitch } from '@/components/ThemeSwitch';
 import { cn, initials } from '@/lib/format';
 import type { Role } from '@/types';
 
@@ -102,31 +103,35 @@ function AccountMenu() {
   return (
     <div className="relative">
       <button
-        className="flex items-center gap-2 rounded-full border border-neutral-200 bg-[var(--app-surface)] py-1 pl-1 pr-2.5 text-sm hover:bg-neutral-50 transition-colors min-h-[2.25rem]"
+        className="flex items-center gap-2 rounded-full border border-edge bg-surface py-1 pl-1 pr-2.5 text-sm hover:bg-surface-muted transition-colors min-h-[2.25rem]"
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <span className="rounded-full bg-brand-600 text-white w-7 h-7 grid place-items-center text-xs font-semibold shrink-0">
+        <span className="rounded-full bg-primary text-primary-fg w-7 h-7 grid place-items-center text-xs font-semibold shrink-0">
           {avatarText}
         </span>
         <span className="hidden md:block text-left leading-tight">
-          <span className="block font-medium text-[var(--app-text)]">{displayName}</span>
-          <span className="block text-[11px] text-[var(--app-text-muted)]">{ROLE_LABELS[role]}</span>
+          <span className="block font-medium text-ink">{displayName}</span>
+          <span className="block text-[11px] text-ink-muted">{ROLE_LABELS[role]}</span>
         </span>
-        <ChevronDown size={14} className="text-[var(--app-text-muted)]" />
+        <ChevronDown size={14} className="text-ink-muted" />
       </button>
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 mt-2 w-60 max-w-[calc(100vw-1.5rem)] card p-2 z-50 shadow-pop" role="menu">
-            <div className="px-3 py-2 border-b border-neutral-100 mb-1">
-              <p className="text-sm font-semibold truncate">{displayName}</p>
+          <div className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-1rem)] card-raised p-2 z-50" role="menu">
+            <div className="px-3 py-2 border-b border-edge mb-1.5">
+              <p className="text-sm font-semibold text-ink truncate">{displayName}</p>
               <p className="type-caption truncate">{currentUser?.phone || currentUser?.email}</p>
-              <p className="text-[11px] text-brand-700 font-medium mt-0.5">{ROLE_LABELS[role]}</p>
+              <p className="text-[11px] text-accent font-medium mt-0.5">{ROLE_LABELS[role]}</p>
+            </div>
+            <div className="px-2 py-2 border-b border-edge mb-1.5">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted px-1 mb-1.5">Theme</p>
+              <ThemeSwitch compact />
             </div>
             <button
-              className="w-full text-left rounded-lg px-3 py-2.5 text-sm text-red-700 hover:bg-red-50 flex items-center gap-2"
+              className="w-full text-left rounded-lg px-3 py-2.5 text-sm text-danger hover:bg-danger-soft flex items-center gap-2 transition-colors"
               onClick={() => {
                 setOpen(false);
                 void logout();
@@ -185,15 +190,15 @@ export function AppShell({
   const SidebarInner = (
     <div className="flex h-full flex-col min-w-0">
       <button
-        className="flex items-center gap-2.5 px-5 h-16 border-b border-neutral-100 text-left shrink-0 min-w-0"
+        className="flex items-center gap-2.5 px-5 h-16 border-b border-edge text-left shrink-0 min-w-0"
         onClick={() => go(homeId)}
       >
-        <span className="w-9 h-9 rounded-xl bg-brand-600 text-white grid place-items-center shrink-0">
+        <span className="w-9 h-9 rounded-xl bg-primary text-primary-fg grid place-items-center shrink-0">
           <Boxes size={18} />
         </span>
         <span className="min-w-0">
-          <span className="block font-display font-bold leading-tight truncate text-[var(--app-text)]">{shopTitle}</span>
-          <span className="block text-[12px] text-[var(--app-text-muted)] truncate">
+          <span className="block font-display font-bold leading-tight truncate text-ink">{shopTitle}</span>
+          <span className="block text-[12px] text-ink-muted truncate">
             {role === 'reseller' ? 'Reseller workspace' : role === 'stock-operator' ? 'Stock operator workspace' : role === 'branch-staff' ? 'Branch staff workspace' : 'Owner & staff workspace'}
           </span>
         </span>
@@ -206,15 +211,15 @@ export function AppShell({
             className={cn(
               'w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors text-left min-h-[2.625rem]',
               page === item.id
-                ? 'bg-brand-50 text-brand-800 font-semibold'
-                : 'text-[var(--app-text-secondary)] hover:bg-neutral-100 hover:text-[var(--app-text)]',
+                ? 'bg-accent-soft text-accent font-semibold'
+                : 'text-ink-secondary hover:bg-surface-muted hover:text-ink',
             )}
             aria-current={page === item.id ? 'page' : undefined}
           >
-            <span className={cn(page === item.id ? 'text-brand-700' : 'text-[var(--app-text-muted)]')}>{item.icon}</span>
+            <span className={cn(page === item.id ? 'text-accent' : 'text-ink-muted')}>{item.icon}</span>
             <span className="flex-1 truncate">{item.label}</span>
             {item.badge ? (
-              <span className="rounded-full bg-red-500 text-white text-[11px] font-bold min-w-[20px] h-5 grid place-items-center px-1.5">
+              <span className="rounded-full bg-danger-solid text-primary-fg text-[11px] font-bold min-w-[20px] h-5 grid place-items-center px-1.5">
                 {item.badge}
               </span>
             ) : null}
@@ -237,7 +242,7 @@ export function AppShell({
   return (
     <div className="min-h-[100dvh] flex w-full">
       {/* Desktop sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 border-r border-neutral-200 bg-[var(--app-surface)] fixed inset-y-0 z-30">
+      <aside className="hidden lg:block w-64 shrink-0 border-r border-edge bg-surface fixed inset-y-0 z-30">
         {SidebarInner}
       </aside>
 
@@ -247,12 +252,12 @@ export function AppShell({
       </ResponsiveDrawer>
 
       <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-[100dvh]">
-        <header className="sticky top-0 z-30 h-14 sm:h-16 bg-[var(--app-surface)]/95 backdrop-blur border-b border-neutral-200 flex items-center gap-2 sm:gap-3 px-3 sm:px-6">
+        <header className="sticky top-0 z-30 h-14 sm:h-16 bg-surface/95 backdrop-blur border-b border-edge flex items-center gap-2 sm:gap-3 px-3 sm:px-6">
           {/* Keep top-left clear inside Telegram subpages where native BackButton is displayed */}
           {!isSubpageInTelegram && MenuTrigger}
           <div className="flex items-center gap-1.5 flex-1 min-w-0">
-            <MapPin size={15} className="text-brand-700 shrink-0" aria-hidden="true" />
-            <span className="text-sm font-semibold text-[var(--app-text)] truncate">{shopTitle}</span>
+            <MapPin size={15} className="text-accent shrink-0" aria-hidden="true" />
+            <span className="text-sm font-semibold text-ink truncate">{shopTitle}</span>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isSubpageInTelegram && MenuTrigger}
@@ -275,9 +280,9 @@ export function AppShell({
               onClick={() => go('notifications')}
               aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`}
             >
-              {unread ? <Bell size={18} /> : <BellOff size={18} className="text-[var(--app-text-muted)]" />}
+              {unread ? <Bell size={18} /> : <BellOff size={18} className="text-ink-muted" />}
               {unread > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-red-500 text-white text-[10px] font-bold grid place-items-center">
+                <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-danger-solid text-primary-fg text-[10px] font-bold grid place-items-center">
                   {unread}
                 </span>
               )}
@@ -293,7 +298,7 @@ export function AppShell({
         {/* Mobile bottom nav */}
         <nav
           className={cn(
-            'lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[var(--app-surface)] border-t border-neutral-200 grid min-h-[4.25rem]',
+            'lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-edge grid min-h-[4.25rem]',
             hasMore ? 'grid-cols-5' : 'grid-cols-4',
           )}
           style={{ paddingBottom: 'var(--safe-bottom)' }}
@@ -308,20 +313,20 @@ export function AppShell({
                 onClick={() => go(item.id)}
                 className={cn(
                   'min-w-0 px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[11px] relative transition-colors',
-                  active ? 'text-brand-800 font-semibold' : 'text-[var(--app-text-muted)] font-medium',
+                  active ? 'text-accent font-semibold' : 'text-ink-muted font-medium',
                 )}
                 aria-current={active ? 'page' : undefined}
               >
                 <span
                   className={cn(
                     'flex items-center justify-center w-9 h-7 rounded-full transition-colors',
-                    active && 'bg-brand-100 text-brand-800',
+                    active && 'bg-accent-soft text-accent',
                   )}
                 >
                   {item.icon}
                 </span>
                 <span className="truncate max-w-full leading-tight">{item.shortLabel ?? item.label.split(' ')[0]}</span>
-                {item.badge ? <span className="absolute top-1.5 right-3 w-2 h-2 rounded-full bg-red-500" /> : null}
+                {item.badge ? <span className="absolute top-1.5 right-3 w-2 h-2 rounded-full bg-danger-solid" /> : null}
               </button>
             );
           })}
@@ -331,7 +336,7 @@ export function AppShell({
               onClick={() => setMobileOpen(true)}
               className={cn(
                 'min-w-0 px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[11px] relative transition-colors',
-                moreActive ? 'text-brand-800 font-semibold' : 'text-[var(--app-text-muted)] font-medium',
+                moreActive ? 'text-accent font-semibold' : 'text-ink-muted font-medium',
               )}
               aria-current={moreActive ? 'page' : undefined}
               aria-label="More navigation pages"
@@ -339,13 +344,13 @@ export function AppShell({
               <span
                 className={cn(
                   'flex items-center justify-center w-9 h-7 rounded-full transition-colors',
-                  moreActive && 'bg-brand-100 text-brand-800',
+                  moreActive && 'bg-accent-soft text-accent',
                 )}
               >
                 <MoreHorizontal size={18} />
               </span>
               <span className="truncate max-w-full leading-tight">More</span>
-              {moreBadgeCount > 0 && <span className="absolute top-1.5 right-3 w-2 h-2 rounded-full bg-red-500" />}
+              {moreBadgeCount > 0 && <span className="absolute top-1.5 right-3 w-2 h-2 rounded-full bg-danger-solid" />}
             </button>
           )}
         </nav>

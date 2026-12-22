@@ -104,7 +104,7 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         <SectionCard
           title={`Pending reseller approvals (${pendingResellers.length})`}
           description="Self-registered or deactivated resellers waiting for owner approval before they can sign in."
-          className="mb-6 border-amber-200 bg-amber-50/40"
+          className="mb-6 border-warning-border bg-warning-soft"
           actions={
             <button type="button" className="btn-secondary btn-sm" onClick={() => setPage('resellers')}>
               View all resellers
@@ -112,12 +112,12 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
           }
           bodyClassName="p-0"
         >
-          <ul className="divide-y divide-amber-100">
+          <ul className="divide-y divide-warning-border">
             {pendingResellers.map((r) => (
               <li key={r.id} className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-neutral-900 truncate">{r.name}</p>
-                  <p className="text-xs text-neutral-600 truncate">
+                  <p className="text-sm font-semibold text-ink truncate">{r.name}</p>
+                  <p className="text-xs text-ink-secondary truncate">
                     {r.phone}
                     {r.telegramUsername ? ` · @${r.telegramUsername.replace(/^@+/, '')}` : ''}
                     {r.town ? ` · ${r.town}` : ''}
@@ -148,7 +148,7 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
 
       <div className="grid lg:grid-cols-2 gap-5 mb-6">
         <SectionCard title="Branch stock overview" description="Units currently held at each branch." bodyClassName="p-0">
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-edge">
             {branches.map((b) => {
               const units = products.reduce(
                 (sum, p) => sum + (p.branchStock.find((x) => x.branchId === b.id)?.quantity ?? 0),
@@ -156,14 +156,14 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
               );
               return (
                 <li key={b.id} className="px-5 py-3 flex items-center gap-3">
-                  <span className="w-9 h-9 rounded-lg bg-brand-50 text-brand-700 grid place-items-center shrink-0"><MapPin size={16} /></span>
+                  <span className="w-9 h-9 rounded-lg bg-accent-soft text-accent grid place-items-center shrink-0"><MapPin size={16} /></span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">{b.name}</p>
-                    <p className="text-xs text-neutral-500">{b.area}</p>
+                    <p className="text-sm font-medium text-ink truncate">{b.name}</p>
+                    <p className="text-xs text-ink-muted">{b.area}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-semibold">{units}</p>
-                    <p className="text-[11px] text-neutral-400">units</p>
+                    <p className="text-sm font-semibold text-ink">{units}</p>
+                    <p className="text-[11px] text-ink-muted">units</p>
                   </div>
                   {!b.active && <Badge tone="gray">Inactive</Badge>}
                 </li>
@@ -173,7 +173,7 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         </SectionCard>
 
         <SectionCard title="Recent stock movements" description="Arrivals, transfers and adjustments across branches." bodyClassName="p-0">
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-edge">
             {recentMovements.map((m) => {
               const product = products.find((p) => p.id === m.productId);
               const branch = branches.find((b) => b.id === m.branchId);
@@ -182,14 +182,14 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
                   <span
                     className={cn(
                       'w-8 h-8 rounded-lg grid place-items-center shrink-0 text-xs font-semibold',
-                      m.quantity >= 0 ? 'bg-brand-50 text-brand-700' : 'bg-red-50 text-red-600',
+                      m.quantity >= 0 ? 'bg-accent-soft text-accent' : 'bg-danger-soft text-danger',
                     )}
                   >
                     {m.quantity >= 0 ? `+${m.quantity}` : m.quantity}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">{product?.name ?? 'Unknown product'}</p>
-                    <p className="text-xs text-neutral-500">
+                    <p className="text-sm font-medium text-ink truncate">{product?.name ?? 'Unknown product'}</p>
+                    <p className="text-xs text-ink-muted">
                       {m.kind.replace('-', ' ')}{branch ? ` · ${branch.name}` : ''} · {relativeTime(m.createdAt)}
                     </p>
                   </div>
@@ -204,8 +204,8 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         <SectionCard title="Quick actions" description="Common tasks, one tap away." className="lg:col-span-1">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {quickActions.map((a) => (
-              <button key={a.label} onClick={a.onClick} className="flex items-center gap-2.5 rounded-lg border border-neutral-200 px-3 py-3 text-sm font-medium text-neutral-700 hover:bg-neutral-50 hover:border-brand-300 hover:text-brand-800 transition-colors text-left min-w-0">
-                <span className="text-brand-600 shrink-0">{a.icon}</span>
+              <button key={a.label} onClick={a.onClick} className="flex items-center gap-2.5 rounded-lg border border-edge px-3 py-3 text-sm font-medium text-ink-secondary hover:bg-surface-muted hover:border-accent-border hover:text-accent transition-colors text-left min-w-0">
+                <span className="text-accent shrink-0">{a.icon}</span>
                 <span className="truncate">{a.label}</span>
               </button>
             ))}
@@ -213,24 +213,24 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         </SectionCard>
 
         <SectionCard title="Recent sales" description="Latest completed and in-progress sales." className="lg:col-span-2" bodyClassName="p-0">
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-edge">
             {recentSales.map((s) => {
               const product = products.find((p) => p.id === s.productId);
               const reseller = resellers.find((r) => r.id === s.resellerId);
               return (
                 <li key={s.id} className="flex items-center gap-3 px-5 py-3">
                   {product && cardThumbUrl(product) ? (
-                    <img src={cardThumbUrl(product)!} alt={product.name} className="w-10 h-10 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
+                    <img src={cardThumbUrl(product)!} alt={product.name} className="w-10 h-10 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />
                   ) : (
-                    <div className="w-10 h-10 rounded-lg bg-neutral-100 shrink-0" />
+                    <div className="w-10 h-10 rounded-lg bg-surface-muted shrink-0" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">{product?.name ?? 'Unknown product'}</p>
-                    <p className="text-xs text-neutral-500">{reseller?.name} · {s.quantity} × {formatETB(s.unitPrice)} · {relativeTime(s.createdAt)}</p>
+                    <p className="text-sm font-medium text-ink truncate">{product?.name ?? 'Unknown product'}</p>
+                    <p className="text-xs text-ink-muted">{reseller?.name} · {s.quantity} × {formatETB(s.unitPrice)} · {relativeTime(s.createdAt)}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-semibold">{formatETB(s.unitPrice * s.quantity)}</p>
-                    <p className="text-xs text-neutral-400">earn {formatETB(resellerEarningsOf(s))}</p>
+                    <p className="text-sm font-semibold text-ink">{formatETB(s.unitPrice * s.quantity)}</p>
+                    <p className="text-xs text-ink-muted">earn {formatETB(resellerEarningsOf(s))}</p>
                   </div>
                 </li>
               );
@@ -241,12 +241,12 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
 
       <div className="grid lg:grid-cols-3 gap-5">
         <SectionCard title="Recent reservations" description="Customer interest from your resellers." bodyClassName="p-0">
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-edge">
             {recentReservations.map((r) => (
               <li key={r.id} className="px-5 py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">{products.find((p) => p.id === r.productId)?.name ?? 'Unknown'}</p>
-                  <p className="text-xs text-neutral-500">{r.customerName} · {r.quantity} unit{r.quantity > 1 ? 's' : ''}</p>
+                  <p className="text-sm font-medium text-ink truncate">{products.find((p) => p.id === r.productId)?.name ?? 'Unknown'}</p>
+                  <p className="text-xs text-ink-muted">{r.customerName} · {r.quantity} unit{r.quantity > 1 ? 's' : ''}</p>
                 </div>
                 <ReservationBadge status={r.status} />
               </li>
@@ -256,13 +256,13 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
 
         <SectionCard title="Low-stock alerts" description={`Products at or below ${settings.lowStockThreshold} units.`} bodyClassName="p-0">
           {lowStock.length === 0 ? (
-            <p className="px-5 py-8 text-sm text-neutral-400 text-center">All good — nothing running low.</p>
+            <p className="px-5 py-8 text-sm text-ink-muted text-center">All good — nothing running low.</p>
           ) : (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="divide-y divide-edge">
               {lowStock.map((p) => (
                 <li key={p.id} className="px-5 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{p.name}</p>
+                    <p className="text-sm font-medium text-ink truncate">{p.name}</p>
                     <p className="type-caption font-mono">{p.code}</p>
                   </div>
                   <Badge tone="amber"><AlertTriangle size={12} /> {p.quantity} left</Badge>
@@ -273,17 +273,17 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         </SectionCard>
 
         <SectionCard title="Pending delivery updates" description="Deliveries that need attention." bodyClassName="p-0">
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-edge">
             {pendingDeliveries.map((d) => (
               <li key={d.id} className="px-5 py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">{d.customerAddress.split(',')[0]}</p>
-                  <p className="text-xs text-neutral-500">{d.customerPhone}</p>
+                  <p className="text-sm font-medium text-ink truncate">{d.customerAddress.split(',')[0]}</p>
+                  <p className="text-xs text-ink-muted">{d.customerPhone}</p>
                 </div>
                 <DeliveryStatusBadge status={d.status} />
               </li>
             ))}
-            {pendingDeliveries.length === 0 && <li className="px-5 py-8 text-sm text-neutral-400 text-center">No active deliveries.</li>}
+            {pendingDeliveries.length === 0 && <li className="px-5 py-8 text-sm text-ink-muted text-center">No active deliveries.</li>}
           </ul>
         </SectionCard>
       </div>

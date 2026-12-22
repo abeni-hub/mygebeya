@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Phone, MapPin, CalendarDays, Wallet, Gift, Send } from 'lucide-react';
 import { useStore, resellerEarningsOf } from '@/lib/store';
 import { PageHeader, SectionCard, StatCard, StatGrid } from '@/components/ui';
 import { Badge } from '@/components/Badges';
 import { ConfirmDeleteDialog } from '@/components/Dialog';
+import { ThemeSwitch } from '@/components/ThemeSwitch';
+import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 import { formatTelegramHandle } from '@/lib/api';
 import { formatDate, formatETB, initials } from '@/lib/format';
 
@@ -27,39 +29,48 @@ export default function ProfilePage() {
   const tg = currentUser?.telegram;
 
   return (
-    <div>
-      <PageHeader title="Profile" description="Your reseller account with the shop." />
+    <div className="space-y-5">
+      <PageHeader title="Profile" description="Your reseller account, appearance, and security settings." />
 
-      <div className="card p-4 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5 mb-6">
-        <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-brand-600 text-white grid place-items-center text-xl font-bold shrink-0">{initials(me.name)}</span>
+      <div className="card p-4 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-5">
+        <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-primary text-primary-fg grid place-items-center text-xl font-bold shrink-0">{initials(me.name)}</span>
         <div className="flex-1 min-w-0">
-          <h2 className="text-lg font-bold break-words">{me.name}</h2>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-neutral-600">
-            <span className="flex items-center gap-1.5"><Phone size={14} className="text-neutral-400 shrink-0" /> {me.phone}</span>
+          <h2 className="text-lg font-bold text-ink break-words">{me.name}</h2>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-ink-secondary">
+            <span className="flex items-center gap-1.5"><Phone size={14} className="text-ink-muted shrink-0" /> {me.phone}</span>
             {me.telegramUsername && (
-              <span className="flex items-center gap-1.5"><Send size={14} className="text-neutral-400 shrink-0" /> {formatTelegramHandle(me.telegramUsername)}</span>
+              <span className="flex items-center gap-1.5"><Send size={14} className="text-ink-muted shrink-0" /> {formatTelegramHandle(me.telegramUsername)}</span>
             )}
-            {me.town && <span className="flex items-center gap-1.5"><MapPin size={14} className="text-neutral-400 shrink-0" /> {me.town}</span>}
-            <span className="flex items-center gap-1.5"><CalendarDays size={14} className="text-neutral-400 shrink-0" /> Joined {formatDate(me.joinedAt)}</span>
+            {me.town && <span className="flex items-center gap-1.5"><MapPin size={14} className="text-ink-muted shrink-0" /> {me.town}</span>}
+            <span className="flex items-center gap-1.5"><CalendarDays size={14} className="text-ink-muted shrink-0" /> Joined {formatDate(me.joinedAt)}</span>
           </div>
         </div>
         {me.status === 'active' ? <Badge tone="green">Active reseller</Badge> : <Badge tone="amber">Pending / Inactive</Badge>}
       </div>
 
-      <StatGrid>
+      <StatGrid className="mb-0">
         <StatCard label="Completed sales" value={mySales.length} />
         <StatCard label="Total earnings" value={formatETB(earnings)} tone="good" />
         <StatCard label="Current points" value={points} tone="good" />
         <StatCard label="Settlement day" value={settings.weeklySettlementDay} />
       </StatGrid>
 
+      <SectionCard
+        title="Appearance"
+        description="Choose Light, Dark, or match your device and Telegram theme."
+      >
+        <div className="max-w-sm">
+          <ThemeSwitch />
+        </div>
+      </SectionCard>
+
       <div className="grid lg:grid-cols-2 gap-5">
         <SectionCard title="How it works" description="Program terms from your shop.">
-          <ul className="space-y-3 text-sm text-neutral-600">
-            <li className="flex gap-2.5"><Wallet size={17} className="text-brand-600 shrink-0 mt-0.5" /> Buy at the shop's wholesale price, sell at your own price — the margin is yours.</li>
-            <li className="flex gap-2.5"><Gift size={17} className="text-brand-600 shrink-0 mt-0.5" /> Earn reward points on completed sales (rule: 1 point per {settings.pointsPerBirr} ETB).</li>
-            <li className="flex gap-2.5"><CalendarDays size={17} className="text-brand-600 shrink-0 mt-0.5" /> Weekly settlements are approved by the owner and paid every {settings.weeklySettlementDay}.</li>
-            <li className="flex gap-2.5"><Phone size={17} className="text-brand-600 shrink-0 mt-0.5" /> For questions, contact the shop at {settings.phone}.</li>
+          <ul className="space-y-3 text-sm text-ink-secondary">
+            <li className="flex gap-2.5"><Wallet size={17} className="text-accent shrink-0 mt-0.5" /> Buy at the shop's wholesale price, sell at your own price — the margin is yours.</li>
+            <li className="flex gap-2.5"><Gift size={17} className="text-accent shrink-0 mt-0.5" /> Earn reward points on completed sales (rule: 1 point per {settings.pointsPerBirr} ETB).</li>
+            <li className="flex gap-2.5"><CalendarDays size={17} className="text-accent shrink-0 mt-0.5" /> Weekly settlements are approved by the owner and paid every {settings.weeklySettlementDay}.</li>
+            <li className="flex gap-2.5"><Phone size={17} className="text-accent shrink-0 mt-0.5" /> For questions, contact the shop at {settings.phone}.</li>
           </ul>
         </SectionCard>
 
@@ -67,17 +78,17 @@ export default function ProfilePage() {
           {tg?.linked ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm text-neutral-700 flex items-center gap-2 min-w-0">
-                  <Send size={15} className="text-brand-600 shrink-0" />
+                <span className="text-sm text-ink flex items-center gap-2 min-w-0">
+                  <Send size={15} className="text-accent shrink-0" />
                   <span className="truncate">{tg.username ? `@${tg.username}` : 'Telegram account linked'}</span>
                 </span>
                 <Badge tone="green">Linked</Badge>
               </div>
-              <label className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 px-3.5 py-3 text-sm cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-surface-muted px-3.5 py-3 text-sm text-ink cursor-pointer">
                 <span>Receive Telegram bot notifications</span>
                 <input
                   type="checkbox"
-                  className="accent-brand-600 w-4 h-4 shrink-0"
+                  className="accent-primary w-4 h-4 shrink-0"
                   checked={tg.notifications_enabled}
                   onChange={(e) => void toggleTelegramNotifications(e.target.checked)}
                 />
@@ -87,12 +98,14 @@ export default function ProfilePage() {
               </button>
             </div>
           ) : (
-            <p className="text-sm text-neutral-500">
+            <p className="text-sm text-ink-muted">
               Not linked yet. Open this app inside Telegram using your shop bot and sign in once to link automatically.
             </p>
           )}
         </SectionCard>
       </div>
+
+      <ChangePasswordCard />
 
       <ConfirmDeleteDialog
         open={unlinkOpen}

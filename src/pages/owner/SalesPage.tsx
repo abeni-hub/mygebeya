@@ -121,7 +121,7 @@ export default function SalesPage() {
       ) : (
         <SectionCard title={`${filtered.length} sales`} bodyClassName="p-0">
           {/* Mobile cards */}
-          <div className="md:hidden divide-y divide-neutral-100">
+          <div className="md:hidden divide-y divide-edge">
             {filtered.map((s) => {
               const product = products.find((p) => p.id === s.productId);
               const reseller = resellers.find((r) => r.id === s.resellerId);
@@ -129,17 +129,17 @@ export default function SalesPage() {
                 <ResponsiveDataCard key={s.id}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <button className="font-semibold text-sm text-left hover:text-brand-700 break-words" onClick={() => setDetail(s)}>
+                      <button className="font-semibold text-sm text-ink text-left hover:text-accent break-words" onClick={() => setDetail(s)}>
                         {product?.name ?? '—'} ×{s.quantity}
                       </button>
-                      <p className="text-xs text-neutral-500 mt-0.5 truncate">{reseller?.name ?? '—'} · {s.customerName}</p>
+                      <p className="text-xs text-ink-muted mt-0.5 truncate">{reseller?.name ?? '—'} · {s.customerName}</p>
                       <p className="type-caption mt-0.5">{relativeTime(s.createdAt)}</p>
                     </div>
                     <DeliveryStatusBadge status={s.deliveryStatus} />
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-sm text-neutral-900">{formatETB(s.unitPrice * s.quantity)}</span>
-                    <span className="text-neutral-500">Earns {formatETB(resellerEarningsOf(s))}</span>
+                    <span className="font-semibold text-sm text-ink">{formatETB(s.unitPrice * s.quantity)}</span>
+                    <span className="text-ink-muted">Earns {formatETB(resellerEarningsOf(s))}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <button className="btn-secondary btn-action" onClick={() => setDetail(s)}>Details</button>
@@ -166,7 +166,7 @@ export default function SalesPage() {
           <div className="hidden md:block">
             <ResponsiveTable>
               <table className="w-full min-w-[860px]">
-                <thead className="bg-neutral-50">
+                <thead>
                   <tr>
                     <th className="table-th">Sale</th>
                     <th className="table-th">Product</th>
@@ -183,12 +183,12 @@ export default function SalesPage() {
                     const product = products.find((p) => p.id === s.productId);
                     const reseller = resellers.find((r) => r.id === s.resellerId);
                     return (
-                      <tr key={s.id} className="hover:bg-neutral-50/60">
+                      <tr key={s.id} className="hover:bg-surface-muted/60">
                         <td className="table-td">
-                          <button className="font-medium hover:text-brand-700 text-left" onClick={() => setDetail(s)}>{s.id}</button>
-                          <p className="text-xs text-neutral-400">{relativeTime(s.createdAt)}</p>
+                          <button className="font-medium hover:text-accent text-left" onClick={() => setDetail(s)}>{s.id}</button>
+                          <p className="text-xs text-ink-muted">{relativeTime(s.createdAt)}</p>
                         </td>
-                        <td className="table-td">{product?.name ?? '—'}<p className="text-xs text-neutral-400">×{s.quantity}</p></td>
+                        <td className="table-td">{product?.name ?? '—'}<p className="text-xs text-ink-muted">×{s.quantity}</p></td>
                         <td className="table-td">{reseller?.name ?? '—'}</td>
                         <td className="table-td">{s.customerName}</td>
                         <td className="table-td font-semibold">{formatETB(s.unitPrice * s.quantity)}</td>
@@ -239,10 +239,10 @@ export default function SalesPage() {
                 </>
               )}
             </div>
-            <div className="rounded-lg bg-brand-50 border border-brand-100 p-3">
-              <p className="text-xs text-brand-800 font-medium">Reseller earnings from this sale</p>
-              <p className="text-lg font-bold text-brand-900">{formatETB(resellerEarningsOf(detail))}</p>
-              <p className="text-xs text-neutral-500">Owner receives {formatETB(ownerDueOf(detail))} wholesale payment.</p>
+            <div className="rounded-lg bg-accent-soft border border-accent-border p-3">
+              <p className="text-xs text-accent font-medium">Reseller earnings from this sale</p>
+              <p className="text-lg font-bold text-ink">{formatETB(resellerEarningsOf(detail))}</p>
+              <p className="text-xs text-ink-secondary">Owner receives {formatETB(ownerDueOf(detail))} wholesale payment.</p>
             </div>
           </div>
         )}
@@ -254,8 +254,8 @@ export default function SalesPage() {
 function Info({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <p className="text-xs text-neutral-400">{label}</p>
-      <p className="font-medium capitalize break-words">{value || '—'}</p>
+      <p className="text-xs text-ink-muted">{label}</p>
+      <p className="font-medium text-ink capitalize break-words">{value || '—'}</p>
     </div>
   );
 }

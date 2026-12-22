@@ -82,28 +82,28 @@ export function ImageUploadGallery({
               <div
                 key={p.id}
                 className={cn(
-                  'rounded-xl border overflow-hidden bg-white flex flex-col min-w-0',
-                  isMain ? 'border-brand-500 ring-1 ring-brand-500/40' : 'border-neutral-200',
+                  'rounded-xl border overflow-hidden bg-surface flex flex-col min-w-0',
+                  isMain ? 'border-accent ring-1 ring-accent' : 'border-edge',
                 )}
               >
-                <div className="relative aspect-square bg-neutral-100">
+                <div className="relative aspect-square bg-surface-muted">
                   <img src={p.thumbnailUrl || p.url} alt={p.alt} className="w-full h-full object-cover" loading="lazy" decoding="async" />
                   <button
                     type="button"
-                    className="absolute top-1.5 right-1.5 bg-white/95 rounded-full p-1 text-neutral-700 hover:text-red-600 shadow"
+                    className="absolute top-1.5 right-1.5 bg-surface-raised/95 border border-edge rounded-full p-1 text-ink-secondary hover:text-danger shadow-card"
                     onClick={() => remove(p.id)}
                     aria-label={`Remove photo ${p.alt}`}
                   >
                     <X size={13} />
                   </button>
                   {isMain ? (
-                    <span className="absolute bottom-1.5 left-1.5 rounded-md bg-brand-600 text-white text-[10px] font-semibold px-1.5 py-0.5 flex items-center gap-1">
+                    <span className="absolute bottom-1.5 left-1.5 rounded-md bg-primary text-primary-fg text-[10px] font-semibold px-1.5 py-0.5 flex items-center gap-1">
                       <Star size={10} fill="currentColor" /> Cover
                     </span>
                   ) : (
                     <button
                       type="button"
-                      className="absolute bottom-1.5 left-1.5 rounded-md bg-white/95 border border-neutral-200 text-neutral-700 hover:text-brand-700 text-[10px] font-medium px-1.5 py-0.5 shadow-sm"
+                      className="absolute bottom-1.5 left-1.5 rounded-md bg-surface-raised/95 border border-edge text-ink hover:text-accent text-[10px] font-medium px-1.5 py-0.5 shadow-card"
                       onClick={() => setMain(p.id)}
                     >
                       Set cover
@@ -113,7 +113,7 @@ export function ImageUploadGallery({
 
                 {showAnglePicker && (
                   <select
-                    className="w-full text-xs border-0 border-t border-neutral-100 py-1.5 px-2 bg-white focus:ring-0"
+                    className="w-full text-xs border-0 border-t border-edge py-1.5 px-2 bg-surface text-ink focus:ring-0"
                     value={p.angle || 'Front'}
                     onChange={(e) => setAngle(p.id, e.target.value as PhotoAngle)}
                     aria-label={`Angle for ${p.alt}`}
@@ -124,22 +124,22 @@ export function ImageUploadGallery({
                   </select>
                 )}
 
-                <div className="flex items-center justify-between border-t border-neutral-100 px-1.5 py-1 bg-neutral-50/70">
+                <div className="flex items-center justify-between border-t border-edge px-1.5 py-1 bg-surface-muted">
                   <button
                     type="button"
                     disabled={index === 0}
                     onClick={() => move(index, -1)}
-                    className="p-1 rounded hover:bg-neutral-200/70 disabled:opacity-30 text-neutral-600"
+                    className="p-1 rounded hover:bg-surface disabled:opacity-30 text-ink-secondary"
                     aria-label={`Move photo ${index + 1} left`}
                   >
                     <ChevronLeft size={14} />
                   </button>
-                  <span className="text-[11px] text-neutral-400 tabular-nums">#{index + 1}</span>
+                  <span className="text-[11px] text-ink-muted tabular-nums">#{index + 1}</span>
                   <button
                     type="button"
                     disabled={index === photos.length - 1}
                     onClick={() => move(index, 1)}
-                    className="p-1 rounded hover:bg-neutral-200/70 disabled:opacity-30 text-neutral-600"
+                    className="p-1 rounded hover:bg-surface disabled:opacity-30 text-ink-secondary"
                     aria-label={`Move photo ${index + 1} right`}
                   >
                     <ChevronRight size={14} />
@@ -151,7 +151,7 @@ export function ImageUploadGallery({
         </div>
       )}
 
-      <div className="rounded-lg border border-dashed border-neutral-300 p-3 space-y-3 bg-neutral-50/50">
+      <div className="rounded-lg border border-dashed border-edge-strong p-3 space-y-3 bg-surface-muted">
         <label className={cn(uploadVariant === 'primary' ? 'btn-primary' : 'btn-secondary', 'btn-sm w-fit cursor-pointer')}>
           <Upload size={14} /> {uploadLabel}
           <input
@@ -167,7 +167,7 @@ export function ImageUploadGallery({
         </label>
         {samplePhotos && samplePhotos.length > 0 && (
           <details>
-            <summary className="text-xs text-neutral-500 cursor-pointer select-none">
+            <summary className="text-xs text-ink-muted cursor-pointer select-none">
               Or pick a sample catalog photo
             </summary>
             <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 mt-2">
@@ -178,8 +178,8 @@ export function ImageUploadGallery({
                   className={cn(
                     'aspect-square rounded-md overflow-hidden border transition',
                     photos.some((p) => p.url === s.url)
-                      ? 'border-brand-600 ring-2 ring-brand-500 opacity-60'
-                      : 'border-neutral-200 hover:ring-2 hover:ring-brand-500',
+                      ? 'border-accent ring-2 ring-accent opacity-60'
+                      : 'border-edge hover:ring-2 hover:ring-accent',
                   )}
                   onClick={() => addSample(s.url, s.alt)}
                   aria-label={`Add photo ${s.alt}`}

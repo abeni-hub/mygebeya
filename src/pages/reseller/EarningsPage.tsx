@@ -61,14 +61,14 @@ export default function EarningsPage() {
           {weeks.length === 0 ? (
             <EmptyState icon={<Wallet size={28} />} title="No earnings yet" />
           ) : (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="divide-y divide-edge">
               {weeks.map(([wk, v]) => (
                 <li key={wk} className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium">{wk}</p>
-                    <p className="text-xs text-neutral-400">{v.count} sale{v.count > 1 ? 's' : ''}</p>
+                    <p className="text-sm font-medium text-ink">{wk}</p>
+                    <p className="text-xs text-ink-muted">{v.count} sale{v.count > 1 ? 's' : ''}</p>
                   </div>
-                  <span className="font-bold text-emerald-700 shrink-0">{formatETB(v.earnings)}</span>
+                  <span className="font-bold text-success shrink-0">{formatETB(v.earnings)}</span>
                 </li>
               ))}
             </ul>
@@ -79,15 +79,15 @@ export default function EarningsPage() {
           {myAdjustments.length === 0 ? (
             <EmptyState icon={<Wallet size={28} />} title="No adjustments" />
           ) : (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="divide-y divide-edge">
               {myAdjustments.map((a) => (
                 <li key={a.id} className="px-4 sm:px-5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium break-words">{a.label}</p>
-                    <p className="text-xs text-neutral-400">{a.weekKey} · {a.type}</p>
+                    <p className="text-sm font-medium text-ink break-words">{a.label}</p>
+                    <p className="text-xs text-ink-muted">{a.weekKey} · {a.type}</p>
                   </div>
                   <div className="text-right shrink-0 ml-auto">
-                    <p className={`text-sm font-bold ${a.type === 'bonus' ? 'text-emerald-700' : 'text-red-600'}`}>
+                    <p className={`text-sm font-bold ${a.type === 'bonus' ? 'text-success' : 'text-danger'}`}>
                       {a.type === 'bonus' ? '+' : '-'}{formatETB(a.amount)}
                     </p>
                     <Badge tone={a.status === 'approved' ? 'green' : a.status === 'pending' ? 'amber' : 'red'}>{a.status}</Badge>
@@ -104,14 +104,14 @@ export default function EarningsPage() {
           const payments = mySettlements.flatMap((s) => s.payments.filter((p) => p.resellerId === currentResellerId).map((p) => ({ ...p, week: s.weekKey })));
           if (payments.length === 0) return <EmptyState icon={<Wallet size={28} />} title="No payments yet" description="Payments appear after the owner settles your week." />;
           return (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="divide-y divide-edge">
               {payments.map((p) => (
                 <li key={p.id} className="px-4 sm:px-5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium">{p.week} · {p.kind} payment</p>
-                    <p className="text-xs text-neutral-400 break-words">{formatDate(p.paidAt)}{p.note ? ` · ${p.note}` : ''}</p>
+                    <p className="text-sm font-medium text-ink">{p.week} · {p.kind} payment</p>
+                    <p className="text-xs text-ink-muted break-words">{formatDate(p.paidAt)}{p.note ? ` · ${p.note}` : ''}</p>
                   </div>
-                  <span className="font-bold text-emerald-700 shrink-0 ml-auto">{formatETB(p.amount)}</span>
+                  <span className="font-bold text-success shrink-0 ml-auto">{formatETB(p.amount)}</span>
                 </li>
               ))}
             </ul>

@@ -6,6 +6,7 @@ import { Badge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { formatETB, formatDate, initials, weekKeyOf } from '@/lib/format';
 import { formatTelegramHandle } from '@/lib/api';
+import { PasswordInput } from '@/components/PasswordInput';
 import type { Reseller } from '@/types';
 
 function ResellerDialog({
@@ -84,10 +85,15 @@ function ResellerDialog({
         </Field>
         {isNew && (
           <Field label="Initial password (optional)" hint="Minimum 8 characters; defaults to ResellerPass123! if left blank.">
-            <input className="input" type="password" value={form.password} onChange={(e) => set('password', e.target.value)} placeholder="At least 8 characters" />
+            <PasswordInput
+              value={form.password}
+              onChange={(val) => set('password', val)}
+              placeholder="At least 8 characters"
+              autoComplete="new-password"
+            />
           </Field>
         )}
-        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+        {error && <p className="alert-error" role="alert">{error}</p>}
       </div>
     </Dialog>
   );
@@ -128,12 +134,12 @@ function ResellerDetailDialog({
     >
       <div className="space-y-5">
         <div className="flex items-center gap-4 min-w-0">
-          <span className="w-14 h-14 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-lg font-bold shrink-0">{initials(reseller.name)}</span>
+          <span className="w-14 h-14 rounded-full bg-accent-soft text-accent grid place-items-center text-lg font-bold shrink-0">{initials(reseller.name)}</span>
           <div className="text-sm min-w-0">
-            <p className="flex flex-wrap items-center gap-1.5 text-neutral-600 break-words">
+            <p className="flex flex-wrap items-center gap-1.5 text-ink-secondary break-words">
               <Phone size={13} className="shrink-0" /> {reseller.phone}
               {reseller.telegramUsername && (
-                <span className="text-xs text-neutral-500">· {formatTelegramHandle(reseller.telegramUsername)}</span>
+                <span className="text-xs text-ink-muted">· {formatTelegramHandle(reseller.telegramUsername)}</span>
               )}
             </p>
             <div className="mt-1.5">
@@ -142,29 +148,29 @@ function ResellerDetailDialog({
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-            <p className="text-xs text-neutral-500">Completed sales</p>
-            <p className="font-bold">{rs.length} <span className="text-xs font-normal text-neutral-400">({units} units)</span></p>
+          <div className="rounded-lg bg-surface-muted border border-edge p-3">
+            <p className="text-xs text-ink-muted">Completed sales</p>
+            <p className="font-bold text-ink">{rs.length} <span className="text-xs font-normal text-ink-muted">({units} units)</span></p>
           </div>
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-            <p className="text-xs text-neutral-500">Total revenue</p>
-            <p className="font-bold">{formatETB(totalSales)}</p>
+          <div className="rounded-lg bg-surface-muted border border-edge p-3">
+            <p className="text-xs text-ink-muted">Total revenue</p>
+            <p className="font-bold text-ink">{formatETB(totalSales)}</p>
           </div>
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-            <p className="text-xs text-neutral-500">Points balance</p>
-            <p className="font-bold">{points} pts</p>
+          <div className="rounded-lg bg-surface-muted border border-edge p-3">
+            <p className="text-xs text-ink-muted">Points balance</p>
+            <p className="font-bold text-ink">{points} pts</p>
           </div>
         </div>
         <div>
-          <p className="text-xs font-medium text-neutral-500 mb-1.5">Recent sales</p>
+          <p className="text-xs font-medium text-ink-muted mb-1.5">Recent sales</p>
           {recent.length === 0 ? (
-            <p className="text-sm text-neutral-400">No completed sales yet.</p>
+            <p className="text-sm text-ink-muted">No completed sales yet.</p>
           ) : (
-            <ul className="divide-y divide-neutral-100 rounded-lg border border-neutral-100">
+            <ul className="divide-y divide-edge rounded-lg border border-edge">
               {recent.map((s) => (
                 <li key={s.id} className="px-3.5 py-2.5 flex items-center justify-between text-sm">
-                  <span className="text-neutral-600">{formatDate(s.createdAt)}</span>
-                  <span className="font-semibold">{formatETB(s.unitPrice * s.quantity)}</span>
+                  <span className="text-ink-secondary">{formatDate(s.createdAt)}</span>
+                  <span className="font-semibold text-ink">{formatETB(s.unitPrice * s.quantity)}</span>
                 </li>
               ))}
             </ul>
@@ -248,15 +254,15 @@ export default function ResellersPage() {
         <div className="card"><EmptyState icon={<Users size={28} />} title="No resellers found" /></div>
       ) : (
         <SectionCard title={`${filtered.length} resellers`} bodyClassName="p-0">
-          <div className="md:hidden divide-y divide-neutral-100">
+          <div className="md:hidden divide-y divide-edge">
             {filtered.map((r) => (
               <ResponsiveDataCard key={r.id}>
                 <div className="flex items-start gap-3">
-                  <span className="w-10 h-10 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-xs font-bold shrink-0">
+                  <span className="w-10 h-10 rounded-full bg-accent-soft text-accent grid place-items-center text-xs font-bold shrink-0">
                     {initials(r.name)}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <button className="font-medium text-sm text-left hover:text-brand-700 truncate max-w-full" onClick={() => setDetail(r)}>
+                    <button className="font-medium text-sm text-ink text-left hover:text-accent truncate max-w-full" onClick={() => setDetail(r)}>
                       {r.name}
                     </button>
                     <p className="type-caption truncate">
@@ -308,7 +314,7 @@ export default function ResellersPage() {
           <div className="hidden md:block">
             <ResponsiveTable>
               <table className="w-full min-w-[820px]">
-                <thead className="bg-neutral-50">
+                <thead>
                   <tr>
                     <th className="table-th">Reseller</th>
                     <th className="table-th">Contact</th>
@@ -322,10 +328,10 @@ export default function ResellersPage() {
                 </thead>
                 <tbody>
                   {filtered.map((r) => (
-                    <tr key={r.id} className="hover:bg-neutral-50/60">
+                    <tr key={r.id} className="hover:bg-surface-muted/60">
                       <td className="table-td">
                         <button className="flex items-center gap-3 text-left" onClick={() => setDetail(r)}>
-                          <span className="w-9 h-9 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-xs font-bold">{initials(r.name)}</span>
+                          <span className="w-9 h-9 rounded-full bg-accent-soft text-accent grid place-items-center text-xs font-bold">{initials(r.name)}</span>
                           <div>
                             <p className="font-medium">{r.name}</p>
                             <p className="type-caption">{r.town}</p>

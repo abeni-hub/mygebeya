@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Bike, CheckCircle2, ChevronLeft, ChevronRight, Store } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { Dialog, Field } from '@/components/Dialog';
-import { AvailabilityBadge, Badge } from '@/components/Badges';
+import { AvailabilityBadge } from '@/components/Badges';
 import { PageHeader, SearchInput, Select } from '@/components/ui';
 import { cn, formatETB } from '@/lib/format';
 import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
@@ -50,21 +50,21 @@ function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
         {list.map((p) => {
           const thumbUrl = cardThumbUrl(p);
           return (
-            <button key={p.id} className="card p-3 flex items-center gap-3 text-left hover:shadow-pop hover:border-brand-300 transition min-w-0" onClick={() => onPick(p)}>
+            <button key={p.id} className="card p-3 flex items-center gap-3 text-left hover:border-accent-border transition-colors min-w-0" onClick={() => onPick(p)}>
               {thumbUrl ? (
-                <img src={thumbUrl} alt={p.name} className="w-14 h-14 rounded-lg object-cover border border-neutral-200 shrink-0" loading="lazy" decoding="async" />
+                <img src={thumbUrl} alt={p.name} className="w-14 h-14 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />
               ) : (
-                <div className="w-14 h-14 rounded-lg bg-neutral-100 shrink-0" />
+                <div className="w-14 h-14 rounded-lg bg-surface-muted shrink-0" />
               )}
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold truncate">{productTitle(p)}</p>
-                <p className="text-[11px] text-neutral-500 font-mono">{p.code}</p>
+                <p className="text-sm font-semibold text-ink truncate">{productTitle(p)}</p>
+                <p className="text-[11px] text-ink-muted font-mono">{p.code}</p>
                 <p className="type-caption">Wholesale {formatETB(p.wholesalePrice)} · {p.points} pts</p>
               </div>
             </button>
           );
         })}
-        {list.length === 0 && <p className="text-sm text-neutral-400 col-span-full py-8 text-center">No available products match.</p>}
+        {list.length === 0 && <p className="text-sm text-ink-muted col-span-full py-8 text-center">No available products match.</p>}
       </div>
     </div>
   );
@@ -143,8 +143,8 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
       <ol className="grid grid-cols-4 gap-1.5 mb-5">
         {STEPS.map((label, i) => (
           <li key={label} className="min-w-0">
-            <div className={cn('h-1.5 rounded-full transition-colors', i <= step ? 'bg-brand-600' : 'bg-neutral-200')} />
-            <p className={cn('text-[10px] sm:text-[11px] mt-1.5 font-medium leading-tight truncate', i === step ? 'text-brand-800' : 'text-neutral-400')} title={label}>
+            <div className={cn('h-1.5 rounded-full transition-colors', i <= step ? 'bg-primary' : 'bg-surface-muted')} />
+            <p className={cn('text-[10px] sm:text-[11px] mt-1.5 font-medium leading-tight truncate', i === step ? 'text-accent' : 'text-ink-muted')} title={label}>
               {i + 1}. {label}
             </p>
           </li>
@@ -156,8 +156,8 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
           <div className="card p-3 flex flex-wrap sm:flex-nowrap items-center gap-3">
             {cardThumbUrl(product) && <img src={cardThumbUrl(product)!} alt={product.name} className="w-14 h-14 rounded-lg object-cover shrink-0" loading="lazy" decoding="async" />}
             <div className="flex-1 min-w-0">
-              <p className="font-semibold text-sm truncate">{productTitle(product)}</p>
-              <p className="text-[11px] text-neutral-500 font-mono">{product.code}</p>
+              <p className="font-semibold text-ink text-sm truncate">{productTitle(product)}</p>
+              <p className="text-[11px] text-ink-muted font-mono">{product.code}</p>
               <p className="type-caption">Your cost: {formatETB(product.wholesalePrice)} per unit</p>
             </div>
             <div className="shrink-0"><AvailabilityBadge status={product.status} /></div>
@@ -184,10 +184,10 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
               </select>
             </Field>
           )}
-          <div className="rounded-lg bg-brand-50 border border-brand-100 p-3.5 text-sm">
-            <div className="flex justify-between text-brand-900"><span>Selling total</span><span className="font-semibold">{formatETB(total)}</span></div>
-            <div className="flex justify-between text-neutral-600"><span>Your cost</span><span>{formatETB(product.wholesalePrice * quantity)}</span></div>
-            <div className="flex justify-between mt-1 pt-1 border-t border-brand-200 text-brand-900 font-bold"><span>Estimated earnings</span><span>{formatETB(earnings)}</span></div>
+          <div className="rounded-lg bg-accent-soft border border-accent-border p-3.5 text-sm">
+            <div className="flex justify-between text-ink"><span>Selling total</span><span className="font-semibold">{formatETB(total)}</span></div>
+            <div className="flex justify-between text-ink-secondary"><span>Your cost</span><span>{formatETB(product.wholesalePrice * quantity)}</span></div>
+            <div className="flex justify-between mt-1 pt-1 border-t border-accent-border text-accent font-bold"><span>Estimated earnings</span><span>{formatETB(earnings)}</span></div>
           </div>
         </div>
       )}
@@ -196,20 +196,20 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
         <div className="space-y-4">
           <div className="grid sm:grid-cols-2 gap-3">
             <button
-              className={cn('card p-4 text-left transition', method === 'pickup' && 'border-brand-500 ring-2 ring-brand-500/20')}
+              className={cn('card p-4 text-left transition', method === 'pickup' && 'border-accent ring-1 ring-accent')}
               onClick={() => setMethod('pickup')}
             >
-              <Store size={20} className="text-brand-700" />
-              <p className="font-semibold mt-2 text-sm">Customer pickup</p>
-              <p className="text-xs text-neutral-500 mt-0.5">Customer collects from you or the shop.</p>
+              <Store size={20} className="text-accent" />
+              <p className="font-semibold text-ink mt-2 text-sm">Customer pickup</p>
+              <p className="text-xs text-ink-muted mt-0.5">Customer collects from you or the shop.</p>
             </button>
             <button
-              className={cn('card p-4 text-left transition', method === 'delivery' && 'border-brand-500 ring-2 ring-brand-500/20')}
+              className={cn('card p-4 text-left transition', method === 'delivery' && 'border-accent ring-1 ring-accent')}
               onClick={() => setMethod('delivery')}
             >
-              <Bike size={20} className="text-brand-700" />
-              <p className="font-semibold mt-2 text-sm">Delivery</p>
-              <p className="text-xs text-neutral-500 mt-0.5">Send the product to the customer.</p>
+              <Bike size={20} className="text-accent" />
+              <p className="font-semibold text-ink mt-2 text-sm">Delivery</p>
+              <p className="text-xs text-ink-muted mt-0.5">Send the product to the customer.</p>
             </button>
           </div>
 
@@ -246,7 +246,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
                 <Select value={zoneId} onChange={setZoneId} options={zones.map((z) => ({ value: z.id, label: `${z.name} — ${z.estimatedFee} ETB (estimated)` }))} />
               </Field>
               {feePayer === 'reseller' && fee > 0 && (
-                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                <p className="alert-warning">
                   The {formatETB(fee)} fee will be deducted from your earnings on this sale.
                 </p>
               )}
@@ -257,7 +257,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
 
       {step === 2 && (
         <div className="space-y-4">
-          <p className="text-sm text-neutral-500">For a quick product inquiry you can skip the details and continue.</p>
+          <p className="text-sm text-ink-muted">For a quick product inquiry you can skip the details and continue.</p>
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Customer name (optional)">
               <input className="input" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="e.g. Abebe Kebede" />
@@ -295,22 +295,22 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             )}
             {customerName && <Row label="Customer" value={`${customerName}${customerPhone ? ` · ${customerPhone}` : ''}`} />}
           </div>
-          <div className="rounded-xl bg-brand-600 text-white p-4 flex items-center justify-between">
+          <div className="rounded-xl bg-primary text-primary-fg p-4 flex items-center justify-between gap-2">
             <div>
-              <p className="text-xs text-brand-100">You earn from this sale</p>
+              <p className="text-xs text-primary-fg">You earn from this sale</p>
               <p className="text-2xl font-bold">{formatETB(earnings)}</p>
             </div>
-            <Badge tone="dark" className="!bg-white/15 !border-white/20">
+            <span className="inline-flex items-center gap-1 rounded-full border border-primary-fg/30 px-2.5 py-0.5 text-xs font-medium text-primary-fg shrink-0">
               <CheckCircle2 size={12} /> +{product.points * quantity} points
-            </Badge>
+            </span>
           </div>
-          {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+          {error && <p className="alert-error" role="alert">{error}</p>}
         </div>
       )}
 
-      {error && step < 3 && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-4">{error}</p>}
+      {error && step < 3 && <p className="alert-error mt-4" role="alert">{error}</p>}
 
-      <div className="flex justify-between mt-6 pt-4 border-t border-neutral-100">
+      <div className="flex justify-between mt-6 pt-4 border-t border-edge">
         <button className="btn-secondary" onClick={() => (step === 0 ? onDone() : setStep((s) => s - 1))}>
           <ChevronLeft size={16} /> {step === 0 ? 'Cancel' : 'Back'}
         </button>
@@ -327,8 +327,8 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
 function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5">
-      <span className="text-neutral-500 shrink-0">{label}</span>
-      <span className={cn('text-right font-medium break-words min-w-0', strong && 'font-bold')}>{value}</span>
+      <span className="text-ink-muted shrink-0">{label}</span>
+      <span className={cn('text-right font-medium text-ink break-words min-w-0', strong && 'font-bold')}>{value}</span>
     </div>
   );
 }

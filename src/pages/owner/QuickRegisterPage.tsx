@@ -79,25 +79,25 @@ export default function QuickRegisterPage() {
     return (
       <div className="max-w-xl mx-auto">
         <div className="card p-6 sm:p-8 text-center animate-fade-up">
-          <div className="w-14 h-14 rounded-full bg-brand-50 text-brand-700 grid place-items-center mx-auto">
+          <div className="w-14 h-14 rounded-full bg-accent-soft text-accent grid place-items-center mx-auto">
             <CheckCircle2 size={28} />
           </div>
-          <h2 className="mt-4 text-xl font-display font-bold">Product registered</h2>
-          <p className="text-sm text-neutral-600 mt-1 break-words">
+          <h2 className="mt-4 text-xl font-display font-bold text-ink">Product registered</h2>
+          <p className="text-sm text-ink-secondary mt-1 break-words">
             {saved.name} · <span className="font-mono">{saved.code}</span>
           </p>
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
-            <div className="rounded-lg bg-neutral-50 border border-neutral-100 py-2.5">
-              <p className="font-semibold">{formatETB(saved.wholesalePrice)}</p>
-              <p className="text-[11px] text-neutral-400">price</p>
+            <div className="rounded-lg bg-surface-muted border border-edge py-2.5">
+              <p className="font-semibold text-ink">{formatETB(saved.wholesalePrice)}</p>
+              <p className="text-[11px] text-ink-muted">price</p>
             </div>
-            <div className="rounded-lg bg-neutral-50 border border-neutral-100 py-2.5">
-              <p className="font-semibold">{saved.quantity}</p>
-              <p className="text-[11px] text-neutral-400">units at {branch?.name ?? 'branch'}</p>
+            <div className="rounded-lg bg-surface-muted border border-edge py-2.5">
+              <p className="font-semibold text-ink">{saved.quantity}</p>
+              <p className="text-[11px] text-ink-muted">units at {branch?.name ?? 'branch'}</p>
             </div>
-            <div className="rounded-lg bg-neutral-50 border border-neutral-100 py-2.5">
-              <p className="font-semibold">{saved.photos.length}</p>
-              <p className="text-[11px] text-neutral-400">photos</p>
+            <div className="rounded-lg bg-surface-muted border border-edge py-2.5">
+              <p className="font-semibold text-ink">{saved.photos.length}</p>
+              <p className="text-[11px] text-ink-muted">photos</p>
             </div>
           </div>
           <div className="mt-6 flex flex-col sm:flex-row gap-2 justify-center">
@@ -168,19 +168,19 @@ export default function QuickRegisterPage() {
           </div>
         </SectionCard>
 
-        {error && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+        {error && <p className="alert-error" role="alert">{error}</p>}
       </div>
 
       {/* Sticky save bar — sits cleanly above mobile bottom nav and Telegram safe-area */}
-      <div className="fixed bottom-[var(--mobile-nav-height)] lg:bottom-0 inset-x-0 lg:left-64 z-20 px-4 py-3 bg-white/95 backdrop-blur border-t border-neutral-200 lg:pb-[max(0.75rem,var(--tg-safe-bottom,0px))]">
+      <div className="fixed bottom-[var(--mobile-nav-height)] lg:bottom-0 inset-x-0 lg:left-64 z-20 px-4 py-3 bg-surface/95 backdrop-blur border-t border-edge lg:pb-[max(0.75rem,var(--tg-safe-bottom,0px))]">
         <div className="max-w-xl mx-auto flex items-center gap-3">
           <div className="min-w-0 flex-1 text-sm">
             {form.name.trim() ? (
-              <p className="font-medium truncate">{form.name.trim()}</p>
+              <p className="font-medium text-ink truncate">{form.name.trim()}</p>
             ) : (
-              <p className="text-neutral-400">Name your product to save</p>
+              <p className="text-ink-muted">Name your product to save</p>
             )}
-            <p className="text-xs text-neutral-500 flex items-center gap-1">
+            <p className="text-xs text-ink-muted flex items-center gap-1">
               <Package size={12} /> {photos.length} photo{photos.length === 1 ? '' : 's'}
               {form.price > 0 ? ` · ${formatETB(form.price)}` : ''}
               {branch ? ` · ${branch.name}` : ''}

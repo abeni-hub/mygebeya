@@ -16,7 +16,7 @@ export function BranchAvailability({ product, compact }: { product: Product; com
   if (stocked.length === 0) return null;
   return (
     <div className={cn('flex flex-wrap items-center gap-1.5', compact && 'gap-1')}>
-      {!compact && <span className="text-xs text-neutral-400 flex items-center gap-1"><MapPin size={12} /> Available at:</span>}
+      {!compact && <span className="text-xs text-ink-muted flex items-center gap-1"><MapPin size={12} /> Available at:</span>}
       {stocked.map((x) => {
         const b = branches.find((br) => br.id === x.branchId);
         if (!b) return null;
@@ -35,7 +35,7 @@ export function SwipeableGallery({ product }: { product: Product }) {
   const [index, setIndex] = useState(0);
   const [touchStart, setTouchStart] = useState<number | null>(null);
   const photos = product.photos;
-  if (photos.length === 0) return <div className="aspect-square max-h-80 w-full rounded-xl bg-neutral-100" />;
+  if (photos.length === 0) return <div className="aspect-square max-h-80 w-full rounded-xl bg-surface-muted" />;
   const go = (dir: 1 | -1) => setIndex((i) => Math.min(photos.length - 1, Math.max(0, i + dir)));
   return (
     <div
@@ -48,7 +48,7 @@ export function SwipeableGallery({ product }: { product: Product }) {
         setTouchStart(null);
       }}
     >
-      <div className="overflow-hidden rounded-xl border border-neutral-200 aspect-square w-full bg-neutral-100">
+      <div className="overflow-hidden rounded-xl border border-edge aspect-square w-full bg-surface-muted">
         <div className="flex w-full h-full transition-transform duration-300 ease-out" style={{ transform: `translateX(-${index * 100}%)` }}>
           {photos.map((ph) => (
             <div key={ph.id} className="w-full h-full shrink-0 basis-full">
@@ -60,14 +60,14 @@ export function SwipeableGallery({ product }: { product: Product }) {
       {photos.length > 1 && (
         <>
           <button
-            className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/90 border border-neutral-200 p-1.5 shadow hover:bg-white"
+            className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-surface-raised/90 border border-edge text-ink p-1.5 shadow-card hover:bg-surface-raised"
             onClick={() => go(-1)}
             aria-label="Previous photo"
           >
             <ChevronLeft size={16} />
           </button>
           <button
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/90 border border-neutral-200 p-1.5 shadow hover:bg-white"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-surface-raised/90 border border-edge text-ink p-1.5 shadow-card hover:bg-surface-raised"
             onClick={() => go(1)}
             aria-label="Next photo"
           >
@@ -77,14 +77,14 @@ export function SwipeableGallery({ product }: { product: Product }) {
             {photos.map((ph, i) => (
               <button
                 key={ph.id}
-                className={cn('w-2 h-2 rounded-full transition-colors', i === index ? 'bg-brand-600' : 'bg-white/80 border border-neutral-300')}
+                className={cn('w-2 h-2 rounded-full transition-colors', i === index ? 'bg-accent' : 'bg-surface-raised/80 border border-edge-strong')}
                 onClick={() => setIndex(i)}
                 aria-label={`Go to photo ${i + 1}`}
               />
             ))}
           </div>
           {photos[index]?.angle && (
-            <span className="absolute top-2 left-2 rounded-md bg-neutral-900/70 text-white text-[11px] font-medium px-2 py-0.5">{photos[index].angle}</span>
+            <span className="absolute top-2 left-2 rounded-md bg-surface-raised/90 border border-edge text-ink text-[11px] font-medium px-2 py-0.5">{photos[index].angle}</span>
           )}
         </>
       )}
@@ -167,23 +167,23 @@ export default function FindProductsPage() {
         {detail && (
           <div className="space-y-5">
             <SwipeableGallery product={detail} />
-            <p className="text-sm text-neutral-600 leading-relaxed break-words">{detail.description}</p>
+            <p className="text-sm text-ink-secondary leading-relaxed break-words">{detail.description}</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-                <p className="text-xs text-neutral-500">Wholesale price</p>
-                <p className="font-bold text-brand-800">{formatETB(detail.wholesalePrice)}</p>
+              <div className="rounded-lg bg-surface-muted border border-edge p-3">
+                <p className="text-xs text-ink-muted">Wholesale price</p>
+                <p className="text-lg font-bold text-accent tabular-nums">{formatETB(detail.wholesalePrice)}</p>
               </div>
-              <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-                <p className="text-xs text-neutral-500">Reward points</p>
-                <p className="font-bold">{detail.points} pts / unit</p>
+              <div className="rounded-lg bg-surface-muted border border-edge p-3">
+                <p className="text-xs text-ink-muted">Reward points</p>
+                <p className="font-bold text-ink">{detail.points} pts / unit</p>
               </div>
-              <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-                <p className="text-xs text-neutral-500">Availability</p>
+              <div className="rounded-lg bg-surface-muted border border-edge p-3">
+                <p className="text-xs text-ink-muted">Availability</p>
                 <div className="mt-0.5"><AvailabilityBadge status={detail.status} /></div>
               </div>
             </div>
             <BranchAvailability product={detail} />
-            <p className="text-xs text-neutral-400">
+            <p className="text-xs text-ink-muted">
               {detail.stockMode === 'exact'
                 ? `Exact stock: ${detail.quantity} unit${detail.quantity === 1 ? '' : 's'} available across branches.`
                 : 'Exact quantity not shared by the owner — the item is available unless marked sold out.'}
@@ -218,8 +218,8 @@ export function ProductCard({
   const lastPiece = p.stockMode === 'exact' && p.quantity === 1;
   const thumbUrl = cardThumbUrl(p);
   return (
-    <div className="card overflow-hidden flex flex-col hover:shadow-pop transition-shadow group">
-      <button className="relative block aspect-square overflow-hidden bg-neutral-100 w-full" onClick={onView} aria-label={`View ${productTitle(p)}`}>
+    <div className="card overflow-hidden flex flex-col hover:border-edge-strong transition-colors group">
+      <button className="relative block aspect-square overflow-hidden bg-surface-muted w-full" onClick={onView} aria-label={`View ${productTitle(p)}`}>
         {thumbUrl && (
           <img src={thumbUrl} alt={p.name} className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" loading="lazy" decoding="async" />
         )}
@@ -230,21 +230,21 @@ export function ProductCard({
             <Badge tone="dark">{p.quantity} in stock</Badge>
           )}
         </div>
-        <span className="absolute bottom-3 right-3 rounded-full bg-white/95 border border-neutral-200 px-2.5 py-1 text-xs font-bold text-brand-800 flex items-center gap-1">
-          <Star size={12} className="text-amber-500" /> {p.points} pts
+        <span className="absolute bottom-3 right-3 rounded-full bg-surface-raised/95 border border-edge px-2.5 py-1 text-xs font-bold text-ink flex items-center gap-1 shadow-card">
+          <Star size={12} className="text-warning" /> {p.points} pts
         </span>
       </button>
       <div className="p-3 sm:p-4 flex flex-col flex-1">
-        <button className="text-left font-semibold text-sm leading-snug line-clamp-2 hover:text-brand-700" onClick={onView}>
+        <button className="text-left font-semibold text-ink text-sm leading-snug line-clamp-2 hover:text-accent" onClick={onView}>
           {productTitle(p)}
         </button>
-        <p className="text-[11px] text-neutral-500 font-mono mt-1">{p.code}</p>
-        <p className="text-xs text-neutral-600 mt-1.5 line-clamp-2 leading-relaxed flex-1">{p.description}</p>
+        <p className="text-[11px] text-ink-muted font-mono mt-1">{p.code}</p>
+        <p className="text-xs text-ink-secondary mt-1.5 line-clamp-2 leading-relaxed flex-1">{p.description}</p>
         <div className="mt-2"><BranchAvailability product={p} compact /></div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="type-caption">Wholesale</p>
-            <p className="font-bold text-brand-800">{formatETB(p.wholesalePrice)}</p>
+            <p className="text-base font-bold text-accent tabular-nums">{formatETB(p.wholesalePrice)}</p>
           </div>
           {p.stockMode === 'exact' && p.quantity !== null && p.quantity > 0 && (
             <Badge tone={p.quantity === 1 ? 'amber' : 'gray'}>{p.quantity === 1 ? 'Last piece' : `${p.quantity} units`}</Badge>
@@ -289,7 +289,7 @@ function ReservationForm({
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-neutral-500">Customer details are optional for a quick inquiry — a name is needed to hold stock.</p>
+      <p className="text-sm text-ink-muted">Customer details are optional for a quick inquiry — a name is needed to hold stock.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="label">Quantity</label>
@@ -308,8 +308,8 @@ function ReservationForm({
         <label className="label">Note (optional)</label>
         <textarea className="input min-h-[70px] py-2" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything the owner should know..." />
       </div>
-      {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
-      <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-neutral-100">
+      {error && <p className="alert-error" role="alert">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-edge">
         <button type="button" className="btn-secondary" disabled={saving} onClick={onCancel}>Cancel</button>
         <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
           {saving ? 'Sending...' : 'Send request'}

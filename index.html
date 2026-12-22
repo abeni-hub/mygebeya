@@ -6,6 +6,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Wholesale & Reseller Platform</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var uid = localStorage.getItem('mygebeya_last_user_id');
+          var raw = (uid && localStorage.getItem('mygebeya_theme_mode_' + uid)) || localStorage.getItem('mygebeya_theme_mode') || 'system';
+          var mode = raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system';
+          var wa = window.Telegram && window.Telegram.WebApp;
+          var inTg = Boolean(wa && wa.initData && wa.initData.length > 0);
+          var resolved =
+            mode === 'light' || mode === 'dark'
+              ? mode
+              : inTg
+                ? (wa.colorScheme === 'dark' ? 'dark' : 'light')
+                : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          var root = document.documentElement;
+          root.classList.toggle('dark', resolved === 'dark');
+          root.classList.toggle('light', resolved === 'light');
+          root.dataset.theme = resolved;
+          root.style.colorScheme = resolved;
+          root.style.backgroundColor = resolved === 'dark' ? '#0B1110' : '#F6F8F7';
+        } catch (e) {}
+      })();
+    </script>
     <meta name="description" content="Reseller stock, sales and rewards platform for shop owners, staff and resellers." />
     <meta property="og:image" content="https://bolt.new/static/og_default.png">
     <meta name="twitter:card" content="summary_large_image">

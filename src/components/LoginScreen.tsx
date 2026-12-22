@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { AtSign, Boxes, Lock, LogIn, MapPin, Phone, User, UserPlus } from 'lucide-react';
 import { formatTelegramHandle, getCachedLoginIdentifier, registerReseller } from '@/lib/api';
+import { PasswordInput } from '@/components/PasswordInput';
+import { ThemeSwitch } from '@/components/ThemeSwitch';
 
 export interface TelegramPrefill {
   username?: string;
@@ -115,203 +117,192 @@ export function LoginScreen({
   const hasDetectedTgUsername = Boolean(formatTelegramHandle(telegramPrefill?.username));
 
   return (
-    <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--app-bg)] p-3 sm:p-4">
-      <div className="w-full max-w-md card p-6 sm:p-8 space-y-5">
-        <div className="flex items-center gap-3">
-          <span className="w-10 h-10 rounded-xl bg-brand-600 text-white grid place-items-center shrink-0">
-            <Boxes size={20} />
-          </span>
-          <div>
-            <h1 className="text-xl font-display font-bold text-neutral-900">
-              {mode === 'register' ? 'Register as Partner Reseller' : title}
-            </h1>
-            <p className="text-xs text-neutral-500">
-              {mode === 'register'
-                ? 'Submit your details once. Approval is confirmed by the shop Owner.'
-                : subtitle}
-            </p>
+    <div className="min-h-[100dvh] flex flex-col items-center justify-center bg-canvas p-3 sm:p-4">
+      <div className="w-full max-w-md space-y-3">
+        <div className="flex justify-end">
+          <div className="w-56">
+            <ThemeSwitch compact />
           </div>
         </div>
-
-        {allowRegister && (
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-neutral-100 p-1 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setError('');
-              }}
-              className={`rounded-lg py-2 transition ${
-                mode === 'login' ? 'bg-white text-neutral-900 shadow-sm' : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('register');
-                setError('');
-              }}
-              className={`rounded-lg py-2 transition ${
-                mode === 'register' ? 'bg-white text-neutral-900 shadow-sm' : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              New reseller
-            </button>
-          </div>
-        )}
-
-        {notice && (
-          <div
-            className={`rounded-lg border px-3.5 py-2.5 text-xs ${
-              notice.kind === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-amber-50 border-amber-200 text-amber-900'
-            }`}
-          >
-            {notice.text}
-          </div>
-        )}
-
-        {mode === 'login' ? (
-          <form onSubmit={(e) => void handleLogin(e)} className="space-y-4">
-            <div>
-              <label className="label" htmlFor="login-identifier">
-                Telegram username, phone, or email
-              </label>
-              <div className="relative">
-                <AtSign size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
-                  id="login-identifier"
-                  className="input pl-10"
-                  value={identifier}
-                  onChange={(e) => { setTouchedId(true); setIdentifier(e.target.value); }}
-                  placeholder="e.g. @username, +251911100100, or email"
-                  autoComplete="username"
-                />
-              </div>
-              {hasDetectedTgUsername && (
-                <p className="mt-1 text-[11px] text-neutral-500">
-                  Telegram username cached automatically — just enter your password.
-                </p>
-              )}
+        <div className="w-full card p-6 sm:p-8 space-y-5">
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-xl bg-primary text-primary-fg grid place-items-center shrink-0">
+              <Boxes size={20} />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-xl font-display font-bold text-ink">
+                {mode === 'register' ? 'Register as Partner Reseller' : title}
+              </h1>
+              <p className="text-xs text-ink-muted">
+                {mode === 'register'
+                  ? 'Submit your details once. Approval is confirmed by the shop Owner.'
+                  : subtitle}
+              </p>
             </div>
+          </div>
 
-            <div>
-              <label className="label" htmlFor="login-password">Password</label>
-              <div className="relative">
-                <Lock size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
+          {allowRegister && (
+            <div className="segmented grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError('');
+                }}
+                className={`segmented-btn ${mode === 'login' ? 'segmented-btn-active' : ''}`}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setError('');
+                }}
+                className={`segmented-btn ${mode === 'register' ? 'segmented-btn-active' : ''}`}
+              >
+                New reseller
+              </button>
+            </div>
+          )}
+
+          {notice && (
+            <div className={notice.kind === 'success' ? 'alert-success' : 'alert-warning'}>
+              {notice.text}
+            </div>
+          )}
+
+          {mode === 'login' ? (
+            <form onSubmit={(e) => void handleLogin(e)} className="space-y-4">
+              <div>
+                <label className="label" htmlFor="login-identifier">
+                  Telegram username, phone, or email
+                </label>
+                <div className="relative">
+                  <AtSign size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    id="login-identifier"
+                    className="input pl-10"
+                    value={identifier}
+                    onChange={(e) => { setTouchedId(true); setIdentifier(e.target.value); }}
+                    placeholder="e.g. @username, +251911100100, or email"
+                    autoComplete="username"
+                  />
+                </div>
+                {hasDetectedTgUsername && (
+                  <p className="mt-1 text-[11px] text-ink-muted">
+                    Telegram username cached automatically — just enter your password.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="label" htmlFor="login-password">Password</label>
+                <PasswordInput
                   id="login-password"
-                  type="password"
-                  className="input pl-10"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={setPassword}
                   placeholder="Enter your password"
                   autoComplete="current-password"
+                  leftIcon={<Lock size={15} />}
                 />
               </div>
-            </div>
 
-            {error && (
-              <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                {error}
-              </p>
-            )}
+              {error && (
+                <p className="alert-error" role="alert">
+                  {error}
+                </p>
+              )}
 
-            <button type="submit" className="btn-primary w-full justify-center" disabled={submitting}>
-              <LogIn size={16} /> {submitting ? 'Signing in...' : 'Sign in'}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={(e) => void handleRegister(e)} className="space-y-3.5">
-            <div>
-              <label className="label" htmlFor="reg-tg-username">
-                Telegram username {hasDetectedTgUsername ? '(from Telegram)' : '(optional)'}
-              </label>
-              <div className="relative">
-                <AtSign size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
-                  id="reg-tg-username"
-                  className="input pl-10"
-                  value={regUsername}
-                  onChange={(e) => setRegUsername(e.target.value)}
-                  readOnly={hasDetectedTgUsername}
-                  placeholder="@your_telegram_username"
-                />
+              <button type="submit" className="btn-primary w-full justify-center" disabled={submitting}>
+                <LogIn size={16} /> {submitting ? 'Signing in...' : 'Sign in'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleRegister(e)} className="space-y-3.5">
+              <div>
+                <label className="label" htmlFor="reg-tg-username">
+                  Telegram username {hasDetectedTgUsername ? '(from Telegram)' : '(optional)'}
+                </label>
+                <div className="relative">
+                  <AtSign size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    id="reg-tg-username"
+                    className="input pl-10"
+                    value={regUsername}
+                    onChange={(e) => setRegUsername(e.target.value)}
+                    readOnly={hasDetectedTgUsername}
+                    placeholder="@your_telegram_username"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label className="label" htmlFor="reg-name">Full name</label>
-              <div className="relative">
-                <User size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
-                  id="reg-name"
-                  className="input pl-10"
-                  value={regName}
-                  onChange={(e) => setRegName(e.target.value)}
-                  placeholder="e.g. Selam Bekele"
-                />
+              <div>
+                <label className="label" htmlFor="reg-name">Full name</label>
+                <div className="relative">
+                  <User size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    id="reg-name"
+                    className="input pl-10"
+                    value={regName}
+                    onChange={(e) => setRegName(e.target.value)}
+                    placeholder="e.g. Selam Bekele"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label className="label" htmlFor="reg-phone">Phone number</label>
-              <div className="relative">
-                <Phone size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
-                  id="reg-phone"
-                  className="input pl-10"
-                  value={regPhone}
-                  onChange={(e) => setRegPhone(e.target.value)}
-                  placeholder="+251911000000"
-                />
+              <div>
+                <label className="label" htmlFor="reg-phone">Phone number</label>
+                <div className="relative">
+                  <Phone size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    id="reg-phone"
+                    className="input pl-10"
+                    value={regPhone}
+                    onChange={(e) => setRegPhone(e.target.value)}
+                    placeholder="+251911000000"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label className="label" htmlFor="reg-town">Area / town (optional)</label>
-              <div className="relative">
-                <MapPin size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
-                  id="reg-town"
-                  className="input pl-10"
-                  value={regTown}
-                  onChange={(e) => setRegTown(e.target.value)}
-                  placeholder="e.g. Bole, Addis Ababa"
-                />
+              <div>
+                <label className="label" htmlFor="reg-town">Area / town (optional)</label>
+                <div className="relative">
+                  <MapPin size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    id="reg-town"
+                    className="input pl-10"
+                    value={regTown}
+                    onChange={(e) => setRegTown(e.target.value)}
+                    placeholder="e.g. Bole, Addis Ababa"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label className="label" htmlFor="reg-password">Password (min 8 characters)</label>
-              <div className="relative">
-                <Lock size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
-                <input
+              <div>
+                <label className="label" htmlFor="reg-password">Password (min 8 characters)</label>
+                <PasswordInput
                   id="reg-password"
-                  type="password"
-                  className="input pl-10"
                   value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
+                  onChange={setRegPassword}
                   placeholder="Create a password"
                   autoComplete="new-password"
+                  leftIcon={<Lock size={15} />}
                 />
               </div>
-            </div>
 
-            {error && (
-              <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                {error}
-              </p>
-            )}
+              {error && (
+                <p className="alert-error" role="alert">
+                  {error}
+                </p>
+              )}
 
-            <button type="submit" className="btn-primary w-full justify-center" disabled={submitting}>
-              <UserPlus size={16} /> {submitting ? 'Submitting...' : 'Create reseller account'}
-            </button>
-          </form>
-        )}
+              <button type="submit" className="btn-primary w-full justify-center" disabled={submitting}>
+                <UserPlus size={16} /> {submitting ? 'Submitting...' : 'Create reseller account'}
+              </button>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

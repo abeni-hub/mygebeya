@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StoreProvider, useStore } from '@/lib/store';
 import { TelegramProvider } from '@/lib/telegram/TelegramProvider';
+import { ThemeProvider } from '@/lib/theme';
 import { TelegramAuthGuard } from '@/lib/telegram/TelegramAuthGuard';
 import { useTelegram } from '@/lib/telegram/useTelegram';
 import { parseDeepLinkStartParam } from '@/lib/telegram/telegram';
@@ -93,8 +94,8 @@ function Router() {
 
   if (!authChecked) {
     return (
-      <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--app-bg)]">
-        <div className="w-8 h-8 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-[100dvh] flex items-center justify-center bg-canvas">
+        <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -153,8 +154,8 @@ function Router() {
           <div key={activePage} className="animate-fade-up">{content}</div>
         </AppShell>
       ) : (
-        <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--app-bg)]">
-          <div className="w-8 h-8 border-2 border-brand-600 border-t-transparent rounded-full animate-spin" />
+        <div className="min-h-[100dvh] flex items-center justify-center bg-canvas">
+          <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
         </div>
       )}
     </TelegramAuthGuard>
@@ -165,8 +166,10 @@ export default function App() {
   return (
     <TelegramProvider>
       <StoreProvider>
-        <Router />
-        <ToastHost />
+        <ThemeProvider>
+          <Router />
+          <ToastHost />
+        </ThemeProvider>
       </StoreProvider>
     </TelegramProvider>
   );

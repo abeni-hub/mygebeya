@@ -13,16 +13,16 @@ function ProductThumb({ p, size = 'md' }: { p: Product; size?: 'md' | 'lg' }) {
   const cls = size === 'lg' ? 'w-14 h-14' : 'w-10 h-10';
   const thumb = cardThumbUrl(p);
   if (!thumb) {
-    return <div className={cn(cls, 'rounded-lg bg-neutral-100 grid place-items-center text-neutral-500 shrink-0')}><Package size={16} /></div>;
+    return <div className={cn(cls, 'rounded-lg bg-surface-muted grid place-items-center text-ink-muted shrink-0')}><Package size={16} /></div>;
   }
-  return <img src={thumb} alt={p.name} className={cn(cls, 'rounded-lg object-cover border border-neutral-200 shrink-0')} loading="lazy" decoding="async" />;
+  return <img src={thumb} alt={p.name} className={cn(cls, 'rounded-lg object-cover border border-edge shrink-0')} loading="lazy" decoding="async" />;
 }
 
 function ProductIdentity({ p, size = 'md' }: { p: Product; size?: 'md' | 'sm' }) {
   return (
     <div className="min-w-0">
-      <p className={cn('font-semibold leading-snug truncate', size === 'sm' ? 'text-sm' : 'text-base')}>{productTitle(p)}</p>
-      <p className="text-[11px] text-neutral-500 font-mono mt-0.5">{p.code}</p>
+      <p className={cn('font-semibold text-ink leading-snug truncate', size === 'sm' ? 'text-sm' : 'text-base')}>{productTitle(p)}</p>
+      <p className="text-[11px] text-ink-muted font-mono mt-0.5">{p.code}</p>
     </div>
   );
 }
@@ -56,7 +56,7 @@ export function ProductDetailDialog({ product, onClose, onEdit, onUpdateStock }:
           <div className="flex gap-3 overflow-x-auto pb-1">
             {product.photos.map((ph) => (
               <figure key={ph.id} className="shrink-0">
-                <img src={ph.url} alt={ph.alt} className="w-40 h-40 sm:w-52 sm:h-52 object-cover rounded-xl border border-neutral-200" decoding="async" />
+                <img src={ph.url} alt={ph.alt} className="w-40 h-40 sm:w-52 sm:h-52 object-cover rounded-xl border border-edge" decoding="async" />
                 <figcaption className="type-caption text-center mt-1">
                   {ph.isMain ? 'Cover photo' : 'Photo'}
                 </figcaption>
@@ -64,34 +64,34 @@ export function ProductDetailDialog({ product, onClose, onEdit, onUpdateStock }:
             ))}
           </div>
         ) : (
-          <div className="h-44 rounded-xl bg-neutral-100 grid place-items-center text-neutral-500"><Package size={28} /></div>
+          <div className="h-44 rounded-xl bg-surface-muted grid place-items-center text-ink-muted"><Package size={28} /></div>
         )}
         <div className="flex flex-wrap gap-2">
           <Badge tone="gray">Code: <span className="font-mono">{product.code}</span></Badge>
           <AvailabilityBadge status={product.status} />
         </div>
-        <p className="text-sm text-neutral-600 leading-relaxed break-words">{product.description}</p>
+        <p className="text-sm text-ink-secondary leading-relaxed break-words">{product.description}</p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 min-w-0">
-            <p className="text-xs text-neutral-500">Owner price</p>
-            <p className="font-bold truncate">{formatETB(product.wholesalePrice)}</p>
+          <div className="rounded-lg bg-surface-muted border border-edge p-3 min-w-0">
+            <p className="text-xs text-ink-muted">Owner price</p>
+            <p className="font-bold text-ink truncate">{formatETB(product.wholesalePrice)}</p>
           </div>
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 min-w-0">
-            <p className="text-xs text-neutral-500">Reward points</p>
-            <p className="font-bold">{product.points} pts</p>
+          <div className="rounded-lg bg-surface-muted border border-edge p-3 min-w-0">
+            <p className="text-xs text-ink-muted">Reward points</p>
+            <p className="font-bold text-ink">{product.points} pts</p>
           </div>
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 min-w-0">
-            <p className="text-xs text-neutral-500">Stock mode</p>
-            <p className="font-bold text-sm">{product.stockMode === 'exact' ? 'Exact quantity' : 'Availability only'}</p>
+          <div className="rounded-lg bg-surface-muted border border-edge p-3 min-w-0">
+            <p className="text-xs text-ink-muted">Stock mode</p>
+            <p className="font-bold text-ink text-sm">{product.stockMode === 'exact' ? 'Exact quantity' : 'Availability only'}</p>
           </div>
-          <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 min-w-0">
-            <p className="text-xs text-neutral-500">Total stock</p>
-            <p className="font-bold">{product.stockMode === 'exact' ? product.quantity : 'Unknown'}</p>
+          <div className="rounded-lg bg-surface-muted border border-edge p-3 min-w-0">
+            <p className="text-xs text-ink-muted">Total stock</p>
+            <p className="font-bold text-ink">{product.stockMode === 'exact' ? product.quantity : 'Unknown'}</p>
           </div>
         </div>
         {product.stockMode === 'exact' && product.branchStock.length > 0 && (
           <div>
-            <p className="text-xs font-medium text-neutral-500 mb-1.5 flex items-center gap-1"><MapPin size={12} /> Stock by branch</p>
+            <p className="text-xs font-medium text-ink-muted mb-1.5 flex items-center gap-1"><MapPin size={12} /> Stock by branch</p>
             <div className="flex flex-wrap gap-2">
               {product.branchStock.map((bs) => {
                 const b = branches.find((x) => x.id === bs.branchId);
@@ -164,9 +164,9 @@ export default function ProductsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-5">
         <SearchInput value={query} onChange={setQuery} placeholder="Search by product name or code..." className="sm:col-span-2 lg:flex-1" />
         <Select value={status} onChange={setStatus} ariaLabel="Filter by status" options={[{ value: 'all', label: 'All statuses' }, { value: 'available', label: 'Available' }, { value: 'sold-out', label: 'Sold out' }]} />
-        <div className="flex rounded-lg border border-neutral-300 bg-white p-1 w-fit">
-          <button type="button" className={cn('px-2.5 h-8 rounded-md', view === 'grid' ? 'bg-brand-600 text-white' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setView('grid')} aria-label="Grid view"><LayoutGrid size={16} /></button>
-          <button type="button" className={cn('px-2.5 h-8 rounded-md', view === 'table' ? 'bg-brand-600 text-white' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setView('table')} aria-label="Table view"><Rows3 size={16} /></button>
+        <div className="flex rounded-lg border border-edge bg-surface p-1 w-fit">
+          <button type="button" className={cn('px-2.5 h-8 rounded-md transition-colors', view === 'grid' ? 'bg-primary text-primary-fg' : 'text-ink-muted hover:text-ink')} onClick={() => setView('grid')} aria-label="Grid view"><LayoutGrid size={16} /></button>
+          <button type="button" className={cn('px-2.5 h-8 rounded-md transition-colors', view === 'table' ? 'bg-primary text-primary-fg' : 'text-ink-muted hover:text-ink')} onClick={() => setView('table')} aria-label="Table view"><Rows3 size={16} /></button>
         </div>
       </div>
 
@@ -181,7 +181,7 @@ export default function ProductsPage() {
       ) : view === 'grid' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((p) => (
-            <div key={p.id} className="card p-4 flex flex-col hover:shadow-pop transition-shadow">
+            <div key={p.id} className="card p-4 flex flex-col hover:border-edge-strong transition-colors">
               <div className="flex gap-3">
                 <ProductThumb p={p} size="lg" />
                 <div className="min-w-0 flex-1">
@@ -194,8 +194,8 @@ export default function ProductsPage() {
                   </div>
                 </div>
               </div>
-              <p className="text-xs text-neutral-500 mt-3 line-clamp-2 leading-relaxed">{p.description}</p>
-              <div className="mt-3 pt-3 border-t border-neutral-100 grid grid-cols-3 gap-2">
+              <p className="text-xs text-ink-secondary mt-3 line-clamp-2 leading-relaxed">{p.description}</p>
+              <div className="mt-3 pt-3 border-t border-edge grid grid-cols-3 gap-2">
                 <div className="min-w-0">
                   <p className="type-caption truncate">Owner price</p>
                   <p className="font-semibold text-sm tabular-nums truncate">{formatETB(p.wholesalePrice)}</p>
@@ -222,7 +222,7 @@ export default function ProductsPage() {
         <div className="card overflow-hidden">
           <ResponsiveTable>
             <table className="w-full min-w-[780px]">
-            <thead className="bg-neutral-50">
+            <thead>
               <tr>
                 <th className="table-th">Product</th>
                 <th className="table-th">Code</th>
@@ -236,7 +236,7 @@ export default function ProductsPage() {
             </thead>
             <tbody>
               {filtered.map((p) => (
-                <tr key={p.id} className="hover:bg-neutral-50/60">
+                <tr key={p.id} className="hover:bg-surface-muted/60">
                   <td className="table-td">
                     <button className="flex items-center gap-3 text-left" onClick={() => setDetail(p)}>
                       <ProductThumb p={p} />
@@ -253,13 +253,13 @@ export default function ProductsPage() {
                       <Badge tone="amber" className="ml-1">Last piece</Badge>
                     )}
                   </td>
-                  <td className="table-td text-sm text-neutral-500">{formatDate(p.createdAt)}</td>
+                  <td className="table-td text-sm text-ink-muted">{formatDate(p.createdAt)}</td>
                   <td className="table-td text-right">
                     <div className="flex gap-1 justify-end">
                       <button className="btn-ghost btn-sm" onClick={() => setDetail(p)} aria-label="View"><View size={14} /></button>
                       <button className="btn-ghost btn-sm" onClick={() => openStock(p)} disabled={p.stockMode !== 'exact'} aria-label="Update stock"><Package size={14} /></button>
                       <button className="btn-ghost btn-sm" onClick={() => { setEditing(p); setFormOpen(true); }} aria-label="Edit"><Pencil size={14} /></button>
-                      <button className="btn-ghost btn-sm text-red-600 hover:bg-red-50" onClick={() => setDeleteTarget(p)} aria-label="Delete"><Trash2 size={14} /></button>
+                      <button className="btn-ghost btn-sm text-danger hover:bg-danger-soft" onClick={() => setDeleteTarget(p)} aria-label="Delete"><Trash2 size={14} /></button>
                     </div>
                   </td>
                 </tr>
@@ -325,7 +325,7 @@ export default function ProductsPage() {
               <div className="space-y-2">
                 {branches.map((b) => (
                   <div key={b.id} className="flex items-center gap-3">
-                    <span className="text-sm text-neutral-600 flex-1 min-w-0 truncate">{b.name}</span>
+                    <span className="text-sm text-ink-secondary flex-1 min-w-0 truncate">{b.name}</span>
                     <input
                       className="input h-9 w-24 text-sm"
                       type="number"
@@ -343,7 +343,7 @@ export default function ProductsPage() {
                 ))}
               </div>
             </div>
-            <p className="text-xs text-neutral-400">
+            <p className="text-xs text-ink-muted">
               Total: {Object.values(stockTarget.perBranch).reduce((a, b) => a + b, 0)} units. Each change is logged in the branch movement history.
             </p>
             <button

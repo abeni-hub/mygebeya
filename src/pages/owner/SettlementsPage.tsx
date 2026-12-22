@@ -121,7 +121,7 @@ export default function SettlementsPage() {
             mode="preview"
             onPay={() => {}}
           />
-          <div className="p-4 sm:p-5 border-t border-neutral-100 flex justify-end">
+          <div className="p-4 sm:p-5 border-t border-edge flex justify-end">
             <button
               className="btn-primary w-full sm:w-auto"
               disabled={saving || previewLines.length === 0}
@@ -148,20 +148,20 @@ export default function SettlementsPage() {
             onPay={(line) => openPay(line)}
           />
           {settlement.status === 'draft' && (
-            <div className="px-4 sm:px-5 py-4 border-t border-neutral-100 flex justify-end">
+            <div className="px-4 sm:px-5 py-4 border-t border-edge flex justify-end">
               <button className="btn-primary w-full sm:w-auto" onClick={() => setApproveTarget(settlement)}>
                 <CheckCircle2 size={16} /> Approve settlement
               </button>
             </div>
           )}
           {settlement.payments.length > 0 && (
-            <div className="px-4 sm:px-5 py-4 border-t border-neutral-100">
-              <h3 className="text-sm font-semibold mb-2">Payment history</h3>
+            <div className="px-4 sm:px-5 py-4 border-t border-edge">
+              <h3 className="text-sm font-semibold text-ink mb-2">Payment history</h3>
               <ul className="space-y-1.5 text-sm">
                 {settlement.payments.map((p) => (
-                  <li key={p.id} className="flex flex-wrap justify-between gap-2 text-neutral-600">
+                  <li key={p.id} className="flex flex-wrap justify-between gap-2 text-ink-secondary">
                     <span className="min-w-0 break-words">{resellers.find((r) => r.id === p.resellerId)?.name} · {formatDate(p.paidAt)} {p.note && `· ${p.note}`}</span>
-                    <span className="font-semibold text-neutral-800 shrink-0">{formatETB(p.amount)}</span>
+                    <span className="font-semibold text-ink shrink-0">{formatETB(p.amount)}</span>
                   </li>
                 ))}
               </ul>
@@ -172,17 +172,17 @@ export default function SettlementsPage() {
 
       {weekSales.length > 0 && (
         <SectionCard title="Completed sales in this period" bodyClassName="p-0" className="mt-5">
-          <div className="md:hidden divide-y divide-neutral-100">
+          <div className="md:hidden divide-y divide-edge">
             {weekSales.map((s) => (
               <ResponsiveDataCard key={s.id}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-medium text-sm truncate">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</p>
-                    <p className="text-xs text-neutral-500">{resellers.find((r) => r.id === s.resellerId)?.name ?? '—'} · Qty {s.quantity}</p>
+                    <p className="font-medium text-sm text-ink truncate">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</p>
+                    <p className="text-xs text-ink-muted">{resellers.find((r) => r.id === s.resellerId)?.name ?? '—'} · Qty {s.quantity}</p>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="font-semibold text-sm">{formatETB(s.unitPrice * s.quantity)}</p>
-                    <p className="text-xs text-neutral-500">Earns {formatETB(resellerEarningsOf(s))}</p>
+                    <p className="font-semibold text-sm text-ink">{formatETB(s.unitPrice * s.quantity)}</p>
+                    <p className="text-xs text-ink-muted">Earns {formatETB(resellerEarningsOf(s))}</p>
                   </div>
                 </div>
               </ResponsiveDataCard>
@@ -192,7 +192,7 @@ export default function SettlementsPage() {
           <div className="hidden md:block">
             <ResponsiveTable>
               <table className="w-full min-w-[680px]">
-                <thead className="bg-neutral-50">
+                <thead>
                   <tr>
                     <th className="table-th">Sale</th>
                     <th className="table-th">Reseller</th>
@@ -237,10 +237,10 @@ export default function SettlementsPage() {
       >
         {payTarget && (
           <div className="space-y-4">
-            <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3 text-sm">
-              <p className="flex justify-between"><span className="text-neutral-500">Earnings</span><span className="font-semibold">{formatETB(payTarget.line.resellerEarnings)}</span></p>
-              <p className="flex justify-between"><span className="text-neutral-500">Approved adjustments</span><span className="font-semibold">{formatETB(payTarget.line.adjustmentsTotal)}</span></p>
-              <p className="flex justify-between mt-1 pt-1 border-t border-neutral-200"><span className="text-neutral-500">Already paid</span><span className="font-semibold">{formatETB(paidFor(payTarget.settlement, payTarget.line.resellerId))}</span></p>
+            <div className="rounded-lg bg-surface-muted border border-edge p-3 text-sm">
+              <p className="flex justify-between"><span className="text-ink-muted">Earnings</span><span className="font-semibold text-ink">{formatETB(payTarget.line.resellerEarnings)}</span></p>
+              <p className="flex justify-between"><span className="text-ink-muted">Approved adjustments</span><span className="font-semibold text-ink">{formatETB(payTarget.line.adjustmentsTotal)}</span></p>
+              <p className="flex justify-between mt-1 pt-1 border-t border-edge"><span className="text-ink-muted">Already paid</span><span className="font-semibold text-ink">{formatETB(paidFor(payTarget.settlement, payTarget.line.resellerId))}</span></p>
             </div>
             <Field label="Payment amount (ETB)">
               <input className="input" type="number" min={0} value={payAmount} onChange={(e) => setPayAmount(Number(e.target.value))} />
@@ -283,7 +283,7 @@ function ResellerLines({
   const paidFor = (resellerId: string) => payments.filter((p) => p.resellerId === resellerId).reduce((s, p) => s + p.amount, 0);
   return (
     <>
-      <div className="md:hidden divide-y divide-neutral-100">
+      <div className="md:hidden divide-y divide-edge">
         {lines.map((l) => {
           const r = resellers.find((x) => x.id === l.resellerId);
           const paid = paidFor(l.resellerId);
@@ -292,23 +292,23 @@ function ResellerLines({
             <ResponsiveDataCard key={l.resellerId}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="font-semibold text-sm truncate">{r?.name ?? l.resellerId}</p>
-                  <p className="text-xs text-neutral-500">{l.salesCount} sales · {l.pointsEarned} pts</p>
+                  <p className="font-semibold text-sm text-ink truncate">{r?.name ?? l.resellerId}</p>
+                  <p className="text-xs text-ink-muted">{l.salesCount} sales · {l.pointsEarned} pts</p>
                 </div>
                 <div className="text-right shrink-0">
-                  <p className="font-bold text-sm">{formatETB(l.resellerEarnings)}</p>
-                  <p className="text-xs text-neutral-600">Wholesale {formatETB(l.salesTotal)}</p>
+                  <p className="font-bold text-sm text-ink">{formatETB(l.resellerEarnings)}</p>
+                  <p className="text-xs text-ink-secondary">Wholesale {formatETB(l.salesTotal)}</p>
                 </div>
               </div>
               {mode !== 'preview' && (
                 <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-                  <span className="text-neutral-600">
-                    Paid {formatETB(paid)}{due > 0 && <span className="text-amber-600"> · {formatETB(due)} left</span>}
+                  <span className="text-ink-secondary">
+                    Paid {formatETB(paid)}{due > 0 && <span className="text-warning"> · {formatETB(due)} left</span>}
                   </span>
                   {mode === 'live' && due > 0 && (
                     <button className="btn-secondary btn-sm" onClick={() => onPay(l)}><Wallet size={13} /> Pay</button>
                   )}
-                  {mode === 'live' && due <= 0 && <span className="text-emerald-600 font-medium">Settled</span>}
+                  {mode === 'live' && due <= 0 && <span className="text-success font-medium">Settled</span>}
                 </div>
               )}
             </ResponsiveDataCard>
@@ -319,7 +319,7 @@ function ResellerLines({
       <div className="hidden md:block">
         <ResponsiveTable>
           <table className="w-full min-w-[760px]">
-            <thead className="bg-neutral-50">
+            <thead>
               <tr>
                 <th className="table-th">Reseller</th>
                 <th className="table-th">Sales</th>
@@ -344,14 +344,14 @@ function ResellerLines({
                     <td className="table-td font-semibold">{formatETB(l.resellerEarnings)}</td>
                     <td className="table-td">{l.adjustmentsTotal === 0 ? '—' : formatETB(l.adjustmentsTotal)}</td>
                     <td className="table-td">{l.pointsEarned}</td>
-                    {mode !== 'preview' && <td className="table-td">{formatETB(paid)}{due > 0 && <span className="text-amber-600 text-xs"> · {formatETB(due)} left</span>}</td>}
+                    {mode !== 'preview' && <td className="table-td">{formatETB(paid)}{due > 0 && <span className="text-warning text-xs"> · {formatETB(due)} left</span>}</td>}
                     <td className="table-td text-right">
                       {mode === 'live' && due > 0 && (
                         <button className="btn-secondary btn-sm" onClick={() => onPay(l)}><Wallet size={13} /> Record payment</button>
                       )}
-                      {mode === 'draft' && <span className="text-xs text-neutral-400">Approve to pay</span>}
-                      {mode === 'live' && due <= 0 && <span className="text-xs text-emerald-600 font-medium">Settled</span>}
-                      {mode === 'preview' && <span className="text-xs text-neutral-400">—</span>}
+                      {mode === 'draft' && <span className="text-xs text-ink-muted">Approve to pay</span>}
+                      {mode === 'live' && due <= 0 && <span className="text-xs text-success font-medium">Settled</span>}
+                      {mode === 'preview' && <span className="text-xs text-ink-muted">—</span>}
                     </td>
                   </tr>
                 );

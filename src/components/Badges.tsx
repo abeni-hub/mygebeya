@@ -14,13 +14,13 @@ import type { DeliveryStatus, OrderStatus, ReservationStatus, SaleStatus, Settle
 export type BadgeTone = 'green' | 'amber' | 'red' | 'gray' | 'blue' | 'violet' | 'dark';
 
 const TONES: Record<BadgeTone, string> = {
-  green: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  amber: 'bg-amber-50 text-amber-800 border-amber-200',
-  red: 'bg-red-50 text-red-700 border-red-200',
-  gray: 'bg-neutral-100 text-neutral-700 border-neutral-200',
-  blue: 'bg-sky-50 text-sky-700 border-sky-200',
-  violet: 'bg-teal-50 text-teal-700 border-teal-200',
-  dark: 'bg-neutral-900 text-white border-neutral-900',
+  green: 'bg-success-soft text-success border-success-border',
+  amber: 'bg-warning-soft text-warning border-warning-border',
+  red: 'bg-danger-soft text-danger border-danger-border',
+  gray: 'bg-surface-muted text-ink-secondary border-edge',
+  blue: 'bg-info-soft text-info border-info-border',
+  violet: 'bg-violet-soft text-violet border-violet-border',
+  dark: 'bg-surface-muted text-ink border-edge-strong',
 };
 
 export function Badge({ tone = 'gray', children, className }: { tone?: BadgeTone; children: React.ReactNode; className?: string }) {
@@ -115,7 +115,7 @@ export function Money({ amount, className }: { amount: number; className?: strin
   return (
     <span className={cn('font-semibold tabular-nums', className)}>
       {num}
-      <span className="ml-1 text-[0.75em] font-normal text-[var(--app-text-muted)]">{unit}</span>
+      <span className="ml-1 text-[0.75em] font-normal text-ink-muted">{unit}</span>
     </span>
   );
 }

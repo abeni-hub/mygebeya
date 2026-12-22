@@ -64,13 +64,13 @@ export default function DeliveryPage() {
 
       <div className="grid lg:grid-cols-2 gap-5">
         <SectionCard title="Delivery areas" description="Estimated fees shown to resellers when recording a sale." bodyClassName="p-0">
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-edge">
             {zones.map((z) => (
               <li key={z.id} className="px-4 sm:px-5 py-3.5 flex flex-wrap sm:flex-nowrap items-center gap-3">
-                <span className="w-9 h-9 rounded-lg bg-brand-50 text-brand-700 grid place-items-center shrink-0"><MapPin size={16} /></span>
+                <span className="w-9 h-9 rounded-lg bg-accent-soft text-accent grid place-items-center shrink-0"><MapPin size={16} /></span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium truncate">{z.name}</p>
-                  <p className="text-xs text-neutral-500 break-words">{z.subCity}{z.notes ? ` · ${z.notes}` : ''}</p>
+                  <p className="text-sm font-medium text-ink truncate">{z.name}</p>
+                  <p className="text-xs text-ink-muted break-words">{z.subCity}{z.notes ? ` · ${z.notes}` : ''}</p>
                 </div>
                 <div className="flex items-center gap-2 ml-auto shrink-0">
                   <span className="font-semibold text-sm tabular-nums">{formatETB(z.estimatedFee)}</span>
@@ -84,19 +84,19 @@ export default function DeliveryPage() {
         </SectionCard>
 
         <SectionCard title="Live deliveries" description="Update progress and record failed attempts or returns." bodyClassName="p-0">
-          <div className="md:hidden divide-y divide-neutral-100">
+          <div className="md:hidden divide-y divide-edge">
             {deliveryRecords.map((d: DeliveryRecord) => (
               <ResponsiveDataCard key={d.id}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium text-sm">{d.orderId}</p>
-                    <p className="text-xs text-neutral-500 break-words">{d.customerAddress || 'No address'}</p>
+                    <p className="font-medium text-sm text-ink">{d.orderId}</p>
+                    <p className="text-xs text-ink-muted break-words">{d.customerAddress || 'No address'}</p>
                   </div>
                   <DeliveryStatusBadge status={d.status} />
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="text-xs text-neutral-600">
-                    <span className="font-semibold text-neutral-900">{formatETB(d.actualFee ?? d.estimatedFee)}</span>
+                  <div className="text-xs text-ink-secondary">
+                    <span className="font-semibold text-ink">{formatETB(d.actualFee ?? d.estimatedFee)}</span>
                     {' · '}paid by <span className="capitalize">{d.feePayer}</span>
                   </div>
                   <select
@@ -115,14 +115,14 @@ export default function DeliveryPage() {
               </ResponsiveDataCard>
             ))}
             {deliveryRecords.length === 0 && (
-              <p className="text-center text-sm text-neutral-400 py-10 px-4">No deliveries in progress.</p>
+              <p className="text-center text-sm text-ink-muted py-10 px-4">No deliveries in progress.</p>
             )}
           </div>
 
           <div className="hidden md:block">
             <ResponsiveTable>
               <table className="w-full min-w-[560px]">
-                <thead className="bg-neutral-50">
+                <thead>
                   <tr>
                     <th className="table-th">Order</th>
                     <th className="table-th">Destination</th>
@@ -137,7 +137,7 @@ export default function DeliveryPage() {
                     <tr key={d.id}>
                       <td className="table-td font-medium">{d.orderId}</td>
                       <td className="table-td max-w-[180px] truncate" title={d.customerAddress}>{d.customerAddress}</td>
-                      <td className="table-td tabular-nums">{formatETB(d.actualFee ?? d.estimatedFee)}{d.actualFee === null && <span className="text-neutral-400 text-xs"> (est.)</span>}</td>
+                      <td className="table-td tabular-nums">{formatETB(d.actualFee ?? d.estimatedFee)}{d.actualFee === null && <span className="text-ink-muted text-xs"> (est.)</span>}</td>
                       <td className="table-td text-xs capitalize">{d.feePayer}</td>
                       <td className="table-td"><DeliveryStatusBadge status={d.status} /></td>
                       <td className="table-td text-right">
@@ -157,7 +157,7 @@ export default function DeliveryPage() {
                     </tr>
                   ))}
                   {deliveryRecords.length === 0 && (
-                    <tr><td colSpan={6} className="table-td text-center text-neutral-400 py-10">No deliveries in progress.</td></tr>
+                    <tr><td colSpan={6} className="table-td text-center text-ink-muted py-10">No deliveries in progress.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -186,7 +186,7 @@ export default function DeliveryPage() {
             <input className="input" type="number" min={0} value={form.estimatedFee || ''} onChange={(e) => setForm({ ...form, estimatedFee: Number(e.target.value) })} />
           </Field>
           <Field label="Notes (optional)"><input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Route notes for the delivery team" /></Field>
-          {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+          {error && <p className="alert-error" role="alert">{error}</p>}
         </div>
       </Dialog>
 

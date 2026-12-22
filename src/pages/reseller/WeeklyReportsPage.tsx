@@ -100,28 +100,28 @@ export default function WeeklyReportsPage() {
           actions={settlement ? <SettlementBadge status={settlement.status} /> : <Badge tone="gray">Not settled</Badge>}
         >
           <div className="space-y-4">
-            <div className="md:hidden divide-y divide-neutral-100 rounded-lg border border-neutral-100 overflow-hidden">
+            <div className="md:hidden divide-y divide-edge rounded-lg border border-edge overflow-hidden">
               {mySales.map((s) => (
                 <ResponsiveDataCard key={s.id}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-medium text-sm truncate">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</p>
-                      <p className="text-xs text-neutral-500">{s.quantity} × {formatETB(s.unitPrice)}</p>
+                      <p className="font-medium text-sm text-ink truncate">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</p>
+                      <p className="text-xs text-ink-muted">{s.quantity} × {formatETB(s.unitPrice)}</p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="font-semibold text-sm">{formatETB(resellerEarningsOf(s))}</p>
-                      <p className="text-xs text-brand-700">+{s.pointsEarned} pts</p>
+                      <p className="font-semibold text-sm text-ink">{formatETB(resellerEarningsOf(s))}</p>
+                      <p className="text-xs text-accent">+{s.pointsEarned} pts</p>
                     </div>
                   </div>
                 </ResponsiveDataCard>
               ))}
-              {mySales.length === 0 && <p className="text-center text-neutral-400 text-sm py-8">No sales recorded in this week.</p>}
+              {mySales.length === 0 && <p className="text-center text-ink-muted text-sm py-8">No sales recorded in this week.</p>}
             </div>
 
             <div className="hidden md:block">
               <ResponsiveTable>
                 <table className="w-full min-w-[560px]">
-                  <thead className="bg-neutral-50">
+                  <thead>
                     <tr>
                       <th className="table-th">Sale</th>
                       <th className="table-th">Product</th>
@@ -141,7 +141,7 @@ export default function WeeklyReportsPage() {
                       </tr>
                     ))}
                     {mySales.length === 0 && (
-                      <tr><td colSpan={5} className="table-td text-center text-neutral-400 py-8">No sales recorded in this week.</td></tr>
+                      <tr><td colSpan={5} className="table-td text-center text-ink-muted py-8">No sales recorded in this week.</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -149,17 +149,17 @@ export default function WeeklyReportsPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-                <p className="text-xs text-neutral-500">Approved adjustments</p>
-                <p className="font-bold">{formatETB(adj)}</p>
+              <div className="rounded-lg bg-surface-muted border border-edge p-3">
+                <p className="text-xs text-ink-muted">Approved adjustments</p>
+                <p className="font-bold text-ink">{formatETB(adj)}</p>
               </div>
-              <div className="rounded-lg bg-neutral-50 border border-neutral-100 p-3">
-                <p className="text-xs text-neutral-500">Paid so far</p>
-                <p className="font-bold">{formatETB(paid)}</p>
+              <div className="rounded-lg bg-surface-muted border border-edge p-3">
+                <p className="text-xs text-ink-muted">Paid so far</p>
+                <p className="font-bold text-ink">{formatETB(paid)}</p>
               </div>
-              <div className="rounded-lg bg-brand-50 border border-brand-100 p-3">
-                <p className="text-xs text-brand-800">Remaining balance</p>
-                <p className="font-bold text-brand-900">{formatETB(Math.max(0, earnings + adj - paid))}</p>
+              <div className="rounded-lg bg-accent-soft border border-accent-border p-3">
+                <p className="text-xs text-accent font-medium">Remaining balance</p>
+                <p className="font-bold text-ink">{formatETB(Math.max(0, earnings + adj - paid))}</p>
               </div>
             </div>
 

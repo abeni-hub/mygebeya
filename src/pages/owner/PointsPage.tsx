@@ -104,12 +104,12 @@ export default function PointsPage() {
           {rewards.length === 0 ? (
             <EmptyState icon={<Gift size={28} />} title="No rewards yet" description="Create a reward so resellers can redeem their points." />
           ) : (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="divide-y divide-edge">
               {rewards.map((rw) => (
                 <li key={rw.id} className="px-4 sm:px-5 py-3.5 flex flex-wrap sm:flex-nowrap items-center gap-2.5">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">{rw.name}</p>
-                    <p className="text-xs text-neutral-500 break-words">{rw.pointsCost} pts{rw.description ? ` · ${rw.description}` : ''}</p>
+                    <p className="text-sm font-medium text-ink truncate">{rw.name}</p>
+                    <p className="text-xs text-ink-muted break-words">{rw.pointsCost} pts{rw.description ? ` · ${rw.description}` : ''}</p>
                   </div>
                   <div className="flex items-center gap-1.5 ml-auto shrink-0">
                     <Badge tone={rw.active ? 'green' : 'gray'}>{rw.active ? 'Active' : 'Inactive'}</Badge>
@@ -126,14 +126,14 @@ export default function PointsPage() {
           {rewardRedemptions.length === 0 ? (
             <EmptyState icon={<Gift size={28} />} title="No redemptions yet" />
           ) : (
-            <ul className="divide-y divide-neutral-100 max-h-[380px] overflow-y-auto">
+            <ul className="divide-y divide-edge max-h-[380px] overflow-y-auto">
               {rewardRedemptions.map((rd) => {
                 const r = resellers.find((x) => x.id === rd.resellerId);
                 return (
                   <li key={rd.id} className="px-4 sm:px-5 py-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium truncate">{rd.rewardName} · {rd.pointsSpent} pts</p>
-                      <p className="text-xs text-neutral-500">{r?.name ?? 'Reseller'} · {relativeTime(rd.createdAt)}</p>
+                      <p className="text-sm font-medium text-ink truncate">{rd.rewardName} · {rd.pointsSpent} pts</p>
+                      <p className="text-xs text-ink-muted">{r?.name ?? 'Reseller'} · {relativeTime(rd.createdAt)}</p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                       <Badge tone={rd.status === 'fulfilled' ? 'green' : rd.status === 'approved' ? 'blue' : rd.status === 'rejected' ? 'red' : 'amber'}>{rd.status}</Badge>
@@ -151,7 +151,7 @@ export default function PointsPage() {
                             <Check size={13} />
                           </button>
                           <button
-                            className="btn-ghost btn-sm text-red-600"
+                            className="btn-ghost btn-sm text-danger hover:bg-danger-soft"
                             disabled={busyRedeemId === rd.id}
                             onClick={async () => {
                               setBusyRedeemId(rd.id);
@@ -186,14 +186,14 @@ export default function PointsPage() {
 
       <div className="grid lg:grid-cols-2 gap-5">
         <SectionCard title="Leaderboard" description="Balances across all resellers." bodyClassName="p-0">
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-edge">
             {perReseller.map((r, i) => (
               <li key={r.id} className="px-4 sm:px-5 py-3.5 flex items-center gap-3">
-                <span className="w-7 h-7 rounded-full bg-neutral-100 text-neutral-500 grid place-items-center text-xs font-bold shrink-0">{i + 1}</span>
-                <span className="w-9 h-9 rounded-full bg-brand-100 text-brand-800 grid place-items-center text-xs font-bold shrink-0">{initials(r.name)}</span>
+                <span className="w-7 h-7 rounded-full bg-surface-muted text-ink-muted grid place-items-center text-xs font-bold shrink-0">{i + 1}</span>
+                <span className="w-9 h-9 rounded-full bg-accent-soft text-accent grid place-items-center text-xs font-bold shrink-0">{initials(r.name)}</span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium truncate">{r.name}</p>
-                  <p className="text-xs text-neutral-400">{r.entryCount} ledger entries</p>
+                  <p className="text-sm font-medium text-ink truncate">{r.name}</p>
+                  <p className="text-xs text-ink-muted">{r.entryCount} ledger entries</p>
                 </div>
                 <Badge tone={r.balance >= 50 ? 'green' : 'gray'}>{r.balance} pts</Badge>
               </li>
@@ -205,16 +205,16 @@ export default function PointsPage() {
           {pointsLedger.length === 0 ? (
             <EmptyState icon={<Gift size={28} />} title="No points yet" />
           ) : (
-            <ul className="divide-y divide-neutral-100 max-h-[430px] overflow-y-auto">
+            <ul className="divide-y divide-edge max-h-[430px] overflow-y-auto">
               {pointsLedger.slice(0, 12).map((p) => {
                 const r = resellers.find((x) => x.id === p.resellerId);
                 return (
                   <li key={p.id} className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">{p.label}</p>
-                      <p className="text-xs text-neutral-400">{r?.name ?? 'Reseller'} · {relativeTime(p.createdAt)}</p>
+                      <p className="text-sm font-medium text-ink truncate">{p.label}</p>
+                      <p className="text-xs text-ink-muted">{r?.name ?? 'Reseller'} · {relativeTime(p.createdAt)}</p>
                     </div>
-                    <span className={`text-sm font-bold tabular-nums shrink-0 ${p.points >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                    <span className={`text-sm font-bold tabular-nums shrink-0 ${p.points >= 0 ? 'text-success' : 'text-danger'}`}>
                       {p.points >= 0 ? '+' : ''}{p.points}
                     </span>
                   </li>
@@ -249,11 +249,11 @@ export default function PointsPage() {
             <Field label="Description (optional)">
               <input className="input" value={rewardDialog.description} onChange={(e) => setRewardDialog({ ...rewardDialog, description: e.target.value })} />
             </Field>
-            <label className="flex items-center gap-2 text-sm text-neutral-700">
-              <input type="checkbox" checked={rewardDialog.active} onChange={(e) => setRewardDialog({ ...rewardDialog, active: e.target.checked })} />
+            <label className="flex items-center gap-2 text-sm text-ink-secondary">
+              <input type="checkbox" className="accent-primary" checked={rewardDialog.active} onChange={(e) => setRewardDialog({ ...rewardDialog, active: e.target.checked })} />
               Active for resellers
             </label>
-            {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+            {error && <p className="alert-error" role="alert">{error}</p>}
           </div>
         </Dialog>
       )}
@@ -284,7 +284,7 @@ export default function PointsPage() {
             <Field label="Reason">
               <input className="input" value={adjLabel} onChange={(e) => setAdjLabel(e.target.value)} placeholder="e.g. Monthly bonus" />
             </Field>
-            {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+            {error && <p className="alert-error" role="alert">{error}</p>}
           </div>
         </Dialog>
       )}

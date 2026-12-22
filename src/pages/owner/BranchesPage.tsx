@@ -96,13 +96,13 @@ export default function BranchesPage() {
         <StatCard label="Stock movements" value={movements.length} sub="All time" icon={<ClipboardList size={16} />} />
       </StatGrid>
 
-      <div className="flex gap-1 mb-5 border-b border-neutral-200 overflow-x-auto">
+      <div className="flex gap-1 mb-5 border-b border-edge overflow-x-auto">
         {(['branches', 'transfers', 'history'] as const).map((t) => (
           <button
             key={t}
             className={cn(
               'px-4 py-2.5 text-sm font-medium capitalize whitespace-nowrap border-b-2 -mb-px transition-colors',
-              tab === t ? 'border-brand-600 text-brand-800' : 'border-transparent text-neutral-500 hover:text-neutral-800',
+              tab === t ? 'border-accent text-accent' : 'border-transparent text-ink-muted hover:text-ink',
             )}
             onClick={() => setTab(t)}
           >
@@ -121,27 +121,27 @@ export default function BranchesPage() {
                 key={b.id}
                 title={b.name}
                 description={b.area}
-                className={cn(role === 'branch-staff' && currentBranchId === b.id && 'ring-2 ring-brand-500')}
+                className={cn(role === 'branch-staff' && currentBranchId === b.id && 'ring-2 ring-accent')}
               >
                 <div className="space-y-3">
                   <div className="flex items-center gap-4 text-sm">
                     <div>
-                      <p className="font-semibold text-lg">{stock.units}</p>
-                      <p className="text-[11px] text-neutral-400">units in stock</p>
+                      <p className="font-semibold text-lg text-ink">{stock.units}</p>
+                      <p className="text-[11px] text-ink-muted">units in stock</p>
                     </div>
                     <div>
-                      <p className="font-semibold text-lg">{stock.listings}</p>
-                      <p className="text-[11px] text-neutral-400">listings stocked</p>
+                      <p className="font-semibold text-lg text-ink">{stock.listings}</p>
+                      <p className="text-[11px] text-ink-muted">listings stocked</p>
                     </div>
                     <div className="ml-auto">
                       <Badge tone={b.active ? 'green' : 'gray'}>{b.active ? 'Active' : 'Inactive'}</Badge>
                     </div>
                   </div>
 
-                  <div className="text-xs text-neutral-500 space-y-1">
+                  <div className="text-xs text-ink-secondary space-y-1">
                     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5"><Phone size={12} className="shrink-0" /> {b.phone || '—'} · Staff: {b.staffName || '—'}</p>
                     {stock.low > 0 && (
-                      <p className="text-amber-700 flex items-center gap-1.5">
+                      <p className="text-warning flex items-center gap-1.5">
                         <ArrowUpRight size={12} /> {stock.low} listing{stock.low > 1 ? 's' : ''} low at this branch
                       </p>
                     )}
@@ -149,18 +149,18 @@ export default function BranchesPage() {
 
                   {branchProducts.length > 0 && (
                     <details className="group">
-                      <summary className="text-xs font-medium text-brand-700 cursor-pointer select-none">View stocked products ({branchProducts.length})</summary>
+                      <summary className="text-xs font-medium text-accent cursor-pointer select-none">View stocked products ({branchProducts.length})</summary>
                       <ul className="mt-2 space-y-1">
                         {branchProducts.slice(0, 6).map((p) => {
                           const qty = p.branchStock.find((x) => x.branchId === b.id)?.quantity ?? 0;
                           return (
-                            <li key={p.id} className="flex items-center justify-between text-xs bg-neutral-50 rounded-md px-2.5 py-1.5">
+                            <li key={p.id} className="flex items-center justify-between text-xs bg-surface-muted rounded-md px-2.5 py-1.5 text-ink">
                               <span className="truncate">{productTitle(p)}</span>
                               <span className="font-semibold ml-2">{qty}</span>
                             </li>
                           );
                         })}
-                        {branchProducts.length > 6 && <li className="text-[11px] text-neutral-400 px-2.5">+ {branchProducts.length - 6} more</li>}
+                        {branchProducts.length > 6 && <li className="text-[11px] text-ink-muted px-2.5">+ {branchProducts.length - 6} more</li>}
                       </ul>
                     </details>
                   )}
@@ -177,7 +177,7 @@ export default function BranchesPage() {
                   {role === 'owner' && (
                     <div className="flex gap-2">
                       <button className="btn-ghost btn-sm flex-1" onClick={() => setBranchDialog(b)}>Edit</button>
-                      <button className="btn-ghost btn-sm flex-1 text-red-600" onClick={() => setBranchStatusTarget(b)}>
+                      <button className="btn-ghost btn-sm flex-1 text-danger hover:bg-danger-soft" onClick={() => setBranchStatusTarget(b)}>
                         {b.active ? 'Deactivate' : 'Activate'}
                       </button>
                     </div>
@@ -200,25 +200,25 @@ export default function BranchesPage() {
                 <div className="flex flex-wrap items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs text-neutral-400">{t.id}</span>
+                      <span className="font-mono text-xs text-ink-muted">{t.id}</span>
                       <TransferBadge status={t.status} />
                     </div>
-                    <p className="text-sm font-medium mt-1">
+                    <p className="text-sm font-medium text-ink mt-1">
                       {product ? productTitle(product) : 'Unknown product'}
-                      {product && <span className="ml-2 text-xs font-mono text-neutral-500">{product.code}</span>}
+                      {product && <span className="ml-2 text-xs font-mono text-ink-muted">{product.code}</span>}
                     </p>
-                    <p className="text-sm text-neutral-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    <p className="text-sm text-ink-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
                       <span>{from?.name}</span>
-                      <ArrowUpRight size={14} className="text-neutral-400" />
-                      <ArrowDownLeft size={14} className="text-neutral-400" />
+                      <ArrowUpRight size={14} className="text-ink-muted" />
+                      <ArrowDownLeft size={14} className="text-ink-muted" />
                       <span>{to?.name}</span>
-                      <span className="text-neutral-300">·</span>
-                      <span className="font-medium text-neutral-700">{t.quantity} unit{t.quantity > 1 ? 's' : ''}</span>
+                      <span className="text-edge-strong">·</span>
+                      <span className="font-medium text-ink-secondary">{t.quantity} unit{t.quantity > 1 ? 's' : ''}</span>
                     </p>
-                    {t.note && <p className="text-xs text-neutral-400 mt-1">{t.note}</p>}
+                    {t.note && <p className="text-xs text-ink-muted mt-1">{t.note}</p>}
                   </div>
                   <div className="flex flex-col items-start sm:items-end gap-2 sm:w-56 w-full">
-                    <p className="text-[11px] text-neutral-400">
+                    <p className="text-[11px] text-ink-muted">
                       {t.status === 'received' && t.receivedAt ? `Received ${relativeTime(t.receivedAt)}` : `Requested ${relativeTime(t.createdAt)}`}
                     </p>
                     {t.status === 'pending' && (
@@ -234,7 +234,7 @@ export default function BranchesPage() {
                           <CheckCircle2 size={14} /> Approve
                         </button>
                         <button
-                          className="btn-ghost btn-sm text-red-600"
+                          className="btn-ghost btn-sm text-danger hover:bg-danger-soft"
                           disabled={busyTransferId === t.id}
                           aria-label="Cancel transfer"
                           onClick={async () => {
@@ -265,7 +265,7 @@ export default function BranchesPage() {
             );
           })}
           {transfers.length === 0 && (
-            <div className="card p-10 text-center text-sm text-neutral-400">No transfers yet. Start one from any branch card.</div>
+            <div className="card p-10 text-center text-sm text-ink-muted">No transfers yet. Start one from any branch card.</div>
           )}
         </div>
       )}
@@ -275,7 +275,7 @@ export default function BranchesPage() {
           <div className="mb-3">
             <SearchInput value={search} onChange={setSearch} placeholder="Search by product, code or note..." />
           </div>
-          <ul className="divide-y divide-neutral-100">
+          <ul className="divide-y divide-edge">
             {history.map((m) => {
               const product = products.find((p) => p.id === m.productId);
               const branch = branches.find((b) => b.id === m.branchId);
@@ -284,30 +284,30 @@ export default function BranchesPage() {
                   <span
                     className={cn(
                       'mt-0.5 w-8 h-8 rounded-lg grid place-items-center shrink-0',
-                      m.quantity >= 0 ? 'bg-brand-50 text-brand-700' : 'bg-red-50 text-red-600',
+                      m.quantity >= 0 ? 'bg-accent-soft text-accent' : 'bg-danger-soft text-danger',
                     )}
                   >
                     {m.quantity >= 0 ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">
+                    <p className="text-sm font-medium text-ink truncate">
                       {product ? productTitle(product) : 'Unknown product'}
-                      <span className="font-normal text-neutral-400"> · {product?.code}</span>
+                      <span className="font-normal text-ink-muted"> · {product?.code}</span>
                     </p>
-                    <p className="text-xs text-neutral-500">
+                    <p className="text-xs text-ink-secondary">
                       <MovementBadge kind={m.kind} />{' '}
                       {m.branchId ? `at ${branch?.name ?? 'branch'}` : 'no branch'} · {m.quantity >= 0 ? '+' : ''}{m.quantity} · by {m.recordedBy}
                     </p>
-                    {m.note && <p className="text-xs text-neutral-400 mt-0.5">{m.note}</p>}
+                    {m.note && <p className="text-xs text-ink-muted mt-0.5">{m.note}</p>}
                   </div>
-                  <p className="text-[11px] text-neutral-400 whitespace-nowrap" title={formatDateTime(m.createdAt)}>
+                  <p className="text-[11px] text-ink-muted whitespace-nowrap" title={formatDateTime(m.createdAt)}>
                     {relativeTime(m.createdAt)}
                   </p>
                 </li>
               );
             })}
           </ul>
-          {history.length === 0 && <p className="py-8 text-center text-sm text-neutral-400">No movements match your search.</p>}
+          {history.length === 0 && <p className="py-8 text-center text-sm text-ink-muted">No movements match your search.</p>}
         </SectionCard>
       )}
 
@@ -416,7 +416,7 @@ function BranchDialog({ initial, onClose, onSave }: { initial: Branch; onClose: 
           <Field label="Phone"><input className="input" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="+251 ..." /></Field>
           <Field label="Staff name"><input className="input" value={form.staffName} onChange={(e) => set('staffName', e.target.value)} placeholder="e.g. Rediet Assefa" /></Field>
         </div>
-        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+        {error && <p className="alert-error" role="alert">{error}</p>}
       </div>
     </Dialog>
   );
@@ -486,7 +486,7 @@ function ArrivalDialog({
           <Field label="Unit cost (optional)"><input className="input" type="number" min={0} value={unitPrice || ''} onChange={(e) => setUnitPrice(Number(e.target.value))} placeholder="ETB" /></Field>
         </div>
         <Field label="Note (optional)"><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Weekly delivery" /></Field>
-        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+        {error && <p className="alert-error" role="alert">{error}</p>}
       </div>
     </Dialog>
   );
@@ -564,7 +564,7 @@ function TransferDialog({
         </div>
         <Field label="Quantity to move"><input className="input" type="number" min={1} value={quantity} onChange={(e) => setQuantity(Number(e.target.value))} /></Field>
         <Field label="Note (optional)"><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Weekend market demand" /></Field>
-        {error && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+        {error && <p className="alert-error" role="alert">{error}</p>}
       </div>
     </Dialog>
   );
