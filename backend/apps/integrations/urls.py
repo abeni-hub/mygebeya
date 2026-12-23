@@ -1,9 +1,11 @@
 from django.urls import path
 from .views import (
     TelegramAuthView,
+    TelegramDeliveryStatusView,
     TelegramLinkView,
     TelegramNotificationPrefView,
     TelegramUnlinkView,
+    TelegramVerifyGroupView,
     TelegramWebhookView,
 )
 
@@ -17,4 +19,6 @@ telegram_auth_urlpatterns = [
 urlpatterns = [
     path('integrations/telegram/link/', TelegramLinkView.as_view(), name='telegram-link-legacy'),
     path('integrations/telegram/webhook/', TelegramWebhookView.as_view(), name='telegram-webhook'),
+    path('integrations/telegram/delivery-status/', TelegramDeliveryStatusView.as_view(), name='telegram-delivery-status'),
+    path('integrations/telegram/verify-group/', TelegramVerifyGroupView.as_view(), name='telegram-verify-group'),
 ]

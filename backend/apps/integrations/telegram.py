@@ -52,26 +52,178 @@ def verify_telegram_webapp_init_data(init_data: str, bot_token: str, max_age_sec
     return user_data
 
 
-def send_telegram_message(*, chat_id: int, text: str, reply_markup: dict | None = None) -> bool:
+def send_telegram_message_detailed(
+    *,
+    chat_id: int | str,
+    text: str,
+    reply_markup: dict | None = None,
+    parse_mode: str | None = 'HTML',
+) -> dict:
     token = getattr(settings, 'TELEGRAM_BOT_TOKEN', '')
     if not token:
-        return False
-    payload: dict = {'chat_id': chat_id, 'text': text, 'parse_mode': 'HTML'}
+        return {
+            'ok': False,
+            'status_code': None,
+            'message_id': None,
+            'error': 'Telegram bot token is not configured on the server.',
+        }
+    payload: dict = {'chat_id': chat_id, 'text': text}
+    if parse_mode:
+        payload['parse_mode'] = parse_mode
     if reply_markup:
         payload['reply_markup'] = reply_markup
     try:
         resp = requests.post(
             f'https://api.telegram.org/bot{token}/sendMessage',
             json=payload,
-            timeout=5,
+            timeout=8,
         )
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
         if resp.status_code == 429:
             logger.warning('Telegram Bot API rate limit hit for chat_id=%s', chat_id)
-            return False
-        return resp.ok
+        if resp.ok and body.get('ok'):
+            msg = body.get('result') or {}
+            return {
+                'ok': True,
+                'status_code': resp.status_code,
+                'message_id': msg.get('message_id'),
+                'error': '',
+            }
+        description = body.get('description') or f'Telegram API returned HTTP {resp.status_code}'
+        return {
+            'ok': False,
+            'status_code': resp.status_code,
+            'message_id': None,
+            'error': description,
+        }
     except Exception as exc:
         logger.warning('Failed to send Telegram message: %s', exc)
-        return False
+        return {
+            'ok': False,
+            'status_code': None,
+            'message_id': None,
+            'error': str(exc) or 'Network failure contacting Telegram API.',
+        }
+
+
+def send_telegram_message(*, chat_id: int | str, text: str, reply_markup: dict | None = None, parse_mode: str | None = 'HTML') -> bool:
+    return send_telegram_message_detailed(
+        chat_id=chat_id,
+        text=text,
+        reply_markup=reply_markup,
+        parse_mode=parse_mode,
+    )['ok']
+
+
+def inspect_telegram_chat_permissions(*, chat_id: int | str) -> dict:
+    token = getattr(settings, 'TELEGRAM_BOT_TOKEN', '')
+    if not token:
+        return {
+            'configured': False,
+            'ok': False,
+            'can_send_messages': False,
+            'chat_id': str(chat_id),
+            'chat_title': '',
+            'detail': 'Telegram bot token is not configured on the server.',
+        }
+    target = str(chat_id).strip()
+    if not target:
+        return {
+            'configured': True,
+            'ok': False,
+            'can_send_messages': False,
+            'chat_id': '',
+            'chat_title': '',
+            'detail': 'Owner Telegram group chat ID is empty.',
+        }
+    try:
+        me_resp = requests.get(f'https://api.telegram.org/bot{token}/getMe', timeout=6).json()
+        if not me_resp.get('ok'):
+            return {
+                'configured': True,
+                'ok': False,
+                'can_send_messages': False,
+                'chat_id': target,
+                'chat_title': '',
+                'detail': me_resp.get('description') or 'Unable to authenticate bot token with Telegram.',
+            }
+        bot_info = me_resp['result']
+        bot_id = bot_info['id']
+        bot_username = bot_info.get('username', '')
+
+        chat_resp = requests.get(
+            f'https://api.telegram.org/bot{token}/getChat',
+            params={'chat_id': target},
+            timeout=6,
+        ).json()
+        if not chat_resp.get('ok'):
+            return {
+                'configured': True,
+                'ok': False,
+                'can_send_messages': False,
+                'chat_id': target,
+                'chat_title': '',
+                'bot_username': bot_username,
+                'detail': chat_resp.get('description') or 'Group not found or bot is not a member of that chat.',
+            }
+        chat_info = chat_resp['result']
+        title = chat_info.get('title') or chat_info.get('username') or target
+
+        member_resp = requests.get(
+            f'https://api.telegram.org/bot{token}/getChatMember',
+            params={'chat_id': target, 'user_id': bot_id},
+            timeout=6,
+        ).json()
+        if not member_resp.get('ok'):
+            return {
+                'configured': True,
+                'ok': False,
+                'can_send_messages': False,
+                'chat_id': str(chat_info.get('id', target)),
+                'chat_title': title,
+                'bot_username': bot_username,
+                'detail': member_resp.get('description') or 'Could not inspect bot membership in this group.',
+            }
+        member = member_resp['result']
+        m_status = member.get('status', '')
+        if m_status in ('left', 'kicked'):
+            can_send = False
+            detail = 'Bot is not currently a member of the group.'
+        elif m_status == 'restricted':
+            can_send = bool(member.get('can_send_messages', False))
+            detail = 'Ready to send reports.' if can_send else 'Bot is restricted from sending messages in this group.'
+        elif m_status in ('administrator', 'creator'):
+            can_send = True
+            detail = 'Bot has permission to send messages in this group.'
+        else:
+            perms = chat_info.get('permissions') or {}
+            can_send = perms.get('can_send_messages', True)
+            detail = 'Ready to send reports.' if can_send else 'Group settings disallow members from sending messages; grant bot Admin post permission.'
+
+        return {
+            'configured': True,
+            'ok': can_send,
+            'can_send_messages': can_send,
+            'chat_id': str(chat_info.get('id', target)),
+            'chat_title': title,
+            'chat_type': chat_info.get('type', ''),
+            'member_status': m_status,
+            'bot_username': bot_username,
+            'detail': detail,
+        }
+    except Exception as exc:
+        logger.warning('Failed to inspect Telegram chat %s: %s', target, exc)
+        return {
+            'configured': True,
+            'ok': False,
+            'can_send_messages': False,
+            'chat_id': target,
+            'chat_title': '',
+            'detail': f'Network error checking Telegram permissions: {exc}',
+        }
 
 
 def build_bot_command_response(*, command_text: str, telegram_user_id: int, linked_identity=None) -> dict:

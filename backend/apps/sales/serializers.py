@@ -4,7 +4,9 @@ from .models import Sale, SaleReturn
 
 
 class SaleSerializer(serializers.ModelSerializer):
-    reseller_name = serializers.CharField(source='reseller.full_name', read_only=True)
+    reseller_name = serializers.SerializerMethodField()
+    assisted_by_name = serializers.SerializerMethodField()
+    order_code = serializers.SerializerMethodField()
     branch_name = serializers.CharField(source='branch.name', read_only=True)
 
     class Meta:
@@ -13,6 +15,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'id',
             'code',
             'order',
+            'order_code',
             'product',
             'product_name_snapshot',
             'product_code_snapshot',
@@ -20,18 +23,26 @@ class SaleSerializer(serializers.ModelSerializer):
             'branch_name',
             'reseller',
             'reseller_name',
+            'assisted_by',
+            'assisted_by_name',
+            'sales_channel',
             'customer_name',
             'customer_phone',
+            'customer_reference',
             'quantity',
             'wholesale_price',
             'unit_price',
             'points_per_unit',
+            'selected_options',
+            'packaging_notes',
             'delivery_method',
             'delivery_fee_method',
             'delivery_fee',
             'delivery_fee_payer',
             'delivery_zone',
             'delivery_status',
+            'additional_expense',
+            'expense_note',
             'reseller_earning',
             'owner_due',
             'promotion_discount',
@@ -44,6 +55,15 @@ class SaleSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_reseller_name(self, obj) -> str:
+        return obj.reseller.full_name if obj.reseller_id else ''
+
+    def get_assisted_by_name(self, obj) -> str:
+        return obj.assisted_by.full_name if obj.assisted_by_id else ''
+
+    def get_order_code(self, obj) -> str:
+        return obj.order.code if obj.order_id else ''
+
 
 class SaleCreateInputSerializer(serializers.Serializer):
     order = serializers.UUIDField(required=False, allow_null=True)
@@ -53,6 +73,7 @@ class SaleCreateInputSerializer(serializers.Serializer):
     unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'))
     customer_name = serializers.CharField(max_length=150)
     customer_phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
+    customer_reference = serializers.CharField(required=False, allow_blank=True, default='')
     delivery_method = serializers.ChoiceField(choices=['pickup', 'delivery'], default='pickup')
     delivery_fee_method = serializers.ChoiceField(choices=['included', 'separate', 'custom'], default='separate')
     delivery_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), default=Decimal('0.00'))
@@ -60,6 +81,42 @@ class SaleCreateInputSerializer(serializers.Serializer):
     delivery_zone = serializers.UUIDField(required=False, allow_null=True)
     customer_address = serializers.CharField(required=False, allow_blank=True, default='')
     complete_immediately = serializers.BooleanField(required=False, default=False)
+    additional_expense = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
+    expense_note = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+    selected_options = serializers.JSONField(required=False, default=list)
+    packaging_notes = serializers.CharField(required=False, allow_blank=True, default='')
+    reseller = serializers.UUIDField(required=False, allow_null=True)
+    sales_channel = serializers.ChoiceField(choices=Sale.SalesChannel.values, required=False, default=Sale.SalesChannel.RESELLER_DIRECT)
+
+
+class InShopSaleItemInputSerializer(serializers.Serializer):
+    product = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1)
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'))
+    additional_expense = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
+    expense_note = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+    selected_options = serializers.JSONField(required=False, default=list)
+    packaging_notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class InShopCheckoutInputSerializer(serializers.Serializer):
+    sales_channel = serializers.ChoiceField(
+        choices=[Sale.SalesChannel.IN_SHOP_ASSISTED, Sale.SalesChannel.DIRECT_SHOP, Sale.SalesChannel.RESELLER_DIRECT],
+        default=Sale.SalesChannel.IN_SHOP_ASSISTED,
+    )
+    reseller = serializers.UUIDField(required=False, allow_null=True)
+    branch = serializers.UUIDField()
+    customer_name = serializers.CharField(max_length=150)
+    customer_phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
+    customer_address = serializers.CharField(required=False, allow_blank=True, default='')
+    customer_reference = serializers.CharField(required=False, allow_blank=True, default='')
+    delivery_method = serializers.ChoiceField(choices=['pickup', 'delivery'], default='pickup')
+    delivery_fee_method = serializers.ChoiceField(choices=['included', 'separate', 'custom'], default='separate')
+    delivery_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), default=Decimal('0.00'))
+    delivery_fee_payer = serializers.ChoiceField(choices=['customer', 'reseller', 'owner'], default='customer')
+    delivery_zone = serializers.UUIDField(required=False, allow_null=True)
+    complete_immediately = serializers.BooleanField(required=False, default=True)
+    items = InShopSaleItemInputSerializer(many=True, min_length=1)
 
 
 class SaleDeliveryStatusInputSerializer(serializers.Serializer):

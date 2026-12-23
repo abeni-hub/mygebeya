@@ -30,7 +30,7 @@ export function cardThumbUrl(p: Pick<Product, 'photos'>): string | undefined {
 export function matchesProductQuery(p: Product, rawQuery: string): boolean {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return true;
-  return [p.name, p.description, p.code, p.brand, p.model, p.variant, p.barcode]
+  return [p.name, p.description, p.code, p.brand, p.model, p.variant, p.category, p.barcode]
     .filter(Boolean)
     .some((field) => field!.toLowerCase().includes(q));
 }

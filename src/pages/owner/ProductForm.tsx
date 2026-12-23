@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { Product } from '@/types';
+import { PRODUCT_CATEGORIES, type Product, type ProductCategory } from '@/types';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
 import { uid } from '@/lib/format';
@@ -38,6 +38,7 @@ export function ProductFormDialog({
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [category, setCategory] = useState<string>('');
   const [priceInput, setPriceInput] = useState('');
   const [pointsInput, setPointsInput] = useState('0');
   const [photos, setPhotos] = useState<Product['photos']>([]);
@@ -50,12 +51,14 @@ export function ProductFormDialog({
     if (initial) {
       setName(initial.name);
       setDescription(initial.description ?? '');
+      setCategory(initial.category ?? '');
       setPriceInput(initial.wholesalePrice > 0 ? String(initial.wholesalePrice) : '');
       setPointsInput(String(initial.points ?? 0));
       setPhotos(initial.photos.map((ph) => ({ ...ph })));
     } else {
       setName('');
       setDescription('');
+      setCategory('');
       setPriceInput('');
       setPointsInput('0');
       setPhotos([]);
@@ -88,6 +91,7 @@ export function ProductFormDialog({
       name: trimmedName,
       code: initial?.code ?? generateProductCode(trimmedName),
       description: description.trim(),
+      category: (category || undefined) as ProductCategory | undefined,
       photos: normalizedPhotos,
       wholesalePrice: parsedPrice,
       points: parsedPoints,
@@ -147,6 +151,15 @@ export function ProductFormDialog({
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Classic Chronograph Watch"
           />
+        </Field>
+
+        <Field label="Category (optional)" hint="Used to show matching box or gift-wrapping options during sales.">
+          <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">General / Unspecified</option>
+            {PRODUCT_CATEGORIES.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
         </Field>
 
         <Field label="Description (optional)">

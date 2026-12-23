@@ -20,6 +20,7 @@ import PointsPage from '@/pages/owner/PointsPage';
 import SettlementsPage from '@/pages/owner/SettlementsPage';
 import SettingsPage from '@/pages/owner/SettingsPage';
 import QuickRegisterPage from '@/pages/owner/QuickRegisterPage';
+import InShopSalePage from '@/pages/owner/InShopSalePage';
 import BranchesPage from '@/pages/owner/BranchesPage';
 import NotificationsPage from '@/pages/shared/NotificationsPage';
 import FindProductsPage from '@/pages/reseller/FindProductsPage';
@@ -31,9 +32,9 @@ import ResellerPointsPage from '@/pages/reseller/ResellerPointsPage';
 import WeeklyReportsPage from '@/pages/reseller/WeeklyReportsPage';
 import ProfilePage from '@/pages/reseller/ProfilePage';
 
-const OWNER_PAGES = ['overview', 'quick-register', 'products', 'inventory', 'branches', 'orders', 'sales', 'resellers', 'delivery', 'promotions', 'points', 'settlements', 'notifications', 'settings'];
-const OPERATOR_PAGES = ['quick-register', 'products', 'inventory', 'branches', 'orders', 'notifications', 'settings'];
-const STAFF_PAGES = ['quick-register', 'inventory', 'branches', 'notifications'];
+const OWNER_PAGES = ['overview', 'in-shop-sale', 'quick-register', 'products', 'inventory', 'branches', 'orders', 'sales', 'resellers', 'delivery', 'promotions', 'points', 'settlements', 'notifications', 'settings'];
+const OPERATOR_PAGES = ['in-shop-sale', 'quick-register', 'products', 'inventory', 'branches', 'orders', 'notifications', 'settings'];
+const STAFF_PAGES = ['in-shop-sale', 'quick-register', 'inventory', 'branches', 'notifications'];
 const RESELLER_PAGES = ['home', 'find-products', 'record-sale', 'activities', 'earnings', 'points', 'weekly-reports', 'notifications', 'profile'];
 
 const HOME_FOR: Record<string, string> = {
@@ -103,6 +104,7 @@ function Router() {
   let content: React.ReactNode;
   if (role === 'owner' || role === 'stock-operator' || role === 'branch-staff') {
     switch (activePage) {
+      case 'in-shop-sale': content = <InShopSalePage />; break;
       case 'quick-register': content = <QuickRegisterPage />; break;
       case 'branches': content = <BranchesPage />; break;
       case 'products': content = <ProductsPage />; break;

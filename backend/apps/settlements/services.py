@@ -38,6 +38,7 @@ def generate_settlement(
         .filter(
             organization=organization,
             status=Sale.Status.COMPLETED,
+            reseller__isnull=False,
             completed_at__date__gte=period_start,
             completed_at__date__lte=period_end,
             settlement_item__isnull=True,

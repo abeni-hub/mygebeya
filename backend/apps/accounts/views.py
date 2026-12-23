@@ -10,7 +10,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from apps.audit.services import log_audit
-from apps.common.permissions import IsOwner
+from apps.common.permissions import IsBranchStaffOrAbove, IsOwner
 from .models import ResellerProfile, User
 from .serializers import (
     ChangePasswordSerializer,
@@ -76,10 +76,10 @@ class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        return Response(UserSerializer(request.user, context={'request': request}).data)
 
     def patch(self, request):
-        serializer = UserSerializer(request.user, data=request.data, partial=True)
+        serializer = UserSerializer(request.user, data=request.data, partial=True, context={'request': request})
         serializer.is_valid(raise_exception=True)
         # Prevent non-owners from changing their own role or active status
         serializer.save(role=request.user.role, is_active=request.user.is_active)
@@ -116,12 +116,19 @@ class PasswordResetRequestView(APIView):
 
 
 class UserViewSet(viewsets.ModelViewSet):
-    permission_classes = [IsOwner]
     filterset_fields = ['role', 'is_active']
     search_fields = ['full_name', 'phone', 'email']
 
+    def get_permissions(self):
+        if self.action in ('list', 'retrieve'):
+            return [IsBranchStaffOrAbove()]
+        return [IsOwner()]
+
     def get_queryset(self):
-        return User.objects.filter(organization=self.request.user.organization).select_related('reseller_profile')
+        qs = User.objects.filter(organization=self.request.user.organization).select_related('reseller_profile')
+        if self.request.user.role != User.Role.OWNER:
+            qs = qs.filter(role=User.Role.RESELLER, is_active=True)
+        return qs
 
     def get_serializer_class(self):
         if self.action == 'create':
@@ -146,7 +153,7 @@ class UserViewSet(viewsets.ModelViewSet):
             entity_id=str(user.id),
             after_data={'is_active': False},
         )
-        return Response(UserSerializer(user).data)
+        return Response(UserSerializer(user, context={'request': request}).data)
 
     @action(detail=True, methods=['post'])
     def activate(self, request, pk=None):
@@ -164,4 +171,4 @@ class UserViewSet(viewsets.ModelViewSet):
             entity_id=str(user.id),
             after_data={'is_active': True},
         )
-        return Response(UserSerializer(user).data)
+        return Response(UserSerializer(user, context={'request': request}).data)

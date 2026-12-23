@@ -3,6 +3,8 @@ from .models import Organization, OrganizationSettings
 
 
 class OrganizationSettingsSerializer(serializers.ModelSerializer):
+    telegram_group_configured = serializers.SerializerMethodField()
+
     class Meta:
         model = OrganizationSettings
         fields = [
@@ -15,14 +17,30 @@ class OrganizationSettingsSerializer(serializers.ModelSerializer):
             'reservation_policy',
             'reservation_expiry_days',
             'points_per_birr',
+            'weekly_bonus_points',
+            'weekly_bonus_min_points',
             'weekly_settlement_day',
+            'telegram_owner_group_id',
+            'telegram_owner_group_title',
+            'telegram_group_configured',
             'image_storage_provider',
             'optimize_images',
             'max_photo_kb',
             'generate_thumbnails',
             'updated_at',
         ]
-        read_only_fields = ['id', 'updated_at']
+        read_only_fields = ['id', 'telegram_group_configured', 'updated_at']
+
+    def get_telegram_group_configured(self, obj: OrganizationSettings) -> bool:
+        return bool((obj.telegram_owner_group_id or '').strip())
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        viewer = getattr(request, 'user', None)
+        if viewer and viewer.is_authenticated and viewer.role != 'owner':
+            data.pop('telegram_owner_group_id', None)
+        return data
 
 
 class OrganizationSerializer(serializers.ModelSerializer):

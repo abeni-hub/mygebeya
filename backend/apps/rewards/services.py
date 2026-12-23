@@ -16,7 +16,7 @@ def get_point_balance(reseller) -> int:
 
 @transaction.atomic
 def award_points_for_sale(*, sale, user=None) -> PointTransaction | None:
-    if sale.status != 'completed':
+    if sale.status != 'completed' or not sale.reseller_id:
         return None
     existing = PointTransaction.objects.filter(sale=sale, kind=PointTransaction.Kind.EARN).first()
     if existing:
@@ -37,13 +37,17 @@ def award_points_for_sale(*, sale, user=None) -> PointTransaction | None:
 
 @transaction.atomic
 def reverse_points_for_sale(*, sale, quantity_returned: int, user=None) -> PointTransaction | None:
+    if not sale.reseller_id:
+        return None
     existing = PointTransaction.objects.filter(sale=sale, kind=PointTransaction.Kind.REVERSAL).first()
     if existing:
         raise ConflictError('Points for this sale have already been reversed.')
-    earned_tx = PointTransaction.objects.filter(sale=sale, kind=PointTransaction.Kind.EARN).first()
-    if not earned_tx:
+    net_for_reseller = int(
+        PointTransaction.objects.filter(sale=sale, reseller=sale.reseller).aggregate(total=Sum('points'))['total'] or 0
+    )
+    if net_for_reseller <= 0:
         return None
-    points_to_reverse = min(earned_tx.points, sale.points_per_unit * quantity_returned)
+    points_to_reverse = min(net_for_reseller, sale.points_per_unit * quantity_returned)
     if points_to_reverse <= 0:
         return None
     return PointTransaction.objects.create(
@@ -55,6 +59,52 @@ def reverse_points_for_sale(*, sale, quantity_returned: int, user=None) -> Point
         points=-points_to_reverse,
         created_by=user,
     )
+
+
+@transaction.atomic
+def adjust_points_on_attribution_change(
+    *,
+    sale,
+    old_reseller,
+    new_reseller,
+    new_points: int,
+    user,
+    reason: str = '',
+) -> None:
+    """Rebalance PointTransactions using ADJUSTMENT entries without breaking EARN/REVERSAL constraints."""
+    if sale.status != 'completed':
+        return
+    if old_reseller and (not new_reseller or old_reseller.id != new_reseller.id):
+        old_net = int(
+            PointTransaction.objects.filter(sale=sale, reseller=old_reseller).aggregate(total=Sum('points'))['total']
+            or 0
+        )
+        if old_net != 0:
+            PointTransaction.objects.create(
+                organization=sale.organization,
+                reseller=old_reseller,
+                sale=sale,
+                kind=PointTransaction.Kind.ADJUSTMENT,
+                label=f'Attribution updated on {sale.code}: {reason or "Reassigned"}',
+                points=-old_net,
+                created_by=user,
+            )
+    if new_reseller and new_points > 0:
+        current_new_net = int(
+            PointTransaction.objects.filter(sale=sale, reseller=new_reseller).aggregate(total=Sum('points'))['total']
+            or 0
+        )
+        delta = new_points - current_new_net
+        if delta != 0:
+            PointTransaction.objects.create(
+                organization=sale.organization,
+                reseller=new_reseller,
+                sale=sale,
+                kind=PointTransaction.Kind.ADJUSTMENT,
+                label=f'Attribution assigned on {sale.code}: {reason or "Attributed"}',
+                points=delta,
+                created_by=user,
+            )
 
 
 @transaction.atomic

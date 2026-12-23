@@ -123,3 +123,110 @@ class FinancialAdjustment(TimeStampedUUIDModel):
         constraints = [
             models.CheckConstraint(condition=Q(amount__gt=Decimal('0.00')), name='chk_adj_amount_pos'),
         ]
+
+
+class WeeklyCommissionReport(TimeStampedUUIDModel):
+    class Status(models.TextChoices):
+        DRAFT = 'draft', 'Draft'
+        READY = 'ready', 'Ready'
+        SENT = 'sent', 'Sent'
+        FAILED = 'failed', 'Failed'
+
+    class Destination(models.TextChoices):
+        NONE = '', 'Not sent'
+        OWNER_GROUP = 'owner-group', 'Owner Telegram group'
+        OWNER_PRIVATE = 'owner-private', 'Owner private Telegram chat'
+        BOTH = 'both', 'Group & private chat'
+
+    class ReconciliationStatus(models.TextChoices):
+        UNREVIEWED = 'unreviewed', 'Unreviewed'
+        MATCHED = 'matched', 'Matched'
+        DISCREPANCY = 'discrepancy', 'Discrepancy flagged'
+        REVISED = 'revised', 'Revised'
+
+    organization = models.ForeignKey(
+        'organizations.Organization',
+        on_delete=models.CASCADE,
+        related_name='commission_reports',
+    )
+    reseller = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='commission_reports',
+    )
+    week_key = models.CharField(max_length=24, db_index=True)
+    period_start = models.DateField()
+    period_end = models.DateField()
+    revision_number = models.PositiveIntegerField(default=1)
+    parent_report = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True, related_name='revisions'
+    )
+    is_latest = models.BooleanField(default=True, db_index=True)
+    revision_reason = models.TextField(blank=True, default='')
+
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    sales_count = models.PositiveIntegerField(default=0)
+    gross_sales_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    wholesale_cost_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    deductions_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    promotion_bonus_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    total_commission = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    earned_points = models.PositiveIntegerField(default=0)
+    bonus_points = models.PositiveIntegerField(default=0)
+    total_weekly_points = models.PositiveIntegerField(default=0)
+
+    bank_name = models.CharField(max_length=120, blank=True, default='')
+    bank_account_number = models.CharField(max_length=80, blank=True, default='')
+    bank_account_name = models.CharField(max_length=200, blank=True, default='')
+    rendered_message = models.TextField(blank=True, default='')
+
+    submission_destination = models.CharField(max_length=24, choices=Destination.choices, default=Destination.NONE)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='submitted_reports'
+    )
+    delivery_result = models.JSONField(default=dict, blank=True)
+    delivery_error = models.TextField(blank=True, default='')
+
+    reconciliation_status = models.CharField(
+        max_length=16, choices=ReconciliationStatus.choices, default=ReconciliationStatus.UNREVIEWED, db_index=True
+    )
+    reconciliation_notes = models.TextField(blank=True, default='')
+    reconciled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='reconciled_reports'
+    )
+    reconciled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-period_start', '-revision_number', '-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'reseller', 'week_key', 'revision_number'],
+                name='uniq_commission_report_revision',
+            ),
+            models.UniqueConstraint(
+                fields=['organization', 'reseller', 'week_key'],
+                condition=Q(is_latest=True),
+                name='uniq_latest_commission_report',
+            ),
+        ]
+
+
+class WeeklyCommissionReportItem(TimeStampedUUIDModel):
+    report = models.ForeignKey(WeeklyCommissionReport, on_delete=models.CASCADE, related_name='items')
+    sale = models.ForeignKey('sales.Sale', on_delete=models.SET_NULL, null=True, blank=True, related_name='commission_report_items')
+    sale_date = models.DateField()
+    completed_at_snapshot = models.DateTimeField()
+    product_name_snapshot = models.CharField(max_length=255)
+    product_code_snapshot = models.CharField(max_length=40)
+    quantity = models.PositiveIntegerField(default=1)
+    selling_total = models.DecimalField(max_digits=12, decimal_places=2)
+    cost_total = models.DecimalField(max_digits=12, decimal_places=2)
+    deduction_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    promotion_bonus = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    commission_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    points_earned = models.PositiveIntegerField(default=0)
+    packaging_summary = models.CharField(max_length=255, blank=True, default='')
+
+    class Meta:
+        ordering = ['completed_at_snapshot', 'created_at']

@@ -14,18 +14,32 @@ class Sale(TimeStampedUUIDModel):
         CANCELLED = 'cancelled', 'Cancelled'
         RETURNED = 'returned', 'Returned'
 
+    class SalesChannel(models.TextChoices):
+        RESELLER_DIRECT = 'reseller-direct', 'Reseller Telegram / Online'
+        IN_SHOP_ASSISTED = 'in-shop-assisted', 'In-Shop Assisted Sale'
+        DIRECT_SHOP = 'direct-shop', 'Direct Shop Sale'
+
     organization = models.ForeignKey('organizations.Organization', on_delete=models.CASCADE, related_name='sales')
     code = models.CharField(max_length=40, unique=True)
-    order = models.OneToOneField('orders.Order', on_delete=models.SET_NULL, null=True, blank=True, related_name='sale')
+    order = models.ForeignKey('orders.Order', on_delete=models.SET_NULL, null=True, blank=True, related_name='sales')
     product = models.ForeignKey('inventory.Product', on_delete=models.PROTECT, related_name='sales')
     branch = models.ForeignKey('branches.Branch', on_delete=models.PROTECT, related_name='sales')
-    reseller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='sales')
+    reseller = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='sales'
+    )
+    assisted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='assisted_sales'
+    )
+    sales_channel = models.CharField(
+        max_length=24, choices=SalesChannel.choices, default=SalesChannel.RESELLER_DIRECT, db_index=True
+    )
     delivery_record = models.OneToOneField(
         'delivery.DeliveryRecord', on_delete=models.SET_NULL, null=True, blank=True, related_name='sale'
     )
 
     customer_name = models.CharField(max_length=150)
-    customer_phone = models.CharField(max_length=32)
+    customer_phone = models.CharField(max_length=32, blank=True, default='')
+    customer_reference = models.TextField(blank=True, default='')
     quantity = models.PositiveIntegerField()
 
     # Historical snapshots
@@ -34,8 +48,10 @@ class Sale(TimeStampedUUIDModel):
     wholesale_price = models.DecimalField(max_digits=12, decimal_places=2)
     unit_price = models.DecimalField(max_digits=12, decimal_places=2)
     points_per_unit = models.PositiveIntegerField(default=0)
+    selected_options = models.JSONField(default=list, blank=True)
+    packaging_notes = models.TextField(blank=True, default='')
 
-    # Delivery arrangement snapshot
+    # Delivery arrangement snapshot & additional deduction
     delivery_method = models.CharField(max_length=16, default='pickup')
     delivery_fee_method = models.CharField(max_length=16, default='separate')
     delivery_fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
@@ -44,6 +60,8 @@ class Sale(TimeStampedUUIDModel):
         'delivery.DeliveryZone', on_delete=models.SET_NULL, null=True, blank=True, related_name='sales'
     )
     delivery_status = models.CharField(max_length=16, default='pending')
+    additional_expense = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    expense_note = models.CharField(max_length=255, blank=True, default='')
 
     # Server-calculated financials
     reseller_earning = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))

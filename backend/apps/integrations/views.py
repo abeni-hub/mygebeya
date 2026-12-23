@@ -8,10 +8,18 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.accounts.models import User
 from apps.accounts.serializers import UserSerializer
 from apps.common.exceptions import ConflictError
+from apps.common.permissions import HasOrganization, IsOwner
+from apps.organizations.models import OrganizationSettings
 from .models import TelegramIdentity, TelegramWebhookEvent
-from .telegram import build_bot_command_response, send_telegram_message, verify_telegram_webapp_init_data
+from .telegram import (
+    build_bot_command_response,
+    inspect_telegram_chat_permissions,
+    send_telegram_message,
+    verify_telegram_webapp_init_data,
+)
 
 
 class TelegramAuthView(APIView):
@@ -167,9 +175,16 @@ class TelegramWebhookView(APIView):
         tg_user_id = from_user.get('id')
         text = message.get('text', '')
 
-        # Do not process or leak private info in group chats
-        if chat_type != 'private' or not tg_user_id or not chat_id:
+        # In group chats only respond to /chatid to assist owner configuration; never leak private org data
+        if chat_type != 'private':
+            if chat_id and (text or '').strip().split()[0].split('@')[0].lower() == '/chatid':
+                send_telegram_message(
+                    chat_id=chat_id,
+                    text=f'Group Chat ID: <code>{chat_id}</code>\nCopy this ID into Settings → Telegram Weekly Reports.',
+                )
             return Response({'ok': True, 'ignored_group': True}, status=status.HTTP_200_OK)
+        if not tg_user_id or not chat_id:
+            return Response({'ok': True}, status=status.HTTP_200_OK)
 
         identity = TelegramIdentity.objects.select_related('user').filter(telegram_user_id=tg_user_id).first()
         if identity and identity.chat_id != chat_id:
@@ -183,3 +198,76 @@ class TelegramWebhookView(APIView):
         )
         send_telegram_message(chat_id=chat_id, text=reply['text'], reply_markup=reply.get('reply_markup'))
         return Response({'ok': True, 'reply': reply}, status=status.HTTP_200_OK)
+
+
+def get_telegram_delivery_status_for_org(organization) -> dict:
+    bot_token = getattr(settings, 'TELEGRAM_BOT_TOKEN', '')
+    bot_username = getattr(settings, 'TELEGRAM_BOT_USERNAME', '')
+    org_settings = OrganizationSettings.objects.filter(organization=organization).first()
+    group_id = ((org_settings.telegram_owner_group_id if org_settings else '') or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')).strip()
+    group_title = (org_settings.telegram_owner_group_title if org_settings else '').strip()
+
+    owner_users = list(
+        User.objects.filter(organization=organization, role=User.Role.OWNER, is_active=True)
+        .select_related('telegram_identity')
+        .order_by('-id')
+    )
+    if organization.owner_id:
+        owner_users.sort(key=lambda u: 0 if u.id == organization.owner_id else 1)
+
+    owner_identity = None
+    for ow in owner_users:
+        ident = getattr(ow, 'telegram_identity', None)
+        if ident:
+            owner_identity = ident
+            break
+
+    owner_linked = owner_identity is not None
+    owner_private_ready = bool(owner_identity and owner_identity.chat_id)
+    bot_handle = f'@{bot_username.lstrip("@")}' if bot_username else 'your shop Telegram bot'
+    owner_instruction = ''
+    if not bot_token:
+        owner_instruction = 'Telegram bot token is not configured on the backend server.'
+    elif not owner_linked:
+        owner_instruction = f'Owner must open {bot_handle}, launch the Mini App once while signed in to link their Telegram account, and send /start in private chat.'
+    elif not owner_private_ready:
+        owner_instruction = f'Owner must open {bot_handle} in a private chat and tap /start once so the bot can deliver private commission reports.'
+
+    return {
+        'bot_configured': bool(bot_token),
+        'bot_username': bot_username,
+        'group_configured': bool(group_id),
+        'group_title': group_title,
+        'owner_linked': owner_linked,
+        'owner_private_ready': owner_private_ready,
+        'owner_instruction': owner_instruction,
+    }
+
+
+class TelegramDeliveryStatusView(APIView):
+    permission_classes = [HasOrganization]
+
+    def get(self, request):
+        data = get_telegram_delivery_status_for_org(request.user.organization)
+        return Response(data)
+
+
+class TelegramVerifyGroupView(APIView):
+    permission_classes = [IsOwner]
+
+    def post(self, request):
+        org = request.user.organization
+        org_settings, _ = OrganizationSettings.objects.get_or_create(
+            organization=org,
+            defaults={'shop_name': org.name, 'phone': org.phone, 'currency': org.currency},
+        )
+        raw_id = request.data.get('chat_id')
+        target_id = str(raw_id).strip() if raw_id is not None and str(raw_id).strip() else (
+            org_settings.telegram_owner_group_id or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')
+        ).strip()
+        result = inspect_telegram_chat_permissions(chat_id=target_id)
+        if result.get('ok') and result.get('chat_title') and not raw_id:
+            if org_settings.telegram_owner_group_title != result['chat_title']:
+                org_settings.telegram_owner_group_title = result['chat_title']
+                org_settings.save(update_fields=['telegram_owner_group_title', 'updated_at'])
+        return Response(result, status=status.HTTP_200_OK)

@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import { CheckCircle2, Save, Send, ShieldAlert } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, SectionCard, Field } from '@/components/ui';
+import { Badge } from '@/components/Badges';
 import { ThemeSwitch } from '@/components/ThemeSwitch';
 import { ChangePasswordCard } from '@/components/ChangePasswordCard';
-import type { AppSettings as SettingsData } from '@/types';
+import type { AppSettings as SettingsData, TelegramVerifyGroupResult } from '@/types';
 
 export default function SettingsPage() {
-  const { settings, updateSettings } = useStore();
+  const { settings, updateSettings, telegramDeliveryStatus, verifyOwnerTelegramGroup, role } = useStore();
   const [form, setForm] = useState<SettingsData>(settings);
   const [saving, setSaving] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<TelegramVerifyGroupResult | null>(null);
 
   useEffect(() => {
     setForm(settings);
@@ -26,6 +29,22 @@ export default function SettingsPage() {
       // Toast handled by store
     } finally {
       setSaving(false);
+    }
+  };
+
+  const checkGroup = async () => {
+    if (verifying) return;
+    setVerifying(true);
+    try {
+      const res = await verifyOwnerTelegramGroup(form.telegramOwnerGroupId);
+      setVerifyResult(res);
+      if (res.chat_title && !form.telegramOwnerGroupTitle) {
+        setForm((prev) => ({ ...prev, telegramOwnerGroupTitle: res.chat_title }));
+      }
+    } catch {
+      // Toast handled by store
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -65,6 +84,14 @@ export default function SettingsPage() {
             <Field label="Points rule: 1 point per X ETB of product value">
               <input className="input" type="number" min={1} value={form.pointsPerBirr} onChange={(e) => set('pointsPerBirr', Number(e.target.value))} />
             </Field>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Weekly bonus points" hint="Added when reseller meets minimum points.">
+                <input className="input" type="number" min={0} value={form.weeklyBonusPoints} onChange={(e) => set('weeklyBonusPoints', Math.max(0, Number(e.target.value)))} />
+              </Field>
+              <Field label="Min weekly points for bonus">
+                <input className="input" type="number" min={0} value={form.weeklyBonusMinPoints} onChange={(e) => set('weeklyBonusMinPoints', Math.max(0, Number(e.target.value)))} />
+              </Field>
+            </div>
             <Field label="Weekly settlement day">
               <select className="input" value={form.weeklySettlementDay} onChange={(e) => set('weeklySettlementDay', e.target.value)}>
                 {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((d) => (
@@ -75,6 +102,79 @@ export default function SettingsPage() {
           </div>
         </SectionCard>
       </div>
+
+      {role === 'owner' && (
+        <SectionCard
+          title="Telegram Weekly Commission Delivery"
+          description="Configure where resellers send their Monday commission reports."
+          actions={
+            telegramDeliveryStatus?.botConfigured ? (
+              <Badge tone="green">Bot configured</Badge>
+            ) : (
+              <Badge tone="amber">Bot token missing</Badge>
+            )
+          }
+        >
+          <div className="space-y-4">
+            <div className="rounded-lg border border-edge bg-surface-muted p-3.5 text-sm space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-ink flex items-center gap-2">
+                  <Send size={15} className="text-accent shrink-0" />
+                  Owner private chat delivery
+                </span>
+                {telegramDeliveryStatus?.ownerPrivateReady ? (
+                  <Badge tone="green"><CheckCircle2 size={12} /> Ready</Badge>
+                ) : (
+                  <Badge tone="amber"><ShieldAlert size={12} /> Action needed</Badge>
+                )}
+              </div>
+              <p className="text-xs text-ink-secondary">
+                {telegramDeliveryStatus?.ownerPrivateReady
+                  ? `Your private Telegram chat is linked and started${telegramDeliveryStatus.botUsername ? ` with @${telegramDeliveryStatus.botUsername.replace(/^@/, '')}` : ''}.`
+                  : telegramDeliveryStatus?.ownerInstruction || 'Open your shop Telegram bot in a private chat, send /start, and open the Mini App while signed in to link your account.'}
+              </p>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field
+                label="Owner Telegram Group Chat ID"
+                hint="Add the bot to your owner group, send /chatid in that group, and paste the negative ID (e.g. -100...)."
+              >
+                <input
+                  className="input font-mono text-sm"
+                  value={form.telegramOwnerGroupId}
+                  onChange={(e) => set('telegramOwnerGroupId', e.target.value)}
+                  placeholder="-1001234567890"
+                />
+              </Field>
+              <Field label="Owner group name (optional)">
+                <input
+                  className="input"
+                  value={form.telegramOwnerGroupTitle}
+                  onChange={(e) => set('telegramOwnerGroupTitle', e.target.value)}
+                  placeholder="e.g. Aurora Owners & Resellers"
+                />
+              </Field>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                disabled={verifying || !form.telegramOwnerGroupId.trim()}
+                onClick={() => void checkGroup()}
+              >
+                {verifying ? 'Checking permissions...' : 'Check bot group permissions'}
+              </button>
+              {verifyResult && (
+                <span className={`text-xs font-medium ${verifyResult.can_send_messages ? 'text-success' : 'text-danger'}`}>
+                  {verifyResult.chat_title ? `${verifyResult.chat_title}: ` : ''}{verifyResult.detail}
+                </span>
+              )}
+            </div>
+          </div>
+        </SectionCard>
+      )}
 
       <SectionCard
         title="Image storage"

@@ -21,6 +21,7 @@ import {
   Settings,
   ShoppingBag,
   ShoppingCart,
+  Store,
   Truck,
   User,
   Users,
@@ -44,6 +45,7 @@ interface NavItem {
 
 const OWNER_NAV: NavItem[] = [
   { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: <LayoutDashboard size={18} /> },
+  { id: 'in-shop-sale', label: 'In-Shop Sales', shortLabel: 'In-Shop', icon: <Store size={18} /> },
   { id: 'quick-register', label: 'Quick Register', shortLabel: 'Quick', icon: <ClipboardPlus size={18} /> },
   { id: 'products', label: 'Products', shortLabel: 'Products', icon: <Package size={18} /> },
   { id: 'inventory', label: 'Inventory', shortLabel: 'Inventory', icon: <Boxes size={18} /> },
@@ -60,6 +62,7 @@ const OWNER_NAV: NavItem[] = [
 ];
 
 const OPERATOR_NAV: NavItem[] = [
+  { id: 'in-shop-sale', label: 'In-Shop Sales', shortLabel: 'In-Shop', icon: <Store size={18} /> },
   { id: 'quick-register', label: 'Quick Register', shortLabel: 'Quick', icon: <ClipboardPlus size={18} /> },
   { id: 'products', label: 'Products', shortLabel: 'Products', icon: <Package size={18} /> },
   { id: 'inventory', label: 'Inventory', shortLabel: 'Inventory', icon: <Boxes size={18} /> },
@@ -70,6 +73,7 @@ const OPERATOR_NAV: NavItem[] = [
 ];
 
 const STAFF_NAV: NavItem[] = [
+  { id: 'in-shop-sale', label: 'In-Shop Sales', shortLabel: 'In-Shop', icon: <Store size={18} /> },
   { id: 'quick-register', label: 'Quick Register', shortLabel: 'Quick', icon: <ClipboardPlus size={18} /> },
   { id: 'inventory', label: 'Branch Stock', shortLabel: 'Stock', icon: <Boxes size={18} /> },
   { id: 'branches', label: 'Transfers & History', shortLabel: 'Transfers', icon: <Warehouse size={18} /> },

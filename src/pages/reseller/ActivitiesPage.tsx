@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Package, ShoppingCart } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, resellerEarningsOf } from '@/lib/store';
 import { PageHeader, EmptyState } from '@/components/ui';
 import { OrderBadge, ReservationBadge, SaleStatusBadge, DeliveryStatusBadge, Badge } from '@/components/Badges';
+import { PackagingOptionsList } from '@/components/PackagingOptionsPicker';
 import { primaryPhotoOf } from '@/lib/product';
 import { cn, formatETB, relativeTime } from '@/lib/format';
 
@@ -100,12 +101,20 @@ export default function ActivitiesPage() {
               return (
                 <div key={s.id} className="card p-4 flex flex-wrap sm:flex-nowrap items-center gap-3">
                   {thumb && <img src={thumb.url} alt="" className="w-12 h-12 rounded-lg object-cover border border-edge shrink-0" />}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-ink truncate">{p?.name ?? s.productId} · {s.quantity} × {formatETB(s.unitPrice)}</p>
-                    <p className="text-xs text-ink-muted break-words">{s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)} · <span className="uppercase tracking-wide">{s.deliveryMethod}</span></p>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <p className="text-sm font-semibold text-ink truncate">{p?.name ?? s.productName ?? s.productId} · {s.quantity} × {formatETB(s.unitPrice)}</p>
+                    <p className="text-xs text-ink-muted break-words">
+                      {s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)} · <span className="uppercase tracking-wide">{s.deliveryMethod}</span>
+                      {s.assistedByName ? ` · Assisted by ${s.assistedByName}` : ''}
+                    </p>
+                    {s.salesChannel === 'in-shop-assisted' && (
+                      <Badge tone="blue">In-shop assisted sale</Badge>
+                    )}
+                    <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} />
                   </div>
                   <div className="text-right space-y-1 shrink-0 ml-auto">
                     <p className="text-sm font-bold text-ink">{formatETB(s.unitPrice * s.quantity)}</p>
+                    <p className="text-xs font-semibold text-accent">Commission: {formatETB(resellerEarningsOf(s))}</p>
                     <div className="flex flex-wrap gap-1 justify-end">
                       <SaleStatusBadge status={s.status} />
                       {s.deliveryMethod === 'delivery' && <DeliveryStatusBadge status={s.deliveryStatus} />}

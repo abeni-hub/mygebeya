@@ -7,7 +7,7 @@ from apps.audit.services import log_audit
 from apps.branches.models import Branch
 from apps.common.exceptions import ConflictError, DomainError, InsufficientStockError
 from apps.inventory.models import BranchStock, Product, StockMovement
-from apps.inventory.services import sync_product_status
+from apps.inventory.services import sync_product_status, validate_and_snapshot_options
 from apps.notifications.models import Notification
 from apps.notifications.services import emit_notification
 from .models import Order, OrderItem, Reservation
@@ -219,13 +219,20 @@ def create_order(
     reseller,
     branch: Branch,
     customer_name: str,
-    customer_phone: str,
+    customer_phone: str = '',
     customer_address: str = '',
+    customer_reference: str = '',
     items_input: list[dict],
     reservation: Reservation | None = None,
+    sales_channel: str = Order.SalesChannel.RESELLER_DIRECT,
+    assisted_by=None,
 ) -> Order:
     if not items_input:
         raise DomainError('Order must contain at least one item.')
+    if sales_channel == Order.SalesChannel.DIRECT_SHOP:
+        reseller = None
+    elif reseller is None:
+        raise DomainError('A referring reseller is required for this sales channel.')
     if reservation is not None:
         reservation = Reservation.objects.select_for_update().get(id=reservation.id)
         if reservation.status != Reservation.Status.APPROVED:
@@ -235,11 +242,14 @@ def create_order(
     order = Order.objects.create(
         organization=organization,
         reseller=reseller,
+        assisted_by=assisted_by,
+        sales_channel=sales_channel,
         branch=branch,
         reservation=reservation,
         customer_name=customer_name,
         customer_phone=customer_phone,
         customer_address=customer_address,
+        customer_reference=customer_reference,
         order_status=Order.OrderStatus.CONFIRMED,
     )
     for item in items_input:
@@ -248,6 +258,12 @@ def create_order(
         unit_price: Decimal = item['unit_price']
         if qty <= 0:
             raise DomainError('Item quantity must be positive.')
+        option_snaps, _ = validate_and_snapshot_options(
+            organization=organization,
+            product=product,
+            raw_selections=item.get('selected_options'),
+            sale_quantity=qty,
+        )
         OrderItem.objects.create(
             order=order,
             product=product,
@@ -255,13 +271,15 @@ def create_order(
             product_code_snapshot=product.code,
             wholesale_price_snapshot=product.wholesale_price,
             unit_price=unit_price,
-            points_per_unit_snapshot=product.points,
+            points_per_unit_snapshot=product.points if reseller else 0,
             quantity=qty,
+            selected_options=option_snaps,
+            packaging_notes=item.get('packaging_notes', ''),
         )
     if reservation is not None:
         reservation.status = Reservation.Status.CONVERTED
         reservation.save(update_fields=['status', 'updated_at'])
-        _release_stock_for_reservation(reservation, reseller, f'Converted to {order.code}')
+        _release_stock_for_reservation(reservation, reseller or assisted_by, f'Converted to {order.code}')
     return order
 
 

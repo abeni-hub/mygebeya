@@ -1,33 +1,59 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Truck } from 'lucide-react';
+import { Download, Pencil, Truck } from 'lucide-react';
 import { useStore, resellerEarningsOf, ownerDueOf } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
-import { DeliveryStatusBadge } from '@/components/Badges';
-import { Dialog } from '@/components/Dialog';
+import { Badge, DeliveryStatusBadge } from '@/components/Badges';
+import { Dialog, Field, FormActions } from '@/components/Dialog';
+import { PackagingOptionsList } from '@/components/PackagingOptionsPicker';
 import { formatETB, formatDateTime, relativeTime } from '@/lib/format';
-import type { DeliveryStatus, Sale } from '@/types';
+import type { DeliveryStatus, Sale, SalesChannel } from '@/types';
+
+const CHANNEL_LABEL: Record<SalesChannel, string> = {
+  'reseller-direct': 'Reseller Sale',
+  'in-shop-assisted': 'In-Shop Assisted',
+  'direct-shop': 'Direct Shop',
+};
 
 const csvCell = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
 
 export default function SalesPage() {
-  const { sales, products, resellers, zones, updateSaleDelivery, pushToast } = useStore();
+  const { sales, products, resellers, zones, role, updateSaleDelivery, correctSaleAttribution, pushToast } = useStore();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [resellerFilter, setResellerFilter] = useState('all');
   const [detail, setDetail] = useState<Sale | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [attrTarget, setAttrTarget] = useState<Sale | null>(null);
+  const [attrChannel, setAttrChannel] = useState<SalesChannel>('in-shop-assisted');
+  const [attrResellerId, setAttrResellerId] = useState('');
+  const [attrReason, setAttrReason] = useState('');
+  const [attrSaving, setAttrSaving] = useState(false);
+
+  const openAttributionEdit = (s: Sale) => {
+    setAttrTarget(s);
+    setAttrChannel(s.salesChannel || (s.resellerId ? 'reseller-direct' : 'direct-shop'));
+    setAttrResellerId(s.resellerId || '');
+    setAttrReason('');
+  };
 
   const filtered = useMemo(
     () =>
       sales
         .filter((s) => (statusFilter === 'all' ? true : s.deliveryStatus === statusFilter))
-        .filter((s) => (resellerFilter === 'all' ? true : s.resellerId === resellerFilter))
+        .filter((s) => (
+          resellerFilter === 'all'
+            ? true
+            : resellerFilter === 'direct-shop'
+              ? !s.resellerId
+              : s.resellerId === resellerFilter
+        ))
         .filter((s) => {
           if (!query) return true;
           const product = products.find((p) => p.id === s.productId);
           return (
             s.customerName.toLowerCase().includes(query.toLowerCase()) ||
-            s.id.toLowerCase().includes(query.toLowerCase()) ||
+            (s.code ?? s.id).toLowerCase().includes(query.toLowerCase()) ||
+            (s.customerReference ?? '').toLowerCase().includes(query.toLowerCase()) ||
             (product?.name.toLowerCase().includes(query.toLowerCase()) ?? false)
           );
         }),
@@ -41,12 +67,24 @@ export default function SalesPage() {
   const failedDeliveries = sales.filter((s) => s.deliveryStatus === 'failed' || s.deliveryStatus === 'returned');
 
   const exportCsv = () => {
-    const header = 'Sale,Date,Product,Reseller,Customer,Qty,Unit price,Total,Earnings\n';
+    const header = 'Sale,Date,Channel,Product,Reseller,Assisted By,Customer,Qty,Unit price,Total,Earnings\n';
     const rows = filtered
       .map((s) => {
-        const p = products.find((x) => x.id === s.productId)?.name ?? '';
-        const r = resellers.find((x) => x.id === s.resellerId)?.name ?? '';
-        return [s.id, s.createdAt.slice(0, 10), p, r, s.customerName, s.quantity, s.unitPrice, s.unitPrice * s.quantity, resellerEarningsOf(s)]
+        const p = products.find((x) => x.id === s.productId)?.name ?? s.productName ?? '';
+        const r = s.resellerId ? (resellers.find((x) => x.id === s.resellerId)?.name ?? s.resellerName ?? '') : 'Direct Shop';
+        return [
+          s.code ?? s.id,
+          s.createdAt.slice(0, 10),
+          CHANNEL_LABEL[s.salesChannel ?? 'reseller-direct'],
+          p,
+          r,
+          s.assistedByName ?? '',
+          s.customerName,
+          s.quantity,
+          s.unitPrice,
+          s.unitPrice * s.quantity,
+          resellerEarningsOf(s),
+        ]
           .map(csvCell)
           .join(',');
       })
@@ -110,7 +148,11 @@ export default function SalesPage() {
           value={resellerFilter}
           onChange={setResellerFilter}
           ariaLabel="Filter by reseller"
-          options={[{ value: 'all', label: 'All resellers' }, ...resellers.map((r) => ({ value: r.id, label: r.name }))]}
+          options={[
+            { value: 'all', label: 'All channels & resellers' },
+            { value: 'direct-shop', label: 'Direct shop sales' },
+            ...resellers.map((r) => ({ value: r.id, label: r.name })),
+          ]}
         />
       </div>
 
@@ -132,7 +174,17 @@ export default function SalesPage() {
                       <button className="font-semibold text-sm text-ink text-left hover:text-accent break-words" onClick={() => setDetail(s)}>
                         {product?.name ?? '—'} ×{s.quantity}
                       </button>
-                      <p className="text-xs text-ink-muted mt-0.5 truncate">{reseller?.name ?? '—'} · {s.customerName}</p>
+                      <p className="text-xs text-ink-muted mt-0.5 truncate">
+                        {s.resellerId ? (reseller?.name ?? s.resellerName ?? 'Reseller') : 'Direct Shop'} · {s.customerName}
+                      </p>
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {s.salesChannel && s.salesChannel !== 'reseller-direct' && (
+                          <Badge tone={s.salesChannel === 'in-shop-assisted' ? 'blue' : 'gray'}>
+                            {CHANNEL_LABEL[s.salesChannel]}
+                          </Badge>
+                        )}
+                      </div>
+                      <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} />
                       <p className="type-caption mt-0.5">{relativeTime(s.createdAt)}</p>
                     </div>
                     <DeliveryStatusBadge status={s.deliveryStatus} />
@@ -185,11 +237,22 @@ export default function SalesPage() {
                     return (
                       <tr key={s.id} className="hover:bg-surface-muted/60">
                         <td className="table-td">
-                          <button className="font-medium hover:text-accent text-left" onClick={() => setDetail(s)}>{s.id}</button>
+                          <button className="font-medium hover:text-accent text-left" onClick={() => setDetail(s)}>{s.code ?? s.id}</button>
                           <p className="text-xs text-ink-muted">{relativeTime(s.createdAt)}</p>
                         </td>
-                        <td className="table-td">{product?.name ?? '—'}<p className="text-xs text-ink-muted">×{s.quantity}</p></td>
-                        <td className="table-td">{reseller?.name ?? '—'}</td>
+                        <td className="table-td">
+                          <p>{product?.name ?? s.productName ?? '—'}</p>
+                          <p className="text-xs text-ink-muted">×{s.quantity}</p>
+                          <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} />
+                        </td>
+                        <td className="table-td">
+                          <p>{s.resellerId ? (reseller?.name ?? s.resellerName ?? '—') : 'Direct Shop'}</p>
+                          {s.salesChannel && s.salesChannel !== 'reseller-direct' && (
+                            <Badge tone={s.salesChannel === 'in-shop-assisted' ? 'blue' : 'gray'} className="mt-0.5">
+                              {CHANNEL_LABEL[s.salesChannel]}
+                            </Badge>
+                          )}
+                        </td>
                         <td className="table-td">{s.customerName}</td>
                         <td className="table-td font-semibold">{formatETB(s.unitPrice * s.quantity)}</td>
                         <td className="table-td">{formatETB(resellerEarningsOf(s))}</td>
@@ -219,16 +282,36 @@ export default function SalesPage() {
         </SectionCard>
       )}
 
-      <Dialog open={!!detail} onClose={() => setDetail(null)} title={`Sale ${detail?.id ?? ''}`} description={detail ? formatDateTime(detail.createdAt) : ''}>
+      <Dialog
+        open={!!detail}
+        onClose={() => setDetail(null)}
+        title={`Sale ${detail?.code ?? detail?.id ?? ''}`}
+        description={detail ? formatDateTime(detail.createdAt) : ''}
+        footer={
+          detail && role === 'owner' ? (
+            <FormActions>
+              <button type="button" className="btn-secondary" onClick={() => setDetail(null)}>Close</button>
+              <button type="button" className="btn-primary" onClick={() => { openAttributionEdit(detail); setDetail(null); }}>
+                <Pencil size={14} /> Edit attribution
+              </button>
+            </FormActions>
+          ) : undefined
+        }
+      >
         {detail && (
           <div className="space-y-4 text-sm">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Info label="Product" value={`${products.find((p) => p.id === detail.productId)?.name ?? 'Product'} ×${detail.quantity}`} />
-              <Info label="Reseller" value={resellers.find((r) => r.id === detail.resellerId)?.name ?? ''} />
+              <Info label="Product" value={`${products.find((p) => p.id === detail.productId)?.name ?? detail.productName ?? 'Product'} ×${detail.quantity}`} />
+              <Info label="Channel" value={CHANNEL_LABEL[detail.salesChannel ?? 'reseller-direct']} />
+              <Info label="Attributed reseller" value={detail.resellerId ? (resellers.find((r) => r.id === detail.resellerId)?.name ?? detail.resellerName ?? '') : 'Direct Shop (None)'} />
+              {detail.assistedByName && <Info label="Assisted by" value={detail.assistedByName} />}
               <Info label="Customer" value={detail.customerName} />
               <Info label="Phone" value={detail.customerPhone} />
               <Info label="Selling price" value={formatETB(detail.unitPrice)} />
               <Info label="Wholesale price" value={formatETB(detail.wholesalePrice)} />
+              {(detail.additionalExpense ?? 0) > 0 && (
+                <Info label="Additional deduction" value={`${formatETB(detail.additionalExpense ?? 0)}${detail.expenseNote ? ` (${detail.expenseNote})` : ''}`} />
+              )}
               <Info label="Delivery" value={detail.deliveryMethod === 'pickup' ? 'Customer pickup' : 'Delivery'} />
               <Info label="Fee arrangement" value={detail.deliveryFeeMethod === 'included' ? 'Included in price' : detail.deliveryFeeMethod === 'separate' ? 'Charged separately' : 'Custom arrangement'} />
               {detail.deliveryMethod === 'delivery' && (
@@ -239,13 +322,78 @@ export default function SalesPage() {
                 </>
               )}
             </div>
+            {detail.customerReference && (
+              <div className="rounded-lg border border-edge bg-surface-muted p-3">
+                <p className="text-xs text-ink-muted mb-0.5">Customer reference</p>
+                <p className="text-sm text-ink break-words">{detail.customerReference}</p>
+              </div>
+            )}
+            <PackagingOptionsList options={detail.selectedOptions} notes={detail.packagingNotes} />
             <div className="rounded-lg bg-accent-soft border border-accent-border p-3">
               <p className="text-xs text-accent font-medium">Reseller earnings from this sale</p>
               <p className="text-lg font-bold text-ink">{formatETB(resellerEarningsOf(detail))}</p>
-              <p className="text-xs text-ink-secondary">Owner receives {formatETB(ownerDueOf(detail))} wholesale payment.</p>
+              <p className="text-xs text-ink-secondary">Owner receives {formatETB(ownerDueOf(detail))}.</p>
             </div>
           </div>
         )}
+      </Dialog>
+
+      <Dialog
+        open={!!attrTarget}
+        onClose={() => !attrSaving && setAttrTarget(null)}
+        closeDisabled={attrSaving}
+        title="Correct sale attribution"
+        description={`Audited attribution update for ${attrTarget?.code ?? attrTarget?.id ?? ''}. Points ledger and commissions are rebalanced safely.`}
+        footer={
+          attrTarget && (
+            <FormActions>
+              <button type="button" className="btn-secondary" disabled={attrSaving} onClick={() => setAttrTarget(null)}>Cancel</button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={attrSaving || attrReason.trim().length < 3 || (attrChannel !== 'direct-shop' && !attrResellerId)}
+                onClick={async () => {
+                  setAttrSaving(true);
+                  try {
+                    await correctSaleAttribution(attrTarget.id, {
+                      salesChannel: attrChannel,
+                      resellerId: attrChannel === 'direct-shop' ? null : attrResellerId,
+                      reason: attrReason.trim(),
+                    });
+                    setAttrTarget(null);
+                  } finally {
+                    setAttrSaving(false);
+                  }
+                }}
+              >
+                {attrSaving ? 'Updating...' : 'Save attribution'}
+              </button>
+            </FormActions>
+          )
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Sales channel">
+            <select className="input" value={attrChannel} onChange={(e) => setAttrChannel(e.target.value as SalesChannel)}>
+              <option value="in-shop-assisted">In-Shop Assisted Sale</option>
+              <option value="reseller-direct">Reseller Telegram / Online</option>
+              <option value="direct-shop">Direct Shop Sale (No Reseller)</option>
+            </select>
+          </Field>
+          {attrChannel !== 'direct-shop' && (
+            <Field label="Attributed reseller *">
+              <select className="input" value={attrResellerId} onChange={(e) => setAttrResellerId(e.target.value)}>
+                <option value="">Select reseller...</option>
+                {resellers.filter((r) => r.status === 'active').map((r) => (
+                  <option key={r.id} value={r.id}>{r.name}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Audit reason *">
+            <input className="input" value={attrReason} onChange={(e) => setAttrReason(e.target.value)} placeholder="Why attribution is being corrected..." />
+          </Field>
+        </div>
       </Dialog>
     </div>
   );

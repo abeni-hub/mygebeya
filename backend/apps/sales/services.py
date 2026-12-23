@@ -2,17 +2,23 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.audit.services import log_audit
 from apps.branches.models import Branch
 from apps.common.exceptions import ConflictError, DomainError, InsufficientStockError
 from apps.common.utils import week_key_of
 from apps.delivery.models import DeliveryRecord, DeliveryZone
 from apps.inventory.models import BranchStock, Product, StockMovement
-from apps.inventory.services import sync_product_status
+from apps.inventory.services import sync_product_status, validate_and_snapshot_options
 from apps.notifications.models import Notification
 from apps.notifications.services import emit_notification
+from apps.orders.models import Order, OrderItem
 from apps.promotions.services import evaluate_promotions_for_sale, record_promotion_applications
-from apps.rewards.services import award_points_for_sale, reverse_points_for_sale
+from apps.rewards.services import (
+    adjust_points_on_attribution_change,
+    award_points_for_sale,
+    reverse_points_for_sale,
+)
 from .models import Sale, SaleReturn
 
 
@@ -24,10 +30,118 @@ def calculate_reseller_earning(
     delivery_fee: Decimal = Decimal('0.00'),
     delivery_fee_payer: str = 'customer',
     reseller_bonus: Decimal = Decimal('0.00'),
+    additional_expense: Decimal = Decimal('0.00'),
 ) -> Decimal:
     margin = (unit_price - wholesale_price) * quantity
     fee_cost = delivery_fee if delivery_fee_payer == 'reseller' else Decimal('0.00')
-    return margin - fee_cost + reseller_bonus
+    return margin - fee_cost - additional_expense + reseller_bonus
+
+
+def _tracked_packaging_requirements(selected_options: list[dict] | None, sale_quantity: int) -> dict[str, tuple[Product | None, int]]:
+    totals: dict[str, tuple[Product | None, int]] = {}
+    for opt in selected_options or []:
+        t_pid = opt.get('tracked_product_id')
+        per_unit = int(opt.get('tracked_quantity_per_unit') or 0)
+        if not t_pid or per_unit <= 0:
+            continue
+        prev_prod, prev_qty = totals.get(str(t_pid), (None, 0))
+        totals[str(t_pid)] = (prev_prod, prev_qty + per_unit * sale_quantity)
+    if totals:
+        for prod in Product.objects.filter(id__in=list(totals.keys())):
+            _, qty = totals[str(prod.id)]
+            totals[str(prod.id)] = (prod, qty)
+    return totals
+
+
+def _lock_and_commit_branch_stock(
+    *,
+    branch: Branch,
+    requirements: dict[str, tuple[Product, int]],
+) -> dict[str, BranchStock]:
+    exact_reqs = {
+        str(pid): (prod, qty)
+        for pid, (prod, qty) in requirements.items()
+        if prod and prod.stock_mode == Product.StockMode.EXACT and qty > 0
+    }
+    if not exact_reqs:
+        return {}
+
+    sorted_ids = sorted(exact_reqs.keys())
+    locked_rows = {
+        str(bs.product_id): bs
+        for bs in BranchStock.objects.select_for_update()
+        .filter(branch=branch, product_id__in=sorted_ids)
+        .order_by('product_id')
+    }
+    for pid in sorted_ids:
+        prod, req_qty = exact_reqs[pid]
+        bs = locked_rows.get(pid)
+        avail = bs.available_quantity if bs else 0
+        if not bs or avail < req_qty:
+            held_parts = []
+            if bs and bs.reserved_quantity:
+                held_parts.append(f'{bs.reserved_quantity} reserved')
+            if bs and bs.committed_quantity:
+                held_parts.append(f'{bs.committed_quantity} committed')
+            suffix = f" ({', '.join(held_parts)})" if held_parts else ''
+            raise InsufficientStockError(
+                f'Only {avail} unit(s) of {prod.name} available at {branch.name}{suffix}.'
+            )
+
+    for pid in sorted_ids:
+        _, req_qty = exact_reqs[pid]
+        bs = locked_rows[pid]
+        bs.committed_quantity += req_qty
+        bs.save(update_fields=['committed_quantity', 'updated_at'])
+
+    return locked_rows
+
+
+def _deduct_stock_for_completed_sale(*, sale: Sale, user) -> None:
+    requirements: dict[str, tuple[Product, int, str]] = {}
+    if sale.product.stock_mode == Product.StockMode.EXACT:
+        requirements[str(sale.product_id)] = (sale.product, sale.quantity, f'Sale {sale.code} completed')
+
+    pkg_reqs = _tracked_packaging_requirements(sale.selected_options, sale.quantity)
+    for t_pid, (t_prod, t_qty) in pkg_reqs.items():
+        if t_prod and t_prod.stock_mode == Product.StockMode.EXACT and t_qty > 0:
+            if t_pid in requirements:
+                _, prev_q, prev_note = requirements[t_pid]
+                requirements[t_pid] = (t_prod, prev_q + t_qty, prev_note)
+            else:
+                requirements[t_pid] = (t_prod, t_qty, f'Packaging for sale {sale.code}')
+
+    if not requirements:
+        return
+
+    sorted_ids = sorted(requirements.keys())
+    locked_rows = {
+        str(bs.product_id): bs
+        for bs in BranchStock.objects.select_for_update()
+        .filter(branch=sale.branch, product_id__in=sorted_ids)
+        .order_by('product_id')
+    }
+    for pid in sorted_ids:
+        prod, qty, note = requirements[pid]
+        bs = locked_rows[pid]
+        prev = bs.physical_quantity
+        bs.committed_quantity = max(0, bs.committed_quantity - qty)
+        bs.physical_quantity = prev - qty
+        bs.save(update_fields=['committed_quantity', 'physical_quantity', 'updated_at'])
+        StockMovement.objects.create(
+            organization=sale.organization,
+            product=prod,
+            branch=sale.branch,
+            kind=StockMovement.Kind.SALE,
+            quantity=-qty,
+            previous_balance=prev,
+            new_balance=bs.physical_quantity,
+            reference_type='Sale',
+            reference_id=str(sale.id),
+            recorded_by=user,
+            note=note,
+        )
+        sync_product_status(prod)
 
 
 @transaction.atomic
@@ -40,7 +154,8 @@ def create_sale(
     quantity: int,
     unit_price: Decimal,
     customer_name: str,
-    customer_phone: str,
+    customer_phone: str = '',
+    customer_reference: str = '',
     delivery_method: str = 'pickup',
     delivery_fee_method: str = 'separate',
     delivery_fee: Decimal = Decimal('0.00'),
@@ -49,35 +164,69 @@ def create_sale(
     customer_address: str = '',
     complete_immediately: bool = False,
     order=None,
+    additional_expense: Decimal = Decimal('0.00'),
+    expense_note: str = '',
+    selected_options=None,
+    packaging_notes: str = '',
+    sales_channel: str = Sale.SalesChannel.RESELLER_DIRECT,
+    assisted_by=None,
+    emit_alerts: bool = True,
 ) -> Sale:
     if product.organization_id != organization.id or branch.organization_id != organization.id:
         raise DomainError('Product and branch must belong to your organization.')
     if quantity <= 0:
         raise DomainError('Sale quantity must be positive.')
+    if product.status == Product.Status.ARCHIVED:
+        raise DomainError(f'Archived product "{product.name}" cannot be sold.')
 
-    if product.stock_mode == Product.StockMode.EXACT:
-        bs = BranchStock.objects.select_for_update().filter(product=product, branch=branch).first()
-        if not bs or bs.available_quantity < quantity:
-            avail = bs.available_quantity if bs else 0
-            raise InsufficientStockError(f'Only {avail} unit(s) available at {branch.name}.')
-        bs.committed_quantity += quantity
-        bs.save(update_fields=['committed_quantity', 'updated_at'])
+    if sales_channel == Sale.SalesChannel.DIRECT_SHOP:
+        reseller = None
+    elif reseller is None:
+        raise DomainError('A referring reseller is required for this sales channel.')
 
-    reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
+    option_snaps, tracked_allocations = validate_and_snapshot_options(
         organization=organization,
         product=product,
-        quantity=quantity,
-        reseller=reseller,
+        raw_selections=selected_options,
+        sale_quantity=quantity,
     )
-    earning = calculate_reseller_earning(
-        wholesale_price=product.wholesale_price,
-        unit_price=unit_price,
-        quantity=quantity,
-        delivery_fee=delivery_fee,
-        delivery_fee_payer=delivery_fee_payer,
-        reseller_bonus=reseller_bonus,
-    )
-    owner_due = max(Decimal('0.00'), (product.wholesale_price * quantity) - owner_reduction)
+
+    requirements: dict[str, tuple[Product, int]] = {}
+    if product.stock_mode == Product.StockMode.EXACT:
+        requirements[str(product.id)] = (product, quantity)
+    for t_prod, t_qty in tracked_allocations:
+        key = str(t_prod.id)
+        if key in requirements:
+            requirements[key] = (t_prod, requirements[key][1] + t_qty)
+        else:
+            requirements[key] = (t_prod, t_qty)
+    _lock_and_commit_branch_stock(branch=branch, requirements=requirements)
+
+    if reseller is not None:
+        reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
+            organization=organization,
+            product=product,
+            quantity=quantity,
+            reseller=reseller,
+        )
+        earning = calculate_reseller_earning(
+            wholesale_price=product.wholesale_price,
+            unit_price=unit_price,
+            quantity=quantity,
+            delivery_fee=delivery_fee,
+            delivery_fee_payer=delivery_fee_payer,
+            reseller_bonus=reseller_bonus,
+            additional_expense=additional_expense,
+        )
+        owner_due = max(Decimal('0.00'), (product.wholesale_price * quantity) - owner_reduction)
+        points_per_unit = product.points
+    else:
+        reseller_bonus = Decimal('0.00')
+        owner_reduction = Decimal('0.00')
+        promo_snaps = []
+        earning = Decimal('0.00')
+        owner_due = max(Decimal('0.00'), (unit_price * quantity) - additional_expense)
+        points_per_unit = 0
 
     delivery_rec = DeliveryRecord.objects.create(
         organization=organization,
@@ -98,21 +247,28 @@ def create_sale(
         product=product,
         branch=branch,
         reseller=reseller,
+        assisted_by=assisted_by,
+        sales_channel=sales_channel,
         delivery_record=delivery_rec,
         customer_name=customer_name,
         customer_phone=customer_phone,
+        customer_reference=customer_reference,
         quantity=quantity,
         product_name_snapshot=product.name,
         product_code_snapshot=product.code,
         wholesale_price=product.wholesale_price,
         unit_price=unit_price,
-        points_per_unit=product.points,
+        points_per_unit=points_per_unit,
+        selected_options=option_snaps,
+        packaging_notes=packaging_notes,
         delivery_method=delivery_method,
         delivery_fee_method=delivery_fee_method,
         delivery_fee=delivery_fee,
         delivery_fee_payer=delivery_fee_payer,
         delivery_zone=delivery_zone,
         delivery_status=delivery_rec.status,
+        additional_expense=additional_expense,
+        expense_note=expense_note,
         reseller_earning=earning,
         owner_due=owner_due,
         promotion_discount=reseller_bonus + owner_reduction,
@@ -121,47 +277,43 @@ def create_sale(
         week_key=week_key_of(),
     )
 
+    actor = assisted_by or reseller
     if complete_immediately and delivery_method == 'pickup':
-        sale = complete_sale(sale=sale, user=reseller)
+        sale = _complete_sale_locked(sale=sale, user=actor, emit_alerts=emit_alerts)
     else:
         sync_product_status(product)
-    emit_notification(
-        organization=organization,
-        audience=Notification.Audience.OWNER,
-        title='New sale recorded',
-        body=f'{reseller.full_name} recorded {quantity}x {product.name} ({unit_price} ETB each).',
-        kind=Notification.Kind.SUCCESS,
-    )
+        for t_prod, _ in tracked_allocations:
+            sync_product_status(t_prod)
+
+    if emit_alerts and reseller is not None:
+        if sales_channel == Sale.SalesChannel.RESELLER_DIRECT:
+            emit_notification(
+                organization=organization,
+                audience=Notification.Audience.OWNER,
+                title='New sale recorded',
+                body=f'{reseller.full_name} recorded {quantity}x {product.name} ({unit_price} ETB each).',
+                kind=Notification.Kind.SUCCESS,
+            )
+        elif sales_channel == Sale.SalesChannel.IN_SHOP_ASSISTED:
+            emit_notification(
+                organization=organization,
+                audience=Notification.Audience.RESELLER,
+                reseller=reseller,
+                title='In-shop sale attributed to you',
+                body=f'{quantity}x {product.name} sold at {branch.name} for your referred customer {customer_name}.',
+                kind=Notification.Kind.SUCCESS,
+            )
     return sale
 
 
-@transaction.atomic
-def complete_sale(*, sale: Sale, user) -> Sale:
+def _complete_sale_locked(*, sale: Sale, user, emit_alerts: bool = True) -> Sale:
     sale = Sale.objects.select_for_update().get(id=sale.id)
     if sale.status == Sale.Status.COMPLETED:
         raise ConflictError('Sale has already been completed.')
     if sale.status in (Sale.Status.CANCELLED, Sale.Status.RETURNED):
         raise ConflictError(f'Cannot complete sale in status "{sale.status}".')
 
-    if sale.product.stock_mode == Product.StockMode.EXACT:
-        bs = BranchStock.objects.select_for_update().get(product=sale.product, branch=sale.branch)
-        prev = bs.physical_quantity
-        bs.committed_quantity = max(0, bs.committed_quantity - sale.quantity)
-        bs.physical_quantity = prev - sale.quantity
-        bs.save(update_fields=['committed_quantity', 'physical_quantity', 'updated_at'])
-        StockMovement.objects.create(
-            organization=sale.organization,
-            product=sale.product,
-            branch=sale.branch,
-            kind=StockMovement.Kind.SALE,
-            quantity=-sale.quantity,
-            previous_balance=prev,
-            new_balance=bs.physical_quantity,
-            reference_type='Sale',
-            reference_id=str(sale.id),
-            recorded_by=user,
-            note=f'Sale {sale.code} completed',
-        )
+    _deduct_stock_for_completed_sale(sale=sale, user=user)
 
     if sale.delivery_record:
         sale.delivery_record.status = DeliveryRecord.Status.DELIVERED
@@ -169,11 +321,11 @@ def complete_sale(*, sale: Sale, user) -> Sale:
 
     sale.status = Sale.Status.COMPLETED
     sale.delivery_status = DeliveryRecord.Status.DELIVERED
-    sale.points_earned = sale.points_per_unit * sale.quantity
+    sale.points_earned = (sale.points_per_unit * sale.quantity) if sale.reseller_id else 0
     sale.completed_at = timezone.now()
     sale.save(update_fields=['status', 'delivery_status', 'points_earned', 'completed_at', 'updated_at'])
 
-    if sale.promotion_snapshot:
+    if sale.promotion_snapshot and sale.reseller_id:
         record_promotion_applications(sale=sale, snapshots=sale.promotion_snapshot)
     award_points_for_sale(sale=sale, user=user)
     sync_product_status(sale.product)
@@ -184,17 +336,463 @@ def complete_sale(*, sale: Sale, user) -> Sale:
         action='sale.completed',
         entity_type='Sale',
         entity_id=str(sale.id),
-        after_data={'status': sale.status, 'points_earned': sale.points_earned, 'reseller_earning': str(sale.reseller_earning)},
+        after_data={
+            'status': sale.status,
+            'points_earned': sale.points_earned,
+            'reseller_earning': str(sale.reseller_earning),
+            'sales_channel': sale.sales_channel,
+        },
     )
-    emit_notification(
-        organization=sale.organization,
-        audience=Notification.Audience.RESELLER,
-        reseller=sale.reseller,
-        title='Sale completed',
-        body=f'{sale.code} ({sale.product_name_snapshot} x{sale.quantity}) is completed (+{sale.points_earned} pts).',
-        kind=Notification.Kind.SUCCESS,
-    )
+    if emit_alerts and sale.reseller_id:
+        emit_notification(
+            organization=sale.organization,
+            audience=Notification.Audience.RESELLER,
+            reseller=sale.reseller,
+            title='Sale completed',
+            body=f'{sale.code} ({sale.product_name_snapshot} x{sale.quantity}) is completed (+{sale.points_earned} pts).',
+            kind=Notification.Kind.SUCCESS,
+        )
     return sale
+
+
+@transaction.atomic
+def complete_sale(*, sale: Sale, user) -> Sale:
+    return _complete_sale_locked(sale=sale, user=user, emit_alerts=True)
+
+
+@transaction.atomic
+def create_in_shop_checkout(
+    *,
+    organization,
+    assisted_by,
+    branch: Branch,
+    sales_channel: str,
+    reseller=None,
+    customer_name: str,
+    customer_phone: str = '',
+    customer_address: str = '',
+    customer_reference: str = '',
+    delivery_method: str = 'pickup',
+    delivery_fee_method: str = 'separate',
+    delivery_fee: Decimal = Decimal('0.00'),
+    delivery_fee_payer: str = 'customer',
+    delivery_zone: DeliveryZone | None = None,
+    complete_immediately: bool = True,
+    items_input: list[dict],
+) -> tuple[Order, list[Sale]]:
+    """Atomically record a single- or multi-product in-shop transaction with clear attribution."""
+    if branch.organization_id != organization.id:
+        raise DomainError('Selected branch does not belong to your organization.')
+    if not items_input:
+        raise DomainError('Select at least one product for this transaction.')
+
+    if sales_channel == Sale.SalesChannel.DIRECT_SHOP:
+        reseller = None
+    else:
+        if reseller is None:
+            raise DomainError('Select the referring reseller for an attributed sale, or switch channel to Direct Shop Sale.')
+        if reseller.organization_id != organization.id or reseller.role != User.Role.RESELLER:
+            raise DomainError('Referring reseller must belong to this organization.')
+        if not reseller.is_active:
+            raise DomainError('Inactive reseller accounts cannot be attributed new sales.')
+
+    # 1. Pre-validate every item and packaging option before locking or writing anything
+    prepared_items: list[dict] = []
+    stock_requirements: dict[str, tuple[Product, int]] = {}
+    for raw in items_input:
+        product: Product = raw['product']
+        qty: int = int(raw['quantity'])
+        unit_price: Decimal = raw['unit_price']
+        additional_expense: Decimal = raw.get('additional_expense') or Decimal('0.00')
+        if product.organization_id != organization.id:
+            raise DomainError(f'Product "{product.name}" does not belong to your organization.')
+        if product.status == Product.Status.ARCHIVED:
+            raise DomainError(f'Archived product "{product.name}" cannot be sold.')
+        if product.status == Product.Status.TEMPORARILY_UNAVAILABLE:
+            raise DomainError(f'Product "{product.name}" is temporarily unavailable.')
+        if qty <= 0:
+            raise DomainError('Quantity must be at least 1.')
+
+        option_snaps, tracked_allocations = validate_and_snapshot_options(
+            organization=organization,
+            product=product,
+            raw_selections=raw.get('selected_options'),
+            sale_quantity=qty,
+        )
+        if product.stock_mode == Product.StockMode.EXACT:
+            pid = str(product.id)
+            prev_qty = stock_requirements[pid][1] if pid in stock_requirements else 0
+            stock_requirements[pid] = (product, prev_qty + qty)
+        else:
+            bs = BranchStock.objects.filter(product=product, branch=branch).first()
+            if bs is not None and not bs.is_available:
+                raise InsufficientStockError(f'{product.name} is marked unavailable at {branch.name}.')
+        for t_prod, t_qty in tracked_allocations:
+            t_pid = str(t_prod.id)
+            prev_qty = stock_requirements[t_pid][1] if t_pid in stock_requirements else 0
+            stock_requirements[t_pid] = (t_prod, prev_qty + t_qty)
+
+        prepared_items.append({
+            'product': product,
+            'quantity': qty,
+            'unit_price': unit_price,
+            'additional_expense': additional_expense,
+            'expense_note': raw.get('expense_note', ''),
+            'option_snaps': option_snaps,
+            'packaging_notes': raw.get('packaging_notes', ''),
+        })
+
+    # 2. Lock all BranchStock rows upfront in deterministic order before creating records
+    _lock_and_commit_branch_stock(branch=branch, requirements=stock_requirements)
+
+    is_pickup_completed = bool(complete_immediately and delivery_method == 'pickup')
+    order = Order.objects.create(
+        organization=organization,
+        reseller=reseller,
+        assisted_by=assisted_by,
+        sales_channel=sales_channel,
+        branch=branch,
+        customer_name=customer_name,
+        customer_phone=customer_phone,
+        customer_address=customer_address,
+        customer_reference=customer_reference,
+        order_status=Order.OrderStatus.COMPLETED if is_pickup_completed else Order.OrderStatus.CONFIRMED,
+        delivery_status=DeliveryRecord.Status.DELIVERED if is_pickup_completed else DeliveryRecord.Status.PENDING,
+        payment_status=Order.PaymentStatus.PAID if is_pickup_completed else Order.PaymentStatus.UNPAID,
+    )
+
+    created_sales: list[Sale] = []
+    for idx, item in enumerate(prepared_items):
+        product = item['product']
+        qty = item['quantity']
+        unit_price = item['unit_price']
+        additional_expense = item['additional_expense']
+        # Apply delivery fee once per order (first item) so multi-product carts do not multiply fees
+        item_delivery_fee = delivery_fee if idx == 0 else Decimal('0.00')
+
+        OrderItem.objects.create(
+            order=order,
+            product=product,
+            product_name_snapshot=product.name,
+            product_code_snapshot=product.code,
+            wholesale_price_snapshot=product.wholesale_price,
+            unit_price=unit_price,
+            points_per_unit_snapshot=product.points if reseller else 0,
+            quantity=qty,
+            selected_options=item['option_snaps'],
+            packaging_notes=item['packaging_notes'],
+        )
+
+        if reseller is not None:
+            reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
+                organization=organization,
+                product=product,
+                quantity=qty,
+                reseller=reseller,
+            )
+            earning = calculate_reseller_earning(
+                wholesale_price=product.wholesale_price,
+                unit_price=unit_price,
+                quantity=qty,
+                delivery_fee=item_delivery_fee,
+                delivery_fee_payer=delivery_fee_payer,
+                reseller_bonus=reseller_bonus,
+                additional_expense=additional_expense,
+            )
+            owner_due = max(Decimal('0.00'), (product.wholesale_price * qty) - owner_reduction)
+            points_per_unit = product.points
+        else:
+            reseller_bonus = Decimal('0.00')
+            owner_reduction = Decimal('0.00')
+            promo_snaps = []
+            earning = Decimal('0.00')
+            owner_due = max(Decimal('0.00'), (unit_price * qty) - additional_expense)
+            points_per_unit = 0
+
+        delivery_rec = DeliveryRecord.objects.create(
+            organization=organization,
+            method=delivery_method,
+            fee_method=delivery_fee_method,
+            estimated_fee=item_delivery_fee,
+            fee_payer=delivery_fee_payer,
+            expense_bearer=delivery_fee_payer,
+            zone=delivery_zone,
+            customer_phone=customer_phone,
+            customer_address=customer_address,
+            status=DeliveryRecord.Status.DELIVERED if is_pickup_completed else DeliveryRecord.Status.PENDING,
+        )
+
+        sale = Sale.objects.create(
+            organization=organization,
+            order=order,
+            product=product,
+            branch=branch,
+            reseller=reseller,
+            assisted_by=assisted_by,
+            sales_channel=sales_channel,
+            delivery_record=delivery_rec,
+            customer_name=customer_name,
+            customer_phone=customer_phone,
+            customer_reference=customer_reference,
+            quantity=qty,
+            product_name_snapshot=product.name,
+            product_code_snapshot=product.code,
+            wholesale_price=product.wholesale_price,
+            unit_price=unit_price,
+            points_per_unit=points_per_unit,
+            selected_options=item['option_snaps'],
+            packaging_notes=item['packaging_notes'],
+            delivery_method=delivery_method,
+            delivery_fee_method=delivery_fee_method,
+            delivery_fee=item_delivery_fee,
+            delivery_fee_payer=delivery_fee_payer,
+            delivery_zone=delivery_zone,
+            delivery_status=delivery_rec.status,
+            additional_expense=additional_expense,
+            expense_note=item['expense_note'],
+            reseller_earning=earning,
+            owner_due=owner_due,
+            promotion_discount=reseller_bonus + owner_reduction,
+            promotion_snapshot=promo_snaps,
+            status=Sale.Status.PENDING_APPROVAL,
+            week_key=week_key_of(),
+        )
+        if is_pickup_completed:
+            sale = _complete_sale_locked(sale=sale, user=assisted_by, emit_alerts=False)
+        else:
+            sync_product_status(product)
+        created_sales.append(sale)
+
+    for prod, _ in stock_requirements.values():
+        sync_product_status(prod)
+
+    log_audit(
+        organization=organization,
+        user=assisted_by,
+        branch=branch,
+        action='in_shop.checkout',
+        entity_type='Order',
+        entity_id=str(order.id),
+        after_data={
+            'order_code': order.code,
+            'sales_channel': sales_channel,
+            'reseller_id': str(reseller.id) if reseller else None,
+            'assisted_by_id': str(assisted_by.id),
+            'sale_codes': [s.code for s in created_sales],
+        },
+    )
+
+    if reseller is not None:
+        total_earning = sum((s.reseller_earning for s in created_sales), Decimal('0.00'))
+        total_points = sum(s.points_earned for s in created_sales)
+        summary = ', '.join(f'{s.quantity}x {s.product_name_snapshot}' for s in created_sales)
+        emit_notification(
+            organization=organization,
+            audience=Notification.Audience.RESELLER,
+            reseller=reseller,
+            title='In-shop assisted sale credited to you',
+            body=(
+                f'{order.code} ({summary}) for {customer_name} was recorded by {assisted_by.full_name}. '
+                f'Commission: {total_earning:.2f} ETB'
+                + (f' (+{total_points} pts).' if total_points else '.')
+            ),
+            kind=Notification.Kind.SUCCESS,
+        )
+
+    return order, created_sales
+
+
+def _apply_attribution_to_locked_sale(
+    *,
+    sale: Sale,
+    new_reseller,
+    sales_channel: str,
+    user,
+    reason: str,
+) -> Sale:
+    if hasattr(sale, 'settlement_item'):
+        raise ConflictError(f'Sale {sale.code} is already included in a settlement and cannot be re-attributed.')
+    if sale.status in (Sale.Status.CANCELLED, Sale.Status.RETURNED):
+        raise ConflictError(f'Cannot change attribution on sale {sale.code} in status "{sale.status}".')
+
+    old_reseller = sale.reseller
+    old_channel = sale.sales_channel
+    old_earning = sale.reseller_earning
+    old_points = sale.points_earned
+
+    if sales_channel == Sale.SalesChannel.DIRECT_SHOP:
+        new_reseller = None
+
+    if new_reseller is not None:
+        if new_reseller.organization_id != sale.organization_id or new_reseller.role != User.Role.RESELLER:
+            raise DomainError('Selected reseller must belong to this organization.')
+        reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
+            organization=sale.organization,
+            product=sale.product,
+            quantity=sale.quantity,
+            sale_date=sale.created_at.date(),
+            reseller=new_reseller,
+        )
+        new_earning = calculate_reseller_earning(
+            wholesale_price=sale.wholesale_price,
+            unit_price=sale.unit_price,
+            quantity=sale.quantity,
+            delivery_fee=sale.delivery_fee,
+            delivery_fee_payer=sale.delivery_fee_payer,
+            reseller_bonus=reseller_bonus,
+            additional_expense=sale.additional_expense,
+        )
+        new_owner_due = max(Decimal('0.00'), (sale.wholesale_price * sale.quantity) - owner_reduction)
+        new_points_per_unit = sale.product.points
+        new_points_earned = new_points_per_unit * sale.quantity if sale.status == Sale.Status.COMPLETED else 0
+        promo_discount = reseller_bonus + owner_reduction
+    else:
+        new_earning = Decimal('0.00')
+        new_owner_due = max(Decimal('0.00'), (sale.unit_price * sale.quantity) - sale.additional_expense)
+        new_points_per_unit = 0
+        new_points_earned = 0
+        promo_snaps = []
+        promo_discount = Decimal('0.00')
+
+    sale.reseller = new_reseller
+    sale.sales_channel = sales_channel
+    sale.points_per_unit = new_points_per_unit
+    sale.points_earned = new_points_earned
+    sale.reseller_earning = new_earning
+    sale.owner_due = new_owner_due
+    sale.promotion_snapshot = promo_snaps
+    sale.promotion_discount = promo_discount
+    sale.save(
+        update_fields=[
+            'reseller',
+            'sales_channel',
+            'points_per_unit',
+            'points_earned',
+            'reseller_earning',
+            'owner_due',
+            'promotion_snapshot',
+            'promotion_discount',
+            'updated_at',
+        ]
+    )
+
+    adjust_points_on_attribution_change(
+        sale=sale,
+        old_reseller=old_reseller,
+        new_reseller=new_reseller,
+        new_points=new_points_earned,
+        user=user,
+        reason=reason,
+    )
+
+    log_audit(
+        organization=sale.organization,
+        user=user,
+        branch=sale.branch,
+        action='sale.attribution_corrected',
+        entity_type='Sale',
+        entity_id=str(sale.id),
+        before_data={
+            'reseller_id': str(old_reseller.id) if old_reseller else None,
+            'sales_channel': old_channel,
+            'reseller_earning': str(old_earning),
+            'points_earned': old_points,
+        },
+        after_data={
+            'reseller_id': str(new_reseller.id) if new_reseller else None,
+            'sales_channel': sales_channel,
+            'reseller_earning': str(new_earning),
+            'points_earned': new_points_earned,
+        },
+        reason=reason,
+    )
+
+    if new_reseller and (not old_reseller or old_reseller.id != new_reseller.id):
+        emit_notification(
+            organization=sale.organization,
+            audience=Notification.Audience.RESELLER,
+            reseller=new_reseller,
+            title='Sale attribution assigned to you',
+            body=f'{sale.code} ({sale.product_name_snapshot} x{sale.quantity}) is now attributed to you.',
+            kind=Notification.Kind.INFO,
+        )
+    return sale
+
+
+@transaction.atomic
+def correct_sale_attribution(
+    *,
+    sale: Sale,
+    new_reseller,
+    sales_channel: str,
+    user,
+    reason: str,
+) -> Sale:
+    if sales_channel != Sale.SalesChannel.DIRECT_SHOP and new_reseller is None:
+        raise DomainError('Select a referring reseller or set channel to Direct Shop Sale.')
+    sale = Sale.objects.select_for_update().select_related('product', 'reseller', 'order').get(id=sale.id)
+    updated = _apply_attribution_to_locked_sale(
+        sale=sale,
+        new_reseller=new_reseller,
+        sales_channel=sales_channel,
+        user=user,
+        reason=reason,
+    )
+    if sale.order_id:
+        Order.objects.filter(id=sale.order_id).update(
+            reseller=new_reseller if sales_channel != Sale.SalesChannel.DIRECT_SHOP else None,
+            sales_channel=sales_channel,
+        )
+    return updated
+
+
+@transaction.atomic
+def correct_order_attribution(
+    *,
+    order: Order,
+    new_reseller,
+    sales_channel: str,
+    user,
+    reason: str,
+) -> Order:
+    if sales_channel != Order.SalesChannel.DIRECT_SHOP and new_reseller is None:
+        raise DomainError('Select a referring reseller or set channel to Direct Shop Sale.')
+    order = Order.objects.select_for_update().get(id=order.id)
+    old_reseller_id = order.reseller_id
+    old_channel = order.sales_channel
+    target_reseller = None if sales_channel == Order.SalesChannel.DIRECT_SHOP else new_reseller
+
+    locked_sales = list(
+        Sale.objects.select_for_update()
+        .select_related('product', 'reseller')
+        .filter(order=order)
+        .exclude(status__in=[Sale.Status.CANCELLED, Sale.Status.RETURNED])
+    )
+    for sale in locked_sales:
+        _apply_attribution_to_locked_sale(
+            sale=sale,
+            new_reseller=target_reseller,
+            sales_channel=sales_channel,
+            user=user,
+            reason=reason,
+        )
+
+    order.reseller = target_reseller
+    order.sales_channel = sales_channel
+    order.save(update_fields=['reseller', 'sales_channel', 'updated_at'])
+
+    log_audit(
+        organization=order.organization,
+        user=user,
+        branch=order.branch,
+        action='order.attribution_corrected',
+        entity_type='Order',
+        entity_id=str(order.id),
+        before_data={'reseller_id': str(old_reseller_id) if old_reseller_id else None, 'sales_channel': old_channel},
+        after_data={'reseller_id': str(target_reseller.id) if target_reseller else None, 'sales_channel': sales_channel},
+        reason=reason,
+    )
+    return order
 
 
 @transaction.atomic
@@ -281,6 +879,16 @@ def record_product_return(
                 bs.committed_quantity = max(0, bs.committed_quantity - quantity)
                 bs.save(update_fields=['committed_quantity', 'updated_at'])
             stock_restored = True
+
+        if not was_completed:
+            pkg_reqs = _tracked_packaging_requirements(sale.selected_options, quantity)
+            for t_pid, (t_prod, t_qty) in pkg_reqs.items():
+                if t_prod and t_prod.stock_mode == Product.StockMode.EXACT:
+                    t_bs = BranchStock.objects.select_for_update().filter(product_id=t_pid, branch=sale.branch).first()
+                    if t_bs:
+                        t_bs.committed_quantity = max(0, t_bs.committed_quantity - t_qty)
+                        t_bs.save(update_fields=['committed_quantity', 'updated_at'])
+                        sync_product_status(t_prod)
 
         if sale.delivery_record:
             sale.delivery_record.status = DeliveryRecord.Status.RETURNED

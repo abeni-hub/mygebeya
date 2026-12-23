@@ -259,3 +259,52 @@ class StockTransfer(TimeStampedUUIDModel):
         if not self.code:
             self.code = generate_code('TR')
         super().save(*args, **kwargs)
+
+
+class ProductOptionGroup(TimeStampedUUIDModel):
+    class SelectionMode(models.TextChoices):
+        SINGLE = 'single', 'Single choice'
+        MULTIPLE = 'multiple', 'Multiple choices'
+
+    organization = models.ForeignKey(
+        'organizations.Organization',
+        on_delete=models.CASCADE,
+        related_name='product_option_groups',
+    )
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default='')
+    selection_mode = models.CharField(max_length=16, choices=SelectionMode.choices, default=SelectionMode.SINGLE)
+    is_required = models.BooleanField(default=False)
+    allow_custom_note = models.BooleanField(default=False)
+    apply_to_all = models.BooleanField(default=False)
+    categories = models.JSONField(default=list, blank=True)
+    products = models.ManyToManyField(Product, blank=True, related_name='option_groups')
+    active = models.BooleanField(default=True, db_index=True)
+    display_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['display_order', 'name']
+
+    def __str__(self) -> str:
+        return f'{self.name} ({self.organization.name})'
+
+
+class ProductOptionChoice(TimeStampedUUIDModel):
+    group = models.ForeignKey(ProductOptionGroup, on_delete=models.CASCADE, related_name='choices')
+    label = models.CharField(max_length=120)
+    display_order = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    tracked_product = models.ForeignKey(
+        Product,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='packaging_choice_links',
+    )
+    tracked_quantity_per_unit = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ['display_order', 'label']
+
+    def __str__(self) -> str:
+        return f'{self.group.name}: {self.label}'

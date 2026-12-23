@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { LayoutGrid, MapPin, Package, PackageX, Pencil, Plus, Rows3, Trash2, View } from 'lucide-react';
+import { Layers, LayoutGrid, MapPin, Package, PackageX, Pencil, Plus, Rows3, Trash2, View } from 'lucide-react';
 import type { Product } from '@/types';
 import { useStore } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, ResponsiveTable } from '@/components/ui';
 import { Badge, AvailabilityBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, FormActions } from '@/components/Dialog';
+import { ProductOptionsDialog } from '@/components/ProductOptionsDialog';
 import { ProductFormDialog } from './ProductForm';
 import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import { cn, formatETB, formatDate } from '@/lib/format';
@@ -121,6 +122,7 @@ export default function ProductsPage() {
   const [editing, setEditing] = useState<Product | null>(null);
   const [detail, setDetail] = useState<Product | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [stockTarget, setStockTarget] = useState<StockDialogState>(null);
   const [stockSaving, setStockSaving] = useState(false);
 
@@ -155,9 +157,14 @@ export default function ProductsPage() {
         title="Products"
         description={`${products.length} product listing${products.length === 1 ? '' : 's'}`}
         actions={
-          <button className="btn-primary" onClick={() => { setEditing(null); setFormOpen(true); }}>
-            <Plus size={16} /> Add product
-          </button>
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+            <button type="button" className="btn-secondary flex-1 sm:flex-none" onClick={() => setOptionsOpen(true)}>
+              <Layers size={16} /> Packaging options
+            </button>
+            <button type="button" className="btn-primary flex-1 sm:flex-none" onClick={() => { setEditing(null); setFormOpen(true); }}>
+              <Plus size={16} /> Add product
+            </button>
+          </div>
         }
       />
 
@@ -270,6 +277,7 @@ export default function ProductsPage() {
         </div>
       )}
 
+      <ProductOptionsDialog open={optionsOpen} onClose={() => setOptionsOpen(false)} />
       <ProductFormDialog open={formOpen} onClose={() => setFormOpen(false)} initial={editing} onSave={saveProduct} />
       <ProductDetailDialog product={detail} onClose={() => setDetail(null)} onEdit={(p) => { setEditing(p); setFormOpen(true); }} onUpdateStock={openStock} />
       <ConfirmDeleteDialog

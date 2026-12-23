@@ -1,0 +1,737 @@
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+import pytest
+from django.utils import timezone
+
+from apps.accounts.models import ResellerProfile, User
+from apps.audit.models import AuditLog
+from apps.integrations.models import TelegramIdentity
+from apps.inventory.models import BranchStock, Product, ProductOptionChoice, ProductOptionGroup, StockMovement
+from apps.inventory.services import create_product
+from apps.notifications.models import Notification
+from apps.orders.models import Order, Reservation
+from apps.orders.services import approve_reservation, request_reservation
+from apps.rewards.models import PointTransaction
+from apps.rewards.services import get_point_balance
+from apps.sales.models import Sale
+from apps.sales.services import create_in_shop_checkout, create_sale
+from apps.settlements.models import WeeklyCommissionReport
+
+
+def _make_completed_sale_at(
+    *,
+    organization,
+    reseller,
+    product,
+    branch,
+    unit_price,
+    completed_local_dt: datetime,
+    additional_expense: Decimal = Decimal('0.00'),
+    expense_note: str = '',
+    points_per_unit: int | None = None,
+):
+    tz = timezone.get_current_timezone()
+    aware_dt = timezone.make_aware(completed_local_dt, tz) if timezone.is_naive(completed_local_dt) else completed_local_dt
+    sale = create_sale(
+        organization=organization,
+        reseller=reseller,
+        product=product,
+        branch=branch,
+        quantity=1,
+        unit_price=Decimal(str(unit_price)),
+        customer_name='Customer Test',
+        customer_phone='+251911000001',
+        delivery_method='pickup',
+        complete_immediately=True,
+        additional_expense=Decimal(str(additional_expense)),
+        expense_note=expense_note,
+    )
+    if points_per_unit is not None:
+        sale.points_per_unit = points_per_unit
+        sale.points_earned = points_per_unit * sale.quantity
+        sale.save(update_fields=['points_per_unit', 'points_earned'])
+    Sale.objects.filter(id=sale.id).update(completed_at=aware_dt, created_at=aware_dt)
+    sale.refresh_from_db()
+    return sale
+
+
+@pytest.mark.django_db
+def test_weekly_commission_report_cutoff_exact_format_and_bonus_rules(
+    api_client, org, owner_user, stock_operator, reseller_one, reseller_two, branches
+):
+    branch = branches['main']
+    org_settings = org.settings
+    org_settings.weekly_bonus_points = 5
+    org_settings.weekly_bonus_min_points = 10
+    org_settings.save(update_fields=['weekly_bonus_points', 'weekly_bonus_min_points'])
+
+    p_watch, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='TK 800 Smartwatch',
+        category='Watches',
+        wholesale_price=Decimal('4500.00'),
+        points=3,
+        branch=branch,
+        initial_quantity=10,
+    )
+    p_rolex, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Rolex Automatic (Outsourced)',
+        category='Watches',
+        wholesale_price=Decimal('3400.00'),
+        points=3,
+        branch=branch,
+        initial_quantity=10,
+    )
+    p_perfume, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Allure Perfume',
+        category='Perfumes',
+        wholesale_price=Decimal('3400.00'),
+        points=5,
+        branch=branch,
+        initial_quantity=10,
+    )
+    p_box, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Green Box',
+        category='Watches',
+        wholesale_price=Decimal('3500.00'),
+        points=4,
+        branch=branch,
+        initial_quantity=10,
+    )
+
+    # Reporting week: Monday June 19 2023 .. Sunday June 25 2023 (June 19 was a Monday!)
+    period_start = date(2023, 6, 19)
+    period_end = date(2023, 6, 25)
+
+    _make_completed_sale_at(
+        organization=org,
+        reseller=reseller_one,
+        product=p_watch,
+        branch=branch,
+        unit_price=5500,
+        completed_local_dt=datetime(2023, 6, 19, 10, 0),
+    )
+    _make_completed_sale_at(
+        organization=org,
+        reseller=reseller_one,
+        product=p_rolex,
+        branch=branch,
+        unit_price=5500,
+        completed_local_dt=datetime(2023, 6, 20, 14, 0),
+    )
+    _make_completed_sale_at(
+        organization=org,
+        reseller=reseller_one,
+        product=p_perfume,
+        branch=branch,
+        unit_price=5500,
+        completed_local_dt=datetime(2023, 6, 21, 16, 0),
+    )
+    _make_completed_sale_at(
+        organization=org,
+        reseller=reseller_one,
+        product=p_box,
+        branch=branch,
+        unit_price=5000,
+        additional_expense=Decimal('150.00'),
+        expense_note='Gift delivery deduction',
+        completed_local_dt=datetime(2023, 6, 22, 18, 0),
+    )
+    # CRITICAL boundary check: Monday 00:05 AM local time MUST NOT enter June 19-25 report
+    monday_sale = _make_completed_sale_at(
+        organization=org,
+        reseller=reseller_one,
+        product=p_watch,
+        branch=branch,
+        unit_price=6000,
+        completed_local_dt=datetime(2023, 6, 26, 0, 5),
+    )
+
+    # Save reseller bank details via /auth/me/
+    api_client.force_authenticate(user=reseller_one)
+    me_patch = api_client.patch(
+        '/api/v1/auth/me/',
+        {
+            'bank_name': 'CBE',
+            'bank_account_number': '1000123456789',
+            'bank_account_name': 'Selam Bekele',
+        },
+        format='json',
+    )
+    assert me_patch.status_code == 200
+    assert me_patch.data['reseller_profile']['bank_account_number'] == '1000123456789'
+
+    # Privacy check: reseller_two cannot list /users/, and non-owner staff cannot see reseller bank info
+    api_client.force_authenticate(user=reseller_two)
+    assert api_client.get('/api/v1/users/').status_code == 403
+
+    api_client.force_authenticate(user=stock_operator)
+    staff_users = api_client.get('/api/v1/users/?role=reseller')
+    assert staff_users.status_code == 200
+    r1_staff_view = next(r for r in staff_users.data['results'] if r['id'] == str(reseller_one.id))
+    assert 'bank_account_number' not in r1_staff_view['reseller_profile']
+    assert 'bank_account_name' not in r1_staff_view['reseller_profile']
+
+    # Owner CAN see reseller bank details for payout
+    api_client.force_authenticate(user=owner_user)
+    owner_users = api_client.get('/api/v1/users/?role=reseller')
+    assert owner_users.status_code == 200
+    r1_owner_view = next(r for r in owner_users.data['results'] if r['id'] == str(reseller_one.id))
+    assert r1_owner_view['reseller_profile']['bank_account_number'] == '1000123456789'
+
+    # Change product wholesale price AFTER the sales occurred -> old commission MUST remain preserved!
+    p_watch.wholesale_price = Decimal('4900.00')
+    p_watch.points = 10
+    p_watch.save(update_fields=['wholesale_price', 'points'])
+
+    api_client.force_authenticate(user=reseller_one)
+    gen_res = api_client.post(
+        '/api/v1/weekly-commission-reports/generate/',
+        {'period_start': str(period_start), 'period_end': str(period_end), 'refresh': True},
+        format='json',
+    )
+    assert gen_res.status_code == 200
+    data = gen_res.data
+    assert data['sales_count'] == 4
+    assert Decimal(data['total_commission']) == Decimal('6550.00')
+    assert data['earned_points'] == 15
+    assert data['bonus_points'] == 5
+    assert data['total_weekly_points'] == 20
+    assert str(monday_sale.id) not in {item['sale'] for item in data['items']}
+
+    expected_lines = [
+        '😊 Monday is here, guys!',
+        '💰 Payday time!',
+        '',
+        'Please find my weekly commission details below.',
+        '',
+        'June 19',
+        '• TK 800 Smartwatch 5500 - 4500 = 1000',
+        '',
+        'June 20',
+        '• Rolex Automatic (Outsourced) 5500 - 3400 = 2100',
+        '',
+        'June 21',
+        '• Allure Perfume 5500 - 3400 = 2100',
+        '',
+        'June 22',
+        '• Green Box 5000 - 3500 - 150 = 1350',
+        '',
+        'Total: 1000 + 2100 + 2100 + 1350 = 6550',
+        '',
+        'Points: 3 + 3 + 5 + 4 = 15 Points',
+        'Bonus: +5',
+        'Total Weekly Points: 20',
+        '',
+        'Account Number: 1000123456789 (CBE)',
+        'Full Name: Selam Bekele',
+    ]
+    assert data['rendered_message'] == '\n'.join(expected_lines)
+
+    # Empty week handled gracefully (week with zero sales)
+    empty_res = api_client.post(
+        '/api/v1/weekly-commission-reports/generate/',
+        {'period_start': '2023-05-01', 'period_end': '2023-05-07', 'refresh': True},
+        format='json',
+    )
+    assert empty_res.status_code == 200
+    assert empty_res.data['sales_count'] == 0
+    assert empty_res.data['status'] == 'draft'
+    assert empty_res.data['bonus_points'] == 0
+    assert 'No eligible completed sales' in empty_res.data['rendered_message']
+
+    # Reseller_two cannot read reseller_one's report
+    api_client.force_authenticate(user=reseller_two)
+    assert api_client.get(f"/api/v1/weekly-commission-reports/{data['id']}/").status_code == 404
+
+
+@pytest.mark.django_db
+def test_weekly_report_telegram_submissions_failures_duplicates_revisions_and_reconciliation(
+    api_client, settings, org, owner_user, reseller_one, branches
+):
+    settings.TELEGRAM_BOT_TOKEN = '999:TEST_TOKEN'
+    settings.TELEGRAM_BOT_USERNAME = 'MyGebeyaBot'
+    org.settings.telegram_owner_group_id = '-1001234567890'
+    org.settings.save(update_fields=['telegram_owner_group_id'])
+
+    prod, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Allure Perfume',
+        category='Perfumes',
+        wholesale_price=Decimal('3400.00'),
+        points=5,
+        branch=branches['main'],
+        initial_quantity=10,
+    )
+    _make_completed_sale_at(
+        organization=org,
+        reseller=reseller_one,
+        product=prod,
+        branch=branches['main'],
+        unit_price=5500,
+        completed_local_dt=datetime(2023, 7, 4, 15, 0),
+    )
+
+    api_client.force_authenticate(user=reseller_one)
+    gen = api_client.post(
+        '/api/v1/weekly-commission-reports/generate/',
+        {'period_start': '2023-07-03', 'period_end': '2023-07-09', 'refresh': True},
+        format='json',
+    )
+    report_id = gen.data['id']
+
+    # 1. Failed private submission when owner hasn't linked / started the bot -> persists FAILED + 502
+    fail_priv = api_client.post(
+        f'/api/v1/weekly-commission-reports/{report_id}/submit/',
+        {'destination': 'owner-private'},
+        format='json',
+    )
+    assert fail_priv.status_code == 502
+    assert 'start' in fail_priv.data['detail'].lower()
+    report_obj = WeeklyCommissionReport.objects.get(id=report_id)
+    assert report_obj.status == WeeklyCommissionReport.Status.FAILED
+    assert report_obj.delivery_error
+
+    # 2. Failed group delivery when bot lacks permission -> persists FAILED
+    with patch(
+        'apps.settlements.commission_reports.inspect_telegram_chat_permissions',
+        return_value={'ok': False, 'can_send_messages': False, 'detail': 'Bot is restricted from sending messages.'},
+    ):
+        fail_grp = api_client.post(
+            f'/api/v1/weekly-commission-reports/{report_id}/submit/',
+            {'destination': 'owner-group'},
+            format='json',
+        )
+        assert fail_grp.status_code == 502
+        assert 'restricted' in fail_grp.data['detail'].lower()
+
+    # 3. Successful group submission -> SENT + duplicate send blocked (409)
+    with patch(
+        'apps.settlements.commission_reports.inspect_telegram_chat_permissions',
+        return_value={'ok': True, 'can_send_messages': True, 'chat_title': 'Aurora Owners'},
+    ), patch(
+        'apps.settlements.commission_reports.send_telegram_message_detailed',
+        return_value={'ok': True, 'status_code': 200, 'message_id': 77, 'error': ''},
+    ):
+        ok_grp = api_client.post(
+            f'/api/v1/weekly-commission-reports/{report_id}/submit/',
+            {'destination': 'owner-group'},
+            format='json',
+        )
+        assert ok_grp.status_code == 200
+        assert ok_grp.data['status'] == 'sent'
+        assert ok_grp.data['delivery_result']['owner_group']['message_id'] == 77
+
+    dup = api_client.post(
+        f'/api/v1/weekly-commission-reports/{report_id}/submit/',
+        {'destination': 'owner-group'},
+        format='json',
+    )
+    assert dup.status_code == 409
+
+    # 4. Private submission works once owner links Telegram account (new week)
+    TelegramIdentity.objects.create(
+        user=owner_user,
+        telegram_user_id=555000111,
+        username='kidusowner',
+        notifications_enabled=True,
+    )
+    _make_completed_sale_at(
+        organization=org,
+        reseller=reseller_one,
+        product=prod,
+        branch=branches['main'],
+        unit_price=5000,
+        completed_local_dt=datetime(2023, 7, 11, 11, 0),
+    )
+    gen2 = api_client.post(
+        '/api/v1/weekly-commission-reports/generate/',
+        {'period_start': '2023-07-10', 'period_end': '2023-07-16', 'refresh': True},
+        format='json',
+    )
+    with patch(
+        'apps.settlements.commission_reports.send_telegram_message_detailed',
+        return_value={'ok': True, 'status_code': 200, 'message_id': 88, 'error': ''},
+    ):
+        ok_priv = api_client.post(
+            f"/api/v1/weekly-commission-reports/{gen2.data['id']}/submit/",
+            {'destination': 'owner-private'},
+            format='json',
+        )
+        assert ok_priv.status_code == 200
+        assert ok_priv.data['status'] == 'sent'
+
+    # 5. Historical report MUST NOT mutate silently when a backdated sale is added; live reconciliation detects drift
+    _make_completed_sale_at(
+        organization=org,
+        reseller=reseller_one,
+        product=prod,
+        branch=branches['main'],
+        unit_price=5200,
+        completed_local_dt=datetime(2023, 7, 5, 12, 0),
+    )
+    old_snapshot = WeeklyCommissionReport.objects.get(id=report_id)
+    assert old_snapshot.sales_count == 1
+    assert old_snapshot.total_commission == Decimal('2100.00')
+
+    api_client.force_authenticate(user=owner_user)
+    owner_view = api_client.get(f'/api/v1/weekly-commission-reports/{report_id}/')
+    assert owner_view.data['live_comparison']['has_drift'] is True
+    assert owner_view.data['live_comparison']['live_sales_count'] == 2
+    assert Decimal(owner_view.data['live_comparison']['live_total_commission']) == Decimal('3900.00')
+
+    rec_res = api_client.post(
+        f'/api/v1/weekly-commission-reports/{report_id}/reconcile/',
+        {'reconciliation_status': 'discrepancy', 'reconciliation_notes': 'Added missed July 5 sale'},
+        format='json',
+    )
+    assert rec_res.status_code == 200
+    assert rec_res.data['reconciliation_status'] == 'discrepancy'
+
+    rev_res = api_client.post(
+        f'/api/v1/weekly-commission-reports/{report_id}/revise/',
+        {'reason': 'Include July 5 in-shop attributed sale'},
+        format='json',
+    )
+    assert rev_res.status_code == 201
+    assert rev_res.data['revision_number'] == 2
+    assert rev_res.data['sales_count'] == 2
+    assert Decimal(rev_res.data['total_commission']) == Decimal('3900.00')
+
+    old_snapshot.refresh_from_db()
+    assert old_snapshot.is_latest is False
+    assert old_snapshot.sales_count == 1  # Original frozen history preserved!
+
+    # 6. Telegram delivery-status and verify-group permission checks
+    deliv_status = api_client.get('/api/v1/integrations/telegram/delivery-status/')
+    assert deliv_status.status_code == 200
+    assert deliv_status.data['group_configured'] is True
+    assert deliv_status.data['owner_linked'] is True
+
+    with patch(
+        'apps.integrations.views.inspect_telegram_chat_permissions',
+        return_value={'ok': True, 'can_send_messages': True, 'chat_title': 'Aurora Owners', 'detail': 'Ready'},
+    ):
+        vg = api_client.post('/api/v1/integrations/telegram/verify-group/', {}, format='json')
+        assert vg.status_code == 200
+        assert vg.data['can_send_messages'] is True
+
+    api_client.force_authenticate(user=reseller_one)
+    assert api_client.post('/api/v1/integrations/telegram/verify-group/', {}, format='json').status_code == 403
+
+
+@pytest.mark.django_db
+def test_in_shop_assisted_multi_product_direct_shop_and_attribution_correction(
+    api_client, org, owner_user, stock_operator, reseller_one, reseller_two, branches
+):
+    branch = branches['main']
+    p_watch, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Seiko Presage',
+        category='Watches',
+        wholesale_price=Decimal('4000.00'),
+        points=4,
+        branch=branch,
+        initial_quantity=5,
+    )
+    p_perfume, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Bleu de Chanel',
+        category='Perfumes',
+        wholesale_price=Decimal('3000.00'),
+        points=3,
+        branch=branch,
+        initial_quantity=5,
+    )
+
+    # 1. Owner records multi-product In-Shop Assisted Sale attributed to reseller_one
+    api_client.force_authenticate(user=owner_user)
+    checkout_res = api_client.post(
+        '/api/v1/sales/in-shop-checkout/',
+        {
+            'sales_channel': 'in-shop-assisted',
+            'reseller': str(reseller_one.id),
+            'branch': str(branch.id),
+            'customer_name': 'Hanna Shop Visitor',
+            'customer_phone': '+251911777888',
+            'customer_reference': 'Originally came for Seiko via Selam, added Bleu perfume in shop',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'items': [
+                {'product': str(p_watch.id), 'quantity': 1, 'unit_price': '5200.00'},
+                {'product': str(p_perfume.id), 'quantity': 1, 'unit_price': '4100.00', 'additional_expense': '100.00', 'expense_note': 'Gift ribbon'},
+            ],
+        },
+        format='json',
+    )
+    assert checkout_res.status_code == 201
+    order_data = checkout_res.data['order']
+    sales_data = checkout_res.data['sales']
+    assert order_data['sales_channel'] == 'in-shop-assisted'
+    assert str(order_data['reseller']) == str(reseller_one.id)
+    assert str(order_data['assisted_by']) == str(owner_user.id)
+    assert len(sales_data) == 2
+
+    # Reseller_one receives total commission 1200 + (1100 - 100) = 2200 & 7 points
+    assert Decimal(sales_data[0]['reseller_earning']) == Decimal('1200.00')
+    assert Decimal(sales_data[1]['reseller_earning']) == Decimal('1000.00')
+    assert get_point_balance(reseller_one) == 7
+
+    # Reseller_one sees both items in sales history & received notification
+    api_client.force_authenticate(user=reseller_one)
+    my_sales = api_client.get('/api/v1/sales/')
+    assert my_sales.status_code == 200
+    assert my_sales.data['count'] == 2
+    assert Notification.objects.filter(reseller=reseller_one, title__icontains='In-shop').exists()
+
+    # 2. Direct Shop Sale MUST NOT be attributed to any reseller or earn commission/points
+    api_client.force_authenticate(user=stock_operator)
+    direct_res = api_client.post(
+        '/api/v1/sales/in-shop-checkout/',
+        {
+            'sales_channel': 'direct-shop',
+            'branch': str(branch.id),
+            'customer_name': 'Walk-in Direct',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'items': [{'product': str(p_perfume.id), 'quantity': 1, 'unit_price': '4200.00'}],
+        },
+        format='json',
+    )
+    assert direct_res.status_code == 201
+    direct_sale = direct_res.data['sales'][0]
+    assert direct_sale['reseller'] is None
+    assert direct_sale['sales_channel'] == 'direct-shop'
+    assert str(direct_sale['assisted_by']) == str(stock_operator.id)
+    assert Decimal(direct_sale['reseller_earning']) == Decimal('0.00')
+    assert direct_sale['points_earned'] == 0
+    assert PointTransaction.objects.filter(sale_id=direct_sale['id']).count() == 0
+
+    # Non-owner cannot correct attribution
+    assert api_client.post(
+        f"/api/v1/sales/{direct_sale['id']}/correct-attribution/",
+        {'sales_channel': 'in-shop-assisted', 'reseller': str(reseller_two.id), 'reason': 'Test'},
+        format='json',
+    ).status_code == 403
+
+    # 3. Owner corrects attribution from direct-shop -> reseller_two safely with PointTransaction adjustment & AuditLog
+    api_client.force_authenticate(user=owner_user)
+    corr = api_client.post(
+        f"/api/v1/sales/{direct_sale['id']}/correct-attribution/",
+        {
+            'sales_channel': 'in-shop-assisted',
+            'reseller': str(reseller_two.id),
+            'reason': 'Verified walk-in customer came via Dawit referral',
+        },
+        format='json',
+    )
+    assert corr.status_code == 200
+    assert str(corr.data['reseller']) == str(reseller_two.id)
+    assert Decimal(corr.data['reseller_earning']) == Decimal('1200.00')
+    assert corr.data['points_earned'] == 3
+    assert get_point_balance(reseller_two) == 3
+    assert AuditLog.objects.filter(action='sale.attribution_corrected', entity_id=direct_sale['id']).exists()
+
+    # Reassigning to another reseller rebalances points cleanly without UniqueConstraint violation
+    corr2 = api_client.post(
+        f"/api/v1/sales/{direct_sale['id']}/correct-attribution/",
+        {
+            'sales_channel': 'in-shop-assisted',
+            'reseller': str(reseller_one.id),
+            'reason': 'Updated attribution after receipt check',
+        },
+        format='json',
+    )
+    assert corr2.status_code == 200
+    assert get_point_balance(reseller_two) == 0
+    assert get_point_balance(reseller_one) == 10
+
+    # 4. Stock lock protection prevents selling reserved items
+    bs_watch = BranchStock.objects.get(product=p_watch, branch=branch)
+    # 5 - 1 sold = 4 physical left; reserve 3 -> only 1 unreserved available
+    rsv = request_reservation(
+        organization=org,
+        reseller=reseller_one,
+        product=p_watch,
+        branch=branch,
+        quantity=3,
+    )
+    approve_reservation(reservation=rsv, user=owner_user)
+    assert bs_watch.available_quantity == 4  # before refresh
+    bs_watch.refresh_from_db()
+    assert bs_watch.available_quantity == 1
+
+    oversell = api_client.post(
+        '/api/v1/sales/in-shop-checkout/',
+        {
+            'sales_channel': 'in-shop-assisted',
+            'reseller': str(reseller_one.id),
+            'branch': str(branch.id),
+            'customer_name': 'Blocked Oversell',
+            'items': [
+                {'product': str(p_perfume.id), 'quantity': 1, 'unit_price': '4200.00'},
+                {'product': str(p_watch.id), 'quantity': 2, 'unit_price': '5200.00'},
+            ],
+        },
+        format='json',
+    )
+    assert oversell.status_code == 409
+    assert BranchStock.objects.get(product=p_perfume, branch=branch).available_quantity == 3  # Rolled back atomically!
+
+
+@pytest.mark.django_db
+def test_packaging_options_required_optional_snapshots_and_tracked_inventory(
+    api_client, org, owner_user, reseller_one, branches
+):
+    branch = branches['main']
+    watch, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Tissot PRX',
+        category='Watches',
+        wholesale_price=Decimal('6000.00'),
+        points=5,
+        branch=branch,
+        initial_quantity=5,
+    )
+    perfume, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Oud Wood',
+        category='Perfumes',
+        wholesale_price=Decimal('3000.00'),
+        points=3,
+        branch=branch,
+        initial_quantity=5,
+    )
+    box_sku, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Premium Watch Box SKU',
+        category='Accessories',
+        wholesale_price=Decimal('250.00'),
+        points=0,
+        branch=branch,
+        initial_quantity=4,
+    )
+
+    api_client.force_authenticate(user=owner_user)
+    watch_box_grp = api_client.post(
+        '/api/v1/product-options/',
+        {
+            'name': 'Watch Packaging',
+            'selection_mode': 'single',
+            'is_required': True,
+            'allow_custom_note': True,
+            'categories': ['Watches'],
+            'choices': [
+                {'label': 'With original box', 'tracked_product': str(box_sku.id), 'tracked_quantity_per_unit': 1},
+                {'label': 'Without original box'},
+            ],
+        },
+        format='json',
+    )
+    assert watch_box_grp.status_code == 201
+    with_box_id = watch_box_grp.data['choices'][0]['id']
+
+    gift_grp = api_client.post(
+        '/api/v1/product-options/',
+        {
+            'name': 'Gift Wrapping',
+            'selection_mode': 'single',
+            'is_required': False,
+            'categories': ['Watches', 'Perfumes'],
+            'choices': [
+                {'label': 'Gift wrapped'},
+                {'label': 'Not gift wrapped'},
+            ],
+        },
+        format='json',
+    )
+    assert gift_grp.status_code == 201
+    wrapped_id = gift_grp.data['choices'][0]['id']
+
+    # Required option missing for Watch -> 400
+    api_client.force_authenticate(user=reseller_one)
+    missing_req = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(watch.id),
+            'branch': str(branch.id),
+            'quantity': 1,
+            'unit_price': '7500.00',
+            'customer_name': 'Watch Buyer',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'selected_options': [],
+        },
+        format='json',
+    )
+    assert missing_req.status_code == 400
+    assert 'watch packaging' in missing_req.data['detail'].lower()
+
+    # Perfume skips Watch Packaging (category-scoped) and omits optional Gift Wrapping -> succeeds!
+    perfume_sale = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(perfume.id),
+            'branch': str(branch.id),
+            'quantity': 1,
+            'unit_price': '4000.00',
+            'customer_name': 'Perfume Buyer',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'selected_options': [],
+            'packaging_notes': 'Standard bag only',
+        },
+        format='json',
+    )
+    assert perfume_sale.status_code == 201
+    assert perfume_sale.data['packaging_notes'] == 'Standard bag only'
+
+    # Watch sale with required tracked Box option + optional Gift Wrapping -> deducts tracked box SKU & saves snapshot!
+    watch_sale = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(watch.id),
+            'branch': str(branch.id),
+            'quantity': 2,
+            'unit_price': '7500.00',
+            'customer_name': 'VIP Watch Buyer',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'selected_options': [
+                {'group_id': watch_box_grp.data['id'], 'choice_id': with_box_id},
+                {'group_id': gift_grp.data['id'], 'choice_id': wrapped_id},
+            ],
+            'packaging_notes': 'Add warranty card inside box',
+        },
+        format='json',
+    )
+    assert watch_sale.status_code == 201
+    assert len(watch_sale.data['selected_options']) == 2
+    assert watch_sale.data['packaging_notes'] == 'Add warranty card inside box'
+
+    # Tracked box stock dropped 4 -> 2!
+    box_stock = BranchStock.objects.get(product=box_sku, branch=branch)
+    assert box_stock.physical_quantity == 2
+    assert StockMovement.objects.filter(product=box_sku, kind=StockMovement.Kind.SALE, quantity=-2).exists()
+
+    # Modifying/deleting option group later MUST NOT alter historical sale snapshot!
+    ProductOptionGroup.objects.filter(id=watch_box_grp.data['id']).delete()
+    stored_sale = Sale.objects.get(id=watch_sale.data['id'])
+    assert len(stored_sale.selected_options) == 2
+    assert stored_sale.reseller_id == reseller_one.id
+    assert {o['choice_label'] for o in stored_sale.selected_options} == {'With original box', 'Gift wrapped'}

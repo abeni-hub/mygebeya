@@ -4,13 +4,16 @@ from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from apps.accounts.models import User
 from apps.branches.models import Branch
 from apps.common.permissions import HasOrganization, IsBranchStaffOrAbove, IsOwner
 from apps.delivery.models import DeliveryZone
 from apps.inventory.models import Product
 from apps.orders.models import Order
+from apps.orders.serializers import AttributionCorrectionSerializer, OrderSerializer
 from .models import Sale
 from .serializers import (
+    InShopCheckoutInputSerializer,
     SaleCreateInputSerializer,
     SaleDeliveryStatusInputSerializer,
     SaleReturnInputSerializer,
@@ -19,6 +22,8 @@ from .serializers import (
 )
 from .services import (
     complete_sale,
+    correct_sale_attribution,
+    create_in_shop_checkout,
     create_sale,
     mark_delivery_failed,
     record_product_return,
@@ -29,12 +34,12 @@ from .services import (
 class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     serializer_class = SaleSerializer
     permission_classes = [HasOrganization]
-    filterset_fields = ['status', 'delivery_status', 'delivery_method', 'week_key', 'branch', 'reseller']
-    search_fields = ['code', 'customer_name', 'customer_phone', 'product_name_snapshot']
+    filterset_fields = ['status', 'delivery_status', 'delivery_method', 'week_key', 'branch', 'reseller', 'sales_channel']
+    search_fields = ['code', 'customer_name', 'customer_phone', 'customer_reference', 'product_name_snapshot']
 
     def get_queryset(self):
         qs = Sale.objects.filter(organization=self.request.user.organization).select_related(
-            'reseller', 'branch', 'product', 'delivery_zone'
+            'reseller', 'assisted_by', 'order', 'branch', 'product', 'delivery_zone'
         )
         if self.request.user.role == 'reseller':
             qs = qs.filter(reseller=self.request.user)
@@ -56,15 +61,34 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 order_filters['reseller'] = request.user
             order = get_object_or_404(Order, **order_filters)
 
+        sales_channel = Sale.SalesChannel.RESELLER_DIRECT
+        reseller = request.user
+        assisted_by = None
+        if request.user.role != User.Role.RESELLER:
+            sales_channel = data.get('sales_channel') or Sale.SalesChannel.IN_SHOP_ASSISTED
+            assisted_by = request.user
+            if sales_channel == Sale.SalesChannel.DIRECT_SHOP:
+                reseller = None
+            elif data.get('reseller'):
+                reseller = get_object_or_404(
+                    User,
+                    id=data['reseller'],
+                    organization=request.user.organization,
+                    role=User.Role.RESELLER,
+                )
+            else:
+                reseller = None
+
         sale = create_sale(
             organization=request.user.organization,
-            reseller=request.user,
+            reseller=reseller,
             product=product,
             branch=branch,
             quantity=data['quantity'],
             unit_price=data['unit_price'],
             customer_name=data['customer_name'],
             customer_phone=data['customer_phone'],
+            customer_reference=data.get('customer_reference', ''),
             delivery_method=data['delivery_method'],
             delivery_fee_method=data['delivery_fee_method'],
             delivery_fee=data['delivery_fee'],
@@ -73,8 +97,93 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             customer_address=data['customer_address'],
             complete_immediately=data['complete_immediately'],
             order=order,
+            additional_expense=data.get('additional_expense', Decimal('0.00')),
+            expense_note=data.get('expense_note', ''),
+            selected_options=data.get('selected_options', []),
+            packaging_notes=data.get('packaging_notes', ''),
+            sales_channel=sales_channel,
+            assisted_by=assisted_by,
         )
         return Response(SaleSerializer(sale).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['post'], url_path='in-shop-checkout', permission_classes=[IsBranchStaffOrAbove])
+    def in_shop_checkout(self, request):
+        serializer = InShopCheckoutInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        branch = get_object_or_404(Branch, id=data['branch'], organization=request.user.organization)
+        zone = None
+        if data.get('delivery_zone'):
+            zone = get_object_or_404(DeliveryZone, id=data['delivery_zone'], organization=request.user.organization)
+        reseller = None
+        if data.get('reseller'):
+            reseller = get_object_or_404(
+                User,
+                id=data['reseller'],
+                organization=request.user.organization,
+                role=User.Role.RESELLER,
+            )
+
+        items_input = []
+        for item in data['items']:
+            product = get_object_or_404(Product, id=item['product'], organization=request.user.organization)
+            items_input.append({
+                'product': product,
+                'quantity': item['quantity'],
+                'unit_price': item['unit_price'],
+                'additional_expense': item.get('additional_expense', Decimal('0.00')),
+                'expense_note': item.get('expense_note', ''),
+                'selected_options': item.get('selected_options', []),
+                'packaging_notes': item.get('packaging_notes', ''),
+            })
+
+        order, created_sales = create_in_shop_checkout(
+            organization=request.user.organization,
+            assisted_by=request.user,
+            branch=branch,
+            sales_channel=data['sales_channel'],
+            reseller=reseller,
+            customer_name=data['customer_name'],
+            customer_phone=data.get('customer_phone', ''),
+            customer_address=data.get('customer_address', ''),
+            customer_reference=data.get('customer_reference', ''),
+            delivery_method=data['delivery_method'],
+            delivery_fee_method=data['delivery_fee_method'],
+            delivery_fee=data['delivery_fee'],
+            delivery_fee_payer=data['delivery_fee_payer'],
+            delivery_zone=zone,
+            complete_immediately=data['complete_immediately'],
+            items_input=items_input,
+        )
+        return Response(
+            {
+                'order': OrderSerializer(order).data,
+                'sales': SaleSerializer(created_sales, many=True).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=['post'], url_path='correct-attribution', permission_classes=[IsOwner])
+    def correct_attribution(self, request, pk=None):
+        serializer = AttributionCorrectionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        new_reseller = None
+        if data.get('reseller'):
+            new_reseller = get_object_or_404(
+                User,
+                id=data['reseller'],
+                organization=request.user.organization,
+                role=User.Role.RESELLER,
+            )
+        sale = correct_sale_attribution(
+            sale=self.get_object(),
+            new_reseller=new_reseller,
+            sales_channel=data['sales_channel'],
+            user=request.user,
+            reason=data['reason'],
+        )
+        return Response(SaleSerializer(sale).data)
 
     @action(detail=True, methods=['post'], permission_classes=[IsBranchStaffOrAbove])
     def complete(self, request, pk=None):

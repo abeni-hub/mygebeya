@@ -73,14 +73,28 @@ class Order(TimeStampedUUIDModel):
         PAID = 'paid', 'Paid'
         REFUNDED = 'refunded', 'Refunded'
 
+    class SalesChannel(models.TextChoices):
+        RESELLER_DIRECT = 'reseller-direct', 'Reseller Telegram / Online'
+        IN_SHOP_ASSISTED = 'in-shop-assisted', 'In-Shop Assisted Sale'
+        DIRECT_SHOP = 'direct-shop', 'Direct Shop Sale'
+
     organization = models.ForeignKey('organizations.Organization', on_delete=models.CASCADE, related_name='orders')
     code = models.CharField(max_length=40, unique=True)
-    reseller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='orders')
+    reseller = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='orders'
+    )
+    assisted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='assisted_orders'
+    )
+    sales_channel = models.CharField(
+        max_length=24, choices=SalesChannel.choices, default=SalesChannel.RESELLER_DIRECT, db_index=True
+    )
     branch = models.ForeignKey('branches.Branch', on_delete=models.CASCADE, related_name='orders')
     reservation = models.ForeignKey(Reservation, on_delete=models.SET_NULL, null=True, blank=True, related_name='orders')
     customer_name = models.CharField(max_length=150)
-    customer_phone = models.CharField(max_length=32)
+    customer_phone = models.CharField(max_length=32, blank=True, default='')
     customer_address = models.CharField(max_length=255, blank=True, default='')
+    customer_reference = models.TextField(blank=True, default='')
     order_status = models.CharField(max_length=24, choices=OrderStatus.choices, default=OrderStatus.CONFIRMED, db_index=True)
     delivery_status = models.CharField(max_length=24, default='pending')
     payment_status = models.CharField(max_length=16, choices=PaymentStatus.choices, default=PaymentStatus.UNPAID)
@@ -103,6 +117,8 @@ class OrderItem(TimeStampedUUIDModel):
     unit_price = models.DecimalField(max_digits=12, decimal_places=2)
     points_per_unit_snapshot = models.PositiveIntegerField(default=0)
     quantity = models.PositiveIntegerField()
+    selected_options = models.JSONField(default=list, blank=True)
+    packaging_notes = models.TextField(blank=True, default='')
 
     class Meta:
         constraints = [

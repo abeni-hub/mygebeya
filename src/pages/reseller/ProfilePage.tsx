@@ -1,9 +1,9 @@
-import { useState } from 'react';
-import { Phone, MapPin, CalendarDays, Wallet, Gift, Send } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Phone, MapPin, CalendarDays, Wallet, Gift, Send, Landmark, Save } from 'lucide-react';
 import { useStore, resellerEarningsOf } from '@/lib/store';
 import { PageHeader, SectionCard, StatCard, StatGrid } from '@/components/ui';
 import { Badge } from '@/components/Badges';
-import { ConfirmDeleteDialog } from '@/components/Dialog';
+import { ConfirmDeleteDialog, Field } from '@/components/Dialog';
 import { ThemeSwitch } from '@/components/ThemeSwitch';
 import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 import { formatTelegramHandle } from '@/lib/api';
@@ -19,10 +19,39 @@ export default function ProfilePage() {
     settings,
     toggleTelegramNotifications,
     unlinkTelegram,
+    saveBankDetails,
   } = useStore();
   const [unlinkOpen, setUnlinkOpen] = useState(false);
   const me = resellers.find((r) => r.id === currentResellerId);
+  const [bankName, setBankName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankAccountName, setBankAccountName] = useState('');
+  const [savingBank, setSavingBank] = useState(false);
+
+  useEffect(() => {
+    setBankName(currentUser?.reseller_profile?.bank_name ?? me?.bankName ?? '');
+    setBankAccountNumber(currentUser?.reseller_profile?.bank_account_number ?? me?.bankAccountNumber ?? '');
+    setBankAccountName(currentUser?.reseller_profile?.bank_account_name ?? me?.bankAccountName ?? me?.name ?? '');
+  }, [currentUser, me]);
+
   if (!me) return null;
+
+  const submitBank = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingBank) return;
+    setSavingBank(true);
+    try {
+      await saveBankDetails({
+        bankName: bankName.trim(),
+        bankAccountNumber: bankAccountNumber.trim(),
+        bankAccountName: bankAccountName.trim(),
+      });
+    } catch {
+      // Toast handled by store
+    } finally {
+      setSavingBank(false);
+    }
+  };
   const mySales = sales.filter((s) => s.resellerId === currentResellerId && s.status === 'completed');
   const points = pointsLedger.filter((p) => p.resellerId === currentResellerId).reduce((s, p) => s + p.points, 0);
   const earnings = mySales.reduce((s, x) => s + resellerEarningsOf(x), 0);
@@ -65,6 +94,44 @@ export default function ProfilePage() {
       </SectionCard>
 
       <div className="grid lg:grid-cols-2 gap-5">
+        <SectionCard
+          title="Bank account for Monday payouts"
+          description="Used automatically in your Weekly Commission Report. Private to you and the shop owner."
+        >
+          <form onSubmit={(e) => void submitBank(e)} className="space-y-3.5">
+            <Field label="Bank / wallet name">
+              <div className="relative">
+                <Landmark size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none" />
+                <input
+                  className="input pl-9"
+                  value={bankName}
+                  onChange={(e) => setBankName(e.target.value)}
+                  placeholder="e.g. CBE, Awash, Telebirr"
+                />
+              </div>
+            </Field>
+            <Field label="Account number">
+              <input
+                className="input font-mono"
+                value={bankAccountNumber}
+                onChange={(e) => setBankAccountNumber(e.target.value)}
+                placeholder="e.g. 1000123456789"
+              />
+            </Field>
+            <Field label="Full account holder name">
+              <input
+                className="input"
+                value={bankAccountName}
+                onChange={(e) => setBankAccountName(e.target.value)}
+                placeholder="Name registered on the bank account"
+              />
+            </Field>
+            <button type="submit" className="btn-primary w-full sm:w-auto" disabled={savingBank}>
+              <Save size={15} /> {savingBank ? 'Saving...' : 'Save bank details'}
+            </button>
+          </form>
+        </SectionCard>
+
         <SectionCard title="How it works" description="Program terms from your shop.">
           <ul className="space-y-3 text-sm text-ink-secondary">
             <li className="flex gap-2.5"><Wallet size={17} className="text-accent shrink-0 mt-0.5" /> Buy at the shop's wholesale price, sell at your own price — the margin is yours.</li>

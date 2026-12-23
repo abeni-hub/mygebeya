@@ -126,4 +126,7 @@ class Command(BaseCommand):
         Reward.objects.get_or_create(organization=org, name='100 ETB Airtime', defaults={'points_cost': 50, 'active': True})
         Reward.objects.get_or_create(organization=org, name='Branded Shop Tote', defaults={'points_cost': 150, 'active': True})
 
+        from apps.inventory.services import seed_packaging_option_templates
+        seed_packaging_option_templates(organization=org)
+
         self.stdout.write(self.style.SUCCESS('Demo data ready. Login password for all demo users: DemoPass123!'))

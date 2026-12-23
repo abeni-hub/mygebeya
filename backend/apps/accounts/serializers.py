@@ -52,13 +52,38 @@ def _resolve_default_organization() -> Organization | None:
 class ResellerProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = ResellerProfile
-        fields = ['id', 'code', 'town', 'status', 'joined_at']
+        fields = [
+            'id',
+            'code',
+            'town',
+            'bank_name',
+            'bank_account_number',
+            'bank_account_name',
+            'status',
+            'joined_at',
+        ]
         read_only_fields = ['id', 'joined_at']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        viewer = getattr(request, 'user', None)
+        if viewer and viewer.is_authenticated:
+            is_self = viewer.id == instance.user_id
+            is_org_owner = viewer.role == 'owner' and viewer.organization_id == instance.user.organization_id
+            if not (is_self or is_org_owner):
+                data.pop('bank_name', None)
+                data.pop('bank_account_number', None)
+                data.pop('bank_account_name', None)
+        return data
 
 
 class UserSerializer(serializers.ModelSerializer):
     reseller_profile = ResellerProfileSerializer(read_only=True)
     town = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    bank_name = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=120)
+    bank_account_number = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=80)
+    bank_account_name = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=200)
     telegram = serializers.SerializerMethodField()
 
     class Meta:
@@ -76,6 +101,9 @@ class UserSerializer(serializers.ModelSerializer):
             'telegram_username',
             'telegram',
             'town',
+            'bank_name',
+            'bank_account_number',
+            'bank_account_name',
         ]
         read_only_fields = ['id', 'date_joined', 'organization']
 
@@ -94,10 +122,27 @@ class UserSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         town = validated_data.pop('town', None)
+        bank_name = validated_data.pop('bank_name', None)
+        bank_account_number = validated_data.pop('bank_account_number', None)
+        bank_account_name = validated_data.pop('bank_account_name', None)
         instance = super().update(instance, validated_data)
-        if town is not None and hasattr(instance, 'reseller_profile'):
-            instance.reseller_profile.town = town
-            instance.reseller_profile.save(update_fields=['town'])
+        if hasattr(instance, 'reseller_profile'):
+            profile = instance.reseller_profile
+            changed = []
+            if town is not None:
+                profile.town = town.strip()
+                changed.append('town')
+            if bank_name is not None:
+                profile.bank_name = bank_name.strip()
+                changed.append('bank_name')
+            if bank_account_number is not None:
+                profile.bank_account_number = bank_account_number.strip()
+                changed.append('bank_account_number')
+            if bank_account_name is not None:
+                profile.bank_account_name = bank_account_name.strip()
+                changed.append('bank_account_name')
+            if changed:
+                profile.save(update_fields=changed)
         return instance
 
 
@@ -159,7 +204,7 @@ class LoginSerializer(serializers.Serializer):
         return {
             'access': str(refresh.access_token),
             'refresh': str(refresh),
-            'user': UserSerializer(user).data,
+            'user': UserSerializer(user, context=self.context).data,
         }
 
 

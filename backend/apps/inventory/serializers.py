@@ -1,6 +1,15 @@
 from decimal import Decimal
 from rest_framework import serializers
-from .models import BranchStock, Product, ProductImage, StockBatch, StockMovement, StockTransfer
+from .models import (
+    BranchStock,
+    Product,
+    ProductImage,
+    ProductOptionChoice,
+    ProductOptionGroup,
+    StockBatch,
+    StockMovement,
+    StockTransfer,
+)
 
 
 class ProductImageSerializer(serializers.ModelSerializer):
@@ -272,3 +281,79 @@ class ReceiveTransferSerializer(serializers.Serializer):
     received_quantity = serializers.IntegerField(min_value=0, required=False)
     damaged_quantity = serializers.IntegerField(min_value=0, default=0)
     note = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class ProductOptionChoiceSerializer(serializers.ModelSerializer):
+    tracked_product_name = serializers.CharField(source='tracked_product.name', read_only=True)
+
+    class Meta:
+        model = ProductOptionChoice
+        fields = [
+            'id',
+            'label',
+            'display_order',
+            'active',
+            'tracked_product',
+            'tracked_product_name',
+            'tracked_quantity_per_unit',
+        ]
+        read_only_fields = ['id', 'tracked_product_name']
+
+
+class ProductOptionGroupSerializer(serializers.ModelSerializer):
+    choices = ProductOptionChoiceSerializer(many=True, read_only=True)
+    products = serializers.PrimaryKeyRelatedField(many=True, read_only=True)
+
+    class Meta:
+        model = ProductOptionGroup
+        fields = [
+            'id',
+            'name',
+            'description',
+            'selection_mode',
+            'is_required',
+            'allow_custom_note',
+            'apply_to_all',
+            'categories',
+            'products',
+            'active',
+            'display_order',
+            'choices',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+
+class ProductOptionChoiceInputSerializer(serializers.Serializer):
+    id = serializers.UUIDField(required=False, allow_null=True)
+    label = serializers.CharField(max_length=120)
+    display_order = serializers.IntegerField(min_value=0, default=0)
+    active = serializers.BooleanField(default=True)
+    tracked_product = serializers.UUIDField(required=False, allow_null=True)
+    tracked_quantity_per_unit = serializers.IntegerField(min_value=1, default=1)
+
+
+class ProductOptionGroupWriteSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+    description = serializers.CharField(required=False, allow_blank=True, default='')
+    selection_mode = serializers.ChoiceField(
+        choices=ProductOptionGroup.SelectionMode.choices,
+        default=ProductOptionGroup.SelectionMode.SINGLE,
+    )
+    is_required = serializers.BooleanField(default=False)
+    allow_custom_note = serializers.BooleanField(default=False)
+    apply_to_all = serializers.BooleanField(default=False)
+    categories = serializers.ListField(
+        child=serializers.ChoiceField(choices=Product.Category.choices),
+        required=False,
+        default=list,
+    )
+    products = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
+    active = serializers.BooleanField(default=True)
+    display_order = serializers.IntegerField(min_value=0, default=0)
+    choices = ProductOptionChoiceInputSerializer(many=True, allow_empty=False)

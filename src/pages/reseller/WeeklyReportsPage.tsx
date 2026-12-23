@@ -1,175 +1,584 @@
-import React, { useMemo, useState } from 'react';
-import { CalendarCheck, Copy, Download } from 'lucide-react';
-import { useStore, resellerEarningsOf } from '@/lib/store';
-import { PageHeader, SectionCard, EmptyState, Select, StatCard, StatGrid, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
-import { SettlementBadge, Badge } from '@/components/Badges';
-import { formatETB, formatDate, weekKeyOf, weekRange } from '@/lib/format';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CalendarCheck,
+  CheckCircle2,
+  Copy,
+  Download,
+  History,
+  Landmark,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Users,
+} from 'lucide-react';
+import { useStore } from '@/lib/store';
+import {
+  PageHeader,
+  SectionCard,
+  EmptyState,
+  Select,
+  StatCard,
+  StatGrid,
+  ResponsiveTable,
+  ResponsiveDataCard,
+} from '@/components/ui';
+import { Badge } from '@/components/Badges';
+import { Dialog, Field, FormActions } from '@/components/Dialog';
+import { formatETB, formatDate, formatDateTime, cn } from '@/lib/format';
+import type { CommissionReportStatus, WeeklyCommissionReport } from '@/types';
 
-function recentWeeks(count = 8): string[] {
-  const keys: string[] = [];
-  const d = new Date();
-  for (let i = 0; i < count; i++) {
-    keys.push(weekKeyOf(d));
-    d.setDate(d.getDate() - 7);
+interface WeekPeriodOption {
+  start: string;
+  end: string;
+  label: string;
+}
+
+function isoDateLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function recentCompletedWeeks(count = 10): WeekPeriodOption[] {
+  const now = new Date();
+  const day = now.getDay(); // 0 Sun .. 1 Mon .. 6 Sat
+  const diffToCurrentMonday = day === 0 ? 6 : day - 1;
+  const currentMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToCurrentMonday);
+
+  const list: WeekPeriodOption[] = [];
+  for (let i = 1; i <= count; i++) {
+    const start = new Date(currentMonday);
+    start.setDate(currentMonday.getDate() - i * 7);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    const startIso = isoDateLocal(start);
+    const endIso = isoDateLocal(end);
+    list.push({
+      start: startIso,
+      end: endIso,
+      label: `${i === 1 ? 'Last week · ' : ''}${formatDate(startIso)} – ${formatDate(endIso)} (Mon–Sun)`,
+    });
   }
-  return keys;
+  return list;
+}
+
+function ReportStatusBadge({ status }: { status: CommissionReportStatus }) {
+  if (status === 'sent') return <Badge tone="green">Sent</Badge>;
+  if (status === 'ready') return <Badge tone="blue">Ready to send</Badge>;
+  if (status === 'failed') return <Badge tone="red">Delivery failed</Badge>;
+  return <Badge tone="gray">Draft</Badge>;
 }
 
 export default function WeeklyReportsPage() {
-  const { sales, settlements, pointsLedger, adjustments, products, currentResellerId, pushToast } = useStore();
-  const [week, setWeek] = useState(() => weekKeyOf(new Date()));
-  const weeks = recentWeeks();
-  const range = weekRange(week);
+  const {
+    currentUser,
+    weeklyReports,
+    currentResellerId,
+    telegramDeliveryStatus,
+    generateCommissionReport,
+    submitCommissionReport,
+    reviseCommissionReport,
+    saveBankDetails,
+    pushToast,
+  } = useStore();
 
-  const mySales = useMemo(
-    () => sales.filter((s) => s.resellerId === currentResellerId && s.weekKey === week && s.status === 'completed'),
-    [sales, currentResellerId, week],
+  const weeks = useMemo(() => recentCompletedWeeks(10), []);
+  const [selectedStart, setSelectedStart] = useState(weeks[0].start);
+  const selectedPeriod = weeks.find((w) => w.start === selectedStart) ?? weeks[0];
+
+  const [activeReport, setActiveReport] = useState<WeeklyCommissionReport | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [sendingTarget, setSendingTarget] = useState<string | null>(null);
+
+  const [bankOpen, setBankOpen] = useState(false);
+  const [bankName, setBankName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankAccountName, setBankAccountName] = useState('');
+  const [savingBank, setSavingBank] = useState(false);
+
+  const [reviseOpen, setReviseOpen] = useState(false);
+  const [reviseReason, setReviseReason] = useState('');
+  const [revising, setRevising] = useState(false);
+
+  const myHistory = useMemo(
+    () =>
+      weeklyReports.filter(
+        (r) =>
+          r.resellerId === currentResellerId &&
+          r.periodStart === selectedPeriod.start &&
+          r.periodEnd === selectedPeriod.end,
+      ),
+    [weeklyReports, currentResellerId, selectedPeriod],
   );
-  const earnings = mySales.reduce((s, x) => s + resellerEarningsOf(x), 0);
-  const points = pointsLedger
-    .filter((p) => p.resellerId === currentResellerId && weekKeyOf(new Date(p.createdAt)) === week)
-    .reduce((s, p) => s + p.points, 0);
-  const adj = adjustments
-    .filter((a) => a.resellerId === currentResellerId && a.weekKey === week && a.status === 'approved')
-    .reduce((s, a) => s + (a.type === 'bonus' ? a.amount : -a.amount), 0);
 
-  const settlement = settlements.find((s) => s.weekKey === week && s.lines.some((l) => l.resellerId === currentResellerId));
-  const myPayments = settlement?.payments.filter((p) => p.resellerId === currentResellerId) ?? [];
-  const paid = myPayments.reduce((s, p) => s + p.amount, 0);
-
-  const reportText = `Weekly Report ${week}\n${formatDate(range.start)} – ${formatDate(range.end)}\n\nCompleted sales: ${mySales.length}\nEarnings: ${formatETB(earnings)}\nApproved adjustments: ${formatETB(adj)}\nPoints earned: ${points}\nPaid so far: ${formatETB(paid)}\nStatus: ${settlement?.status.replace('-', ' ') ?? 'not settled yet'}\n\nSales:\n${mySales.map((s) => `- ${s.id}: ${s.quantity} x ${s.unitPrice} ETB -> ${formatETB(resellerEarningsOf(s))}`).join('\n')}`;
-
-  const copy = async () => {
+  const loadPeriod = async (refresh = false) => {
+    setLoading(true);
     try {
-      await navigator.clipboard.writeText(reportText);
-      pushToast('success', 'Report copied to clipboard.');
+      const rpt = await generateCommissionReport({
+        periodStart: selectedPeriod.start,
+        periodEnd: selectedPeriod.end,
+        refresh,
+      });
+      setActiveReport(rpt);
     } catch {
-      pushToast('error', 'Could not access the clipboard in this browser.');
+      // Toast handled by store
+    } finally {
+      setLoading(false);
     }
   };
 
-  const download = () => {
-    const blob = new Blob([reportText], { type: 'text/plain' });
+  useEffect(() => {
+    const latestFromStore = myHistory.find((r) => r.isLatest) ?? null;
+    if (latestFromStore) {
+      setActiveReport(latestFromStore);
+    }
+    void loadPeriod(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPeriod.start, selectedPeriod.end]);
+
+  useEffect(() => {
+    const match = myHistory.find((r) => r.isLatest);
+    if (match) setActiveReport(match);
+  }, [myHistory]);
+
+  const openBankModal = () => {
+    setBankName(currentUser?.reseller_profile?.bank_name ?? activeReport?.bankName ?? '');
+    setBankAccountNumber(currentUser?.reseller_profile?.bank_account_number ?? activeReport?.bankAccountNumber ?? '');
+    setBankAccountName(currentUser?.reseller_profile?.bank_account_name ?? activeReport?.bankAccountName ?? currentUser?.full_name ?? '');
+    setBankOpen(true);
+  };
+
+  const handleSaveBank = async () => {
+    if (savingBank) return;
+    setSavingBank(true);
+    try {
+      await saveBankDetails({
+        bankName: bankName.trim(),
+        bankAccountNumber: bankAccountNumber.trim(),
+        bankAccountName: bankAccountName.trim(),
+      });
+      setBankOpen(false);
+      if (activeReport && activeReport.status !== 'sent') {
+        await loadPeriod(true);
+      }
+    } finally {
+      setSavingBank(false);
+    }
+  };
+
+  const handleSend = async (destination: 'owner-group' | 'owner-private' | 'both') => {
+    if (!activeReport || sendingTarget) return;
+    setSendingTarget(destination);
+    try {
+      const updated = await submitCommissionReport(activeReport.id, destination);
+      setActiveReport(updated);
+    } catch {
+      const refreshed = weeklyReports.find((r) => r.id === activeReport.id);
+      if (refreshed) setActiveReport(refreshed);
+    } finally {
+      setSendingTarget(null);
+    }
+  };
+
+  const handleRevise = async () => {
+    if (!activeReport || revising || reviseReason.trim().length < 3) return;
+    setRevising(true);
+    try {
+      const nextRev = await reviseCommissionReport(activeReport.id, reviseReason.trim());
+      setActiveReport(nextRev);
+      setReviseOpen(false);
+      setReviseReason('');
+    } finally {
+      setRevising(false);
+    }
+  };
+
+  const copyReport = async () => {
+    if (!activeReport) return;
+    try {
+      await navigator.clipboard.writeText(activeReport.renderedMessage);
+      pushToast('success', 'Commission report copied to clipboard.');
+    } catch {
+      pushToast('error', 'Could not access clipboard in this browser.');
+    }
+  };
+
+  const downloadReport = () => {
+    if (!activeReport) return;
+    const blob = new Blob([activeReport.renderedMessage], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `weekly-report-${week}.txt`;
+    a.download = `commission-report-${activeReport.weekKey}-rev${activeReport.revisionNumber}.txt`;
     a.click();
     URL.revokeObjectURL(url);
     pushToast('success', 'Report downloaded.');
   };
 
+  const report = activeReport;
+  const isSent = report?.status === 'sent';
+  const hasBank = Boolean((currentUser?.reseller_profile?.bank_account_number || report?.bankAccountNumber)?.trim());
+
   return (
-    <div>
+    <div className="space-y-5">
       <PageHeader
-        title="Weekly Reports"
-        description="Your personal report for each settlement week."
+        title="Weekly Commission Report"
+        description="Monday–Sunday payday summary. Monday sales are automatically excluded from the previous week's report."
         actions={
-          <Select
-            className="w-full sm:w-auto"
-            value={week}
-            onChange={setWeek}
-            ariaLabel="Select week"
-            options={weeks.map((w) => {
-              const r = weekRange(w);
-              return { value: w, label: `${w} (${formatDate(r.start)} – ${formatDate(r.end)})` };
-            })}
-          />
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            <Select
+              className="w-full sm:w-72"
+              value={selectedStart}
+              onChange={setSelectedStart}
+              ariaLabel="Select Monday–Sunday reporting week"
+              options={weeks.map((w) => ({ value: w.start, label: w.label }))}
+            />
+            {!isSent && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm shrink-0 h-10 sm:h-auto"
+                disabled={loading}
+                onClick={() => void loadPeriod(true)}
+              >
+                <RefreshCw size={15} className={cn(loading && 'animate-spin')} /> Refresh
+              </button>
+            )}
+          </div>
         }
       />
 
       <StatGrid>
-        <StatCard label="Earnings" value={formatETB(earnings)} sub={week} />
-        <StatCard label="Completed sales" value={mySales.length} sub={`${mySales.reduce((s, x) => s + x.quantity, 0)} units`} />
-        <StatCard label="Points earned" value={points} />
         <StatCard
-          label="Settlement"
-          value={settlement ? <SettlementBadge status={settlement.status} /> : <Badge tone="gray">Not settled</Badge>}
-          sub={paid ? `${formatETB(paid)} paid` : 'No payment yet'}
+          label="Reporting week"
+          value={`${formatDate(selectedPeriod.start)} – ${formatDate(selectedPeriod.end)}`}
+          mobileValue={`${selectedPeriod.start.slice(5)} – ${selectedPeriod.end.slice(5)}`}
+          sub={report ? `${report.weekKey} · Rev ${report.revisionNumber}` : 'Monday – Sunday'}
+        />
+        <StatCard
+          label="Weekly commission"
+          value={formatETB(report?.totalCommission ?? 0)}
+          tone="good"
+          sub={report ? `${report.salesCount} completed sale${report.salesCount === 1 ? '' : 's'}` : 'Loading...'}
+        />
+        <StatCard
+          label="Total weekly points"
+          value={report?.totalWeeklyPoints ?? 0}
+          sub={report ? `${report.earnedPoints} earned + ${report.bonusPoints} bonus` : '—'}
+        />
+        <StatCard
+          label="Submission status"
+          value={report ? <ReportStatusBadge status={report.status} /> : <Badge tone="gray">Loading</Badge>}
+          sub={report?.submittedAt ? `Updated ${formatDateTime(report.submittedAt)}` : 'Not submitted yet'}
         />
       </StatGrid>
 
-      {mySales.length === 0 && !settlement ? (
-        <div className="card">
-          <EmptyState icon={<CalendarCheck size={28} />} title="No activity this week" description="Pick another week, or record sales to build your report." />
-        </div>
-      ) : (
-        <SectionCard
-          title={`Report ${week}`}
-          description={`${formatDate(range.start)} – ${formatDate(range.end)}`}
-          actions={settlement ? <SettlementBadge status={settlement.status} /> : <Badge tone="gray">Not settled</Badge>}
-        >
-          <div className="space-y-4">
-            <div className="md:hidden divide-y divide-edge rounded-lg border border-edge overflow-hidden">
-              {mySales.map((s) => (
-                <ResponsiveDataCard key={s.id}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-medium text-sm text-ink truncate">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</p>
-                      <p className="text-xs text-ink-muted">{s.quantity} × {formatETB(s.unitPrice)}</p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="font-semibold text-sm text-ink">{formatETB(resellerEarningsOf(s))}</p>
-                      <p className="text-xs text-accent">+{s.pointsEarned} pts</p>
-                    </div>
-                  </div>
-                </ResponsiveDataCard>
-              ))}
-              {mySales.length === 0 && <p className="text-center text-ink-muted text-sm py-8">No sales recorded in this week.</p>}
-            </div>
-
-            <div className="hidden md:block">
-              <ResponsiveTable>
-                <table className="w-full min-w-[560px]">
-                  <thead>
-                    <tr>
-                      <th className="table-th">Sale</th>
-                      <th className="table-th">Product</th>
-                      <th className="table-th">Qty × price</th>
-                      <th className="table-th">My earnings</th>
-                      <th className="table-th">Points</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {mySales.map((s) => (
-                      <tr key={s.id}>
-                        <td className="table-td font-medium">{s.id}</td>
-                        <td className="table-td">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</td>
-                        <td className="table-td">{s.quantity} × {formatETB(s.unitPrice)}</td>
-                        <td className="table-td font-semibold">{formatETB(resellerEarningsOf(s))}</td>
-                        <td className="table-td">+{s.pointsEarned}</td>
-                      </tr>
-                    ))}
-                    {mySales.length === 0 && (
-                      <tr><td colSpan={5} className="table-td text-center text-ink-muted py-8">No sales recorded in this week.</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </ResponsiveTable>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-lg bg-surface-muted border border-edge p-3">
-                <p className="text-xs text-ink-muted">Approved adjustments</p>
-                <p className="font-bold text-ink">{formatETB(adj)}</p>
-              </div>
-              <div className="rounded-lg bg-surface-muted border border-edge p-3">
-                <p className="text-xs text-ink-muted">Paid so far</p>
-                <p className="font-bold text-ink">{formatETB(paid)}</p>
-              </div>
-              <div className="rounded-lg bg-accent-soft border border-accent-border p-3">
-                <p className="text-xs text-accent font-medium">Remaining balance</p>
-                <p className="font-bold text-ink">{formatETB(Math.max(0, earnings + adj - paid))}</p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap justify-end gap-2">
-              <button className="btn-secondary" onClick={copy}><Copy size={15} /> Copy report</button>
-              <button className="btn-primary" onClick={download}><Download size={15} /> Download report</button>
+      {!hasBank && (
+        <div className="rounded-xl border border-warning bg-warning-soft p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Landmark size={18} className="text-warning shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm text-ink">
+              <p className="font-semibold">Add your bank account details</p>
+              <p className="text-ink-secondary">Saved bank details appear automatically at the bottom of your Monday commission message.</p>
             </div>
           </div>
-        </SectionCard>
+          <button type="button" className="btn-secondary btn-sm shrink-0" onClick={openBankModal}>
+            Save bank info
+          </button>
+        </div>
       )}
+
+      {report?.status === 'failed' && report.deliveryError && (
+        <div className="rounded-xl border border-danger bg-danger-soft p-3.5 text-sm text-danger flex items-start gap-2.5">
+          <ShieldAlert size={18} className="shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <p className="font-semibold">Last Telegram delivery failed</p>
+            <p className="text-xs mt-0.5 break-words">{report.deliveryError}</p>
+          </div>
+        </div>
+      )}
+
+      {!report || loading && !activeReport ? (
+        <div className="card p-6"><div className="skeleton h-40 rounded-lg" /></div>
+      ) : (
+        <div className="grid lg:grid-cols-12 gap-5 items-start">
+          {/* Left: Breakdown & bank summary */}
+          <div className="lg:col-span-7 space-y-5">
+            <SectionCard
+              title={`Included completed sales (${report.salesCount})`}
+              description={`${formatDate(report.periodStart)} (00:00) through ${formatDate(report.periodEnd)} (23:59)`}
+              actions={<ReportStatusBadge status={report.status} />}
+              bodyClassName="p-0"
+            >
+              {report.items.length === 0 ? (
+                <div className="p-4">
+                  <EmptyState
+                    icon={<CalendarCheck size={28} />}
+                    title="No eligible completed sales in this week"
+                    description="Only completed sales inside this Monday–Sunday window are included. You can still preview or copy the zero-activity summary."
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="md:hidden divide-y divide-edge">
+                    {report.items.map((it) => (
+                      <ResponsiveDataCard key={it.id}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-sm text-ink break-words">
+                              {it.productName}{it.quantity > 1 ? ` ×${it.quantity}` : ''}
+                            </p>
+                            <p className="text-xs text-ink-muted">{formatDate(it.saleDate)} · {it.productCode}</p>
+                            {it.packagingSummary && <p className="text-xs text-ink-secondary mt-0.5">{it.packagingSummary}</p>}
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-bold text-sm text-accent">{formatETB(it.commissionAmount)}</p>
+                            <p className="text-xs text-ink-muted">+{it.pointsEarned} pts</p>
+                          </div>
+                        </div>
+                        <p className="text-xs text-ink-secondary tabular-nums">
+                          Sell {formatETB(it.sellingTotal)} − Cost {formatETB(it.costTotal)}
+                          {it.deductionTotal > 0 ? ` − Ded ${formatETB(it.deductionTotal)}` : ''}
+                          {it.promotionBonus > 0 ? ` + Bonus ${formatETB(it.promotionBonus)}` : ''}
+                        </p>
+                      </ResponsiveDataCard>
+                    ))}
+                  </div>
+
+                  <div className="hidden md:block">
+                    <ResponsiveTable>
+                      <table className="w-full min-w-[620px]">
+                        <thead>
+                          <tr>
+                            <th className="table-th">Date</th>
+                            <th className="table-th">Product</th>
+                            <th className="table-th">Sell − Cost − Ded</th>
+                            <th className="table-th">Commission</th>
+                            <th className="table-th text-right">Points</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {report.items.map((it) => (
+                            <tr key={it.id}>
+                              <td className="table-td whitespace-nowrap">{formatDate(it.saleDate)}</td>
+                              <td className="table-td">
+                                <p className="font-medium text-ink">{it.productName}{it.quantity > 1 ? ` ×${it.quantity}` : ''}</p>
+                                {it.packagingSummary && <p className="text-xs text-ink-muted">{it.packagingSummary}</p>}
+                              </td>
+                              <td className="table-td text-xs tabular-nums whitespace-nowrap">
+                                {formatETB(it.sellingTotal)} − {formatETB(it.costTotal)}
+                                {it.deductionTotal > 0 ? ` − ${formatETB(it.deductionTotal)}` : ''}
+                                {it.promotionBonus > 0 ? ` + ${formatETB(it.promotionBonus)}` : ''}
+                              </td>
+                              <td className="table-td font-bold text-accent whitespace-nowrap">{formatETB(it.commissionAmount)}</td>
+                              <td className="table-td text-right">+{it.pointsEarned}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </ResponsiveTable>
+                  </div>
+                </>
+              )}
+
+              <div className="p-4 border-t border-edge grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-surface-muted/40">
+                <div>
+                  <span className="text-ink-muted block">Total sales</span>
+                  <span className="font-semibold text-sm text-ink">{formatETB(report.grossSalesTotal)}</span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Total cost + ded.</span>
+                  <span className="font-semibold text-sm text-ink">{formatETB(report.wholesaleCostTotal + report.deductionsTotal)}</span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Points + bonus</span>
+                  <span className="font-semibold text-sm text-ink">{report.earnedPoints} + {report.bonusPoints} = {report.totalWeeklyPoints}</span>
+                </div>
+                <div>
+                  <span className="text-ink-muted block">Net commission</span>
+                  <span className="font-bold text-sm text-accent">{formatETB(report.totalCommission)}</span>
+                </div>
+              </div>
+            </SectionCard>
+
+            <SectionCard
+              title="Saved bank payout info"
+              description="Included automatically in this report; private to you and the shop owner."
+              actions={
+                !isSent && (
+                  <button type="button" className="btn-secondary btn-sm" onClick={openBankModal}>
+                    Edit bank info
+                  </button>
+                )
+              }
+            >
+              <div className="grid sm:grid-cols-3 gap-3 text-sm">
+                <div>
+                  <span className="text-xs text-ink-muted block">Bank</span>
+                  <span className="font-medium text-ink">{report.bankName || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-xs text-ink-muted block">Account Number</span>
+                  <span className="font-mono font-medium text-ink">{report.bankAccountNumber || 'Not set'}</span>
+                </div>
+                <div>
+                  <span className="text-xs text-ink-muted block">Account Holder</span>
+                  <span className="font-medium text-ink">{report.bankAccountName || '—'}</span>
+                </div>
+              </div>
+            </SectionCard>
+
+            {myHistory.length > 1 && (
+              <SectionCard title="Revision history" description="Submitted snapshots stay locked when revisions are created.">
+                <div className="space-y-2 text-xs">
+                  {myHistory.map((h) => (
+                    <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge p-2.5">
+                      <div className="flex items-center gap-2">
+                        <History size={14} className="text-ink-muted" />
+                        <span className="font-semibold text-ink">Revision {h.revisionNumber}</span>
+                        <ReportStatusBadge status={h.status} />
+                        {h.revisionReason && <span className="text-ink-muted">· {h.revisionReason}</span>}
+                      </div>
+                      <span className="font-semibold text-ink">{formatETB(h.totalCommission)}</span>
+                    </div>
+                  ))}
+                </div>
+              </SectionCard>
+            )}
+          </div>
+
+          {/* Right: Exact Telegram preview & submission actions */}
+          <div className="lg:col-span-5 space-y-4">
+            <SectionCard
+              title="Telegram Report Preview"
+              description="Review the exact formatted message before sending."
+              actions={<Badge tone="gray">Rev {report.revisionNumber}</Badge>}
+            >
+              <pre className="rounded-xl border border-edge bg-surface-muted p-3.5 text-xs sm:text-sm text-ink font-sans whitespace-pre-wrap break-words leading-relaxed">
+                {report.renderedMessage}
+              </pre>
+
+              {isSent ? (
+                <div className="mt-4 space-y-3">
+                  <div className="rounded-xl border border-accent-border bg-accent-soft p-3 text-xs sm:text-sm flex items-start gap-2.5">
+                    <CheckCircle2 size={18} className="text-accent shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-ink">
+                        Submitted via {report.submissionDestination.replace('-', ' ')}
+                      </p>
+                      <p className="text-ink-secondary">
+                        Sent {report.submittedAt ? formatDateTime(report.submittedAt) : ''}. Duplicate re-submission is locked to prevent double payouts.
+                      </p>
+                    </div>
+                  </div>
+                  <button type="button" className="btn-secondary w-full" onClick={() => setReviseOpen(true)}>
+                    <RefreshCw size={15} /> Create controlled revision (after sales correction)
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-4 space-y-2.5">
+                  <button
+                    type="button"
+                    className="btn-primary w-full min-h-[44px]"
+                    disabled={Boolean(sendingTarget)}
+                    onClick={() => void handleSend('owner-group')}
+                  >
+                    <Users size={16} />
+                    {sendingTarget === 'owner-group' ? 'Sending to Owner Group...' : 'Send to Owner Telegram Group'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-secondary w-full min-h-[44px]"
+                    disabled={Boolean(sendingTarget)}
+                    onClick={() => void handleSend('owner-private')}
+                  >
+                    <Send size={16} />
+                    {sendingTarget === 'owner-private' ? 'Sending Private Chat...' : 'Send to Owner Private Chat'}
+                  </button>
+
+                  {telegramDeliveryStatus && !telegramDeliveryStatus.ownerPrivateReady && telegramDeliveryStatus.ownerInstruction && (
+                    <p className="text-[11px] text-ink-muted flex items-start gap-1.5">
+                      <AlertTriangle size={13} className="text-warning shrink-0 mt-0.5" />
+                      <span>{telegramDeliveryStatus.ownerInstruction}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-edge">
+                <button type="button" className="btn-secondary btn-action w-full" onClick={() => void copyReport()}>
+                  <Copy size={15} /> Copy Report
+                </button>
+                <button type="button" className="btn-secondary btn-action w-full" onClick={downloadReport}>
+                  <Download size={15} /> Download .txt
+                </button>
+              </div>
+            </SectionCard>
+          </div>
+        </div>
+      )}
+
+      {/* Bank details modal */}
+      <Dialog
+        open={bankOpen}
+        onClose={() => !savingBank && setBankOpen(false)}
+        closeDisabled={savingBank}
+        title="Bank account for payouts"
+        description="Visible only to you and the shop owner. Automatically placed at the end of your weekly report."
+        footer={
+          <FormActions>
+            <button type="button" className="btn-secondary" disabled={savingBank} onClick={() => setBankOpen(false)}>Cancel</button>
+            <button type="button" className="btn-primary" disabled={savingBank} onClick={() => void handleSaveBank()}>
+              {savingBank ? 'Saving...' : 'Save bank details'}
+            </button>
+          </FormActions>
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Bank / wallet name">
+            <input className="input" value={bankName} onChange={(e) => setBankName(e.target.value)} placeholder="e.g. CBE, Awash, Telebirr" />
+          </Field>
+          <Field label="Account number">
+            <input className="input font-mono" value={bankAccountNumber} onChange={(e) => setBankAccountNumber(e.target.value)} placeholder="e.g. 1000123456789" />
+          </Field>
+          <Field label="Full account holder name">
+            <input className="input" value={bankAccountName} onChange={(e) => setBankAccountName(e.target.value)} placeholder="Account holder full name" />
+          </Field>
+        </div>
+      </Dialog>
+
+      {/* Controlled revision modal */}
+      <Dialog
+        open={reviseOpen}
+        onClose={() => !revising && setReviseOpen(false)}
+        closeDisabled={revising}
+        title="Create controlled report revision"
+        description="Your previously sent report snapshot remains preserved for audit. A new draft revision will be generated from current sales."
+        footer={
+          <FormActions>
+            <button type="button" className="btn-secondary" disabled={revising} onClick={() => setReviseOpen(false)}>Cancel</button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={revising || reviseReason.trim().length < 3}
+              onClick={() => void handleRevise()}
+            >
+              {revising ? 'Creating revision...' : 'Create revision'}
+            </button>
+          </FormActions>
+        }
+      >
+        <Field label="Reason for revision *" hint="Explain what changed (e.g. returned item or corrected sale attribution).">
+          <textarea
+            className="input min-h-[84px] py-2"
+            value={reviseReason}
+            onChange={(e) => setReviseReason(e.target.value)}
+            placeholder="Reason for creating a revised weekly commission report..."
+          />
+        </Field>
+      </Dialog>
     </div>
   );
 }

@@ -12,7 +12,11 @@ export const SETTINGS: AppSettings = {
   lowStockThreshold: 5,
   reservationExpiryDays: 3,
   pointsPerBirr: 100,
+  weeklyBonusPoints: 0,
+  weeklyBonusMinPoints: 0,
   weeklySettlementDay: 'Monday',
+  telegramOwnerGroupId: '',
+  telegramOwnerGroupTitle: '',
   imageStorage: {
     provider: 'Cloudflare R2 (planned)',
     optimizeImages: true,

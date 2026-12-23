@@ -4,6 +4,11 @@ import { useStore } from '@/lib/store';
 import { Dialog, Field } from '@/components/Dialog';
 import { AvailabilityBadge } from '@/components/Badges';
 import { PageHeader, SearchInput, Select } from '@/components/ui';
+import {
+  PackagingOptionsPicker,
+  serializePackagingSelections,
+  validatePackagingSelections,
+} from '@/components/PackagingOptionsPicker';
 import { cn, formatETB } from '@/lib/format';
 import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import type { DeliveryFeeMethod, DeliveryFeePayer, Product } from '@/types';
@@ -73,7 +78,7 @@ function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
 const STEPS = ['Product & price', 'Pickup or delivery', 'Customer details', 'Review & submit'];
 
 function SaleWizard({ product, onDone }: { product: Product; onDone: () => void }) {
-  const { branches, zones, recordSale } = useStore();
+  const { branches, zones, productOptionGroups, recordSale } = useStore();
   const [step, setStep] = useState(0);
 
   const defaultBranchId =
@@ -84,6 +89,10 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
   const [branchId, setBranchId] = useState(defaultBranchId);
   const [quantity, setQuantity] = useState(1);
   const [unitPrice, setUnitPrice] = useState(Math.round(product.wholesalePrice * 1.3));
+  const [selections, setSelections] = useState<Record<string, string[]>>({});
+  const [packagingNotes, setPackagingNotes] = useState('');
+  const [additionalExpense, setAdditionalExpense] = useState(0);
+  const [expenseNote, setExpenseNote] = useState('');
   const [method, setMethod] = useState<'pickup' | 'delivery'>('pickup');
   const [feeMethod, setFeeMethod] = useState<DeliveryFeeMethod>('included');
   const [fee, setFee] = useState(0);
@@ -97,7 +106,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
 
   const total = unitPrice * quantity;
   const feeOnReseller = method === 'delivery' && feePayer === 'reseller' ? fee : 0;
-  const earnings = (unitPrice - product.wholesalePrice) * quantity - feeOnReseller;
+  const earnings = (unitPrice - product.wholesalePrice) * quantity - feeOnReseller - additionalExpense;
   const zone = zones.find((z) => z.id === zoneId);
 
   const branchAvailable = product.branchStock.find((b) => b.branchId === branchId)?.quantity;
@@ -105,14 +114,20 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
 
   const next = () => {
     setError('');
-    if (step === 0 && unitPrice < product.wholesalePrice) {
-      return setError(`Selling price is below your wholesale cost of ${formatETB(product.wholesalePrice)}.`);
+    if (step === 0) {
+      if (unitPrice < product.wholesalePrice) {
+        return setError(`Selling price is below your wholesale cost of ${formatETB(product.wholesalePrice)}.`);
+      }
+      const optErr = validatePackagingSelections(product, productOptionGroups, selections);
+      if (optErr) return setError(optErr);
     }
     setStep((s) => Math.min(STEPS.length - 1, s + 1));
   };
 
   const submit = async () => {
     setError('');
+    const optErr = validatePackagingSelections(product, productOptionGroups, selections);
+    if (optErr) return setError(optErr);
     setSubmitting(true);
     try {
       await recordSale({
@@ -128,6 +143,10 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
         deliveryFeePayer: method === 'pickup' ? 'reseller' : feePayer,
         zoneId: method === 'delivery' ? zoneId : null,
         customerAddress: method === 'delivery' ? address.trim() : '',
+        selectedOptions: serializePackagingSelections(product, productOptionGroups, selections),
+        packagingNotes: packagingNotes.trim(),
+        additionalExpense: additionalExpense > 0 ? additionalExpense : 0,
+        expenseNote: expenseNote.trim(),
       });
       onDone();
     } catch (err) {
@@ -184,9 +203,28 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
               </select>
             </Field>
           )}
+          <PackagingOptionsPicker
+            product={product}
+            groups={productOptionGroups}
+            value={selections}
+            notes={packagingNotes}
+            onChange={setSelections}
+            onNotesChange={setPackagingNotes}
+          />
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Extra expense / deduction (ETB, optional)" hint="Deducted from net commission if entered.">
+              <input className="input" type="number" min={0} value={additionalExpense} onChange={(e) => setAdditionalExpense(Math.max(0, Number(e.target.value) || 0))} />
+            </Field>
+            {additionalExpense > 0 && (
+              <Field label="Expense note">
+                <input className="input" value={expenseNote} onChange={(e) => setExpenseNote(e.target.value)} placeholder="e.g. Special wrapping / rider fee" />
+              </Field>
+            )}
+          </div>
           <div className="rounded-lg bg-accent-soft border border-accent-border p-3.5 text-sm">
             <div className="flex justify-between text-ink"><span>Selling total</span><span className="font-semibold">{formatETB(total)}</span></div>
             <div className="flex justify-between text-ink-secondary"><span>Your cost</span><span>{formatETB(product.wholesalePrice * quantity)}</span></div>
+            {additionalExpense > 0 && <div className="flex justify-between text-ink-secondary"><span>Deduction{expenseNote ? ` (${expenseNote})` : ''}</span><span>−{formatETB(additionalExpense)}</span></div>}
             <div className="flex justify-between mt-1 pt-1 border-t border-accent-border text-accent font-bold"><span>Estimated earnings</span><span>{formatETB(earnings)}</span></div>
           </div>
         </div>
@@ -282,6 +320,21 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             <Row label="Customer price" value={`${formatETB(unitPrice)} / unit`} />
             <Row label="Order total" value={formatETB(total)} strong />
             <Row label="Your cost" value={formatETB(product.wholesalePrice * quantity)} />
+            {additionalExpense > 0 && <Row label="Deduction" value={`-${formatETB(additionalExpense)}${expenseNote ? ` (${expenseNote})` : ''}`} />}
+            {Object.values(selections).some((arr) => arr.length > 0) && (
+              <Row
+                label="Packaging options"
+                value={serializePackagingSelections(product, productOptionGroups, selections)
+                  .map((sel) => {
+                    const g = productOptionGroups.find((x) => x.id === sel.groupId);
+                    const c = g?.choices.find((x) => x.id === sel.choiceId);
+                    return g && c ? `${g.name}: ${c.label}` : '';
+                  })
+                  .filter(Boolean)
+                  .join(' · ')}
+              />
+            )}
+            {packagingNotes && <Row label="Packaging note" value={packagingNotes} />}
             {method === 'pickup' ? (
               <Row label="Handover" value="Customer pickup" />
             ) : (

@@ -101,6 +101,9 @@ class ResellerProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='reseller_profile')
     code = models.CharField(max_length=32, unique=True)
     town = models.CharField(max_length=120, blank=True, default='')
+    bank_name = models.CharField(max_length=120, blank=True, default='')
+    bank_account_number = models.CharField(max_length=80, blank=True, default='')
+    bank_account_name = models.CharField(max_length=200, blank=True, default='')
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
     joined_at = models.DateField(default=timezone.localdate)
 

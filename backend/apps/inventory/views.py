@@ -14,7 +14,15 @@ from rest_framework.response import Response
 from apps.branches.models import Branch, BranchMembership
 from apps.common.permissions import HasOrganization, IsBranchStaffOrAbove, IsStockOperatorOrOwner
 from apps.integrations.r2 import r2_storage
-from .models import Product, ProductImage, StockBatch, StockMovement, StockTransfer
+from .models import (
+    Product,
+    ProductImage,
+    ProductOptionChoice,
+    ProductOptionGroup,
+    StockBatch,
+    StockMovement,
+    StockTransfer,
+)
 from .selectors import get_products_queryset
 from .serializers import (
     ConfirmImageSerializer,
@@ -22,6 +30,8 @@ from .serializers import (
     ProductCreateInputSerializer,
     ProductImageSerializer,
     ProductListSerializer,
+    ProductOptionGroupSerializer,
+    ProductOptionGroupWriteSerializer,
     ProductSerializer,
     ReceiveStockSerializer,
     ReceiveTransferSerializer,
@@ -37,9 +47,11 @@ from .services import (
     cancel_stock_transfer,
     create_product,
     dispatch_stock_transfer,
+    get_applicable_option_groups,
     receive_stock,
     receive_stock_transfer,
     request_stock_transfer,
+    seed_packaging_option_templates,
     set_primary_product_image,
 )
 
@@ -53,7 +65,7 @@ def _check_branch_access(user, branch: Branch) -> bool:
 
 
 class ProductViewSet(viewsets.ModelViewSet):
-    search_fields = ['name', 'brand', 'model', 'variant', 'code', 'barcode']
+    search_fields = ['name', 'brand', 'model', 'variant', 'category', 'description', 'code', 'barcode']
     filterset_fields = ['category', 'status', 'stock_mode', 'brand']
     ordering_fields = ['created_at', 'wholesale_price', 'name']
 
@@ -454,3 +466,107 @@ class StockTransferViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSe
             return Response({'detail': 'Not authorized for this branch transfer.'}, status=status.HTTP_403_FORBIDDEN)
         transfer = cancel_stock_transfer(transfer=transfer, user=request.user, note=request.data.get('note', ''))
         return Response(StockTransferSerializer(transfer).data)
+
+
+class ProductOptionGroupViewSet(viewsets.ModelViewSet):
+    serializer_class = ProductOptionGroupSerializer
+    filterset_fields = ['active', 'is_required', 'selection_mode']
+
+    def get_permissions(self):
+        if self.action in ('list', 'retrieve'):
+            return [HasOrganization()]
+        return [IsStockOperatorOrOwner()]
+
+    def get_queryset(self):
+        return (
+            ProductOptionGroup.objects.filter(organization=self.request.user.organization)
+            .prefetch_related('choices', 'choices__tracked_product', 'products')
+            .order_by('display_order', 'name')
+        )
+
+    def list(self, request, *args, **kwargs):
+        product_id = request.query_params.get('product')
+        category = request.query_params.get('category')
+        if product_id:
+            product = get_object_or_404(Product, id=product_id, organization=request.user.organization)
+            groups = get_applicable_option_groups(organization=request.user.organization, product=product)
+            return Response(ProductOptionGroupSerializer(groups, many=True).data)
+        qs = self.filter_queryset(self.get_queryset())
+        if category:
+            groups = [g for g in qs if g.apply_to_all or category in (g.categories or [])]
+            return Response(ProductOptionGroupSerializer(groups, many=True).data)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            return self.get_paginated_response(ProductOptionGroupSerializer(page, many=True).data)
+        return Response(ProductOptionGroupSerializer(qs, many=True).data)
+
+    @transaction.atomic
+    def _save_group(self, *, instance: ProductOptionGroup | None, data: dict, organization) -> ProductOptionGroup:
+        prod_ids = data.pop('products', [])
+        choices_data = data.pop('choices', [])
+        products_qs = Product.objects.filter(id__in=prod_ids, organization=organization) if prod_ids else Product.objects.none()
+
+        if instance is None:
+            grp = ProductOptionGroup.objects.create(organization=organization, **data)
+        else:
+            for k, v in data.items():
+                setattr(instance, k, v)
+            instance.save()
+            grp = instance
+
+        grp.products.set(products_qs)
+        existing_choices = {str(c.id): c for c in grp.choices.all()}
+        kept_ids = set()
+        for idx, c in enumerate(choices_data):
+            cid = str(c['id']) if c.get('id') else ''
+            tracked_id = c.get('tracked_product')
+            tracked_prod = None
+            if tracked_id:
+                tracked_prod = get_object_or_404(Product, id=tracked_id, organization=organization)
+            fields = {
+                'label': c['label'].strip(),
+                'display_order': c.get('display_order', idx),
+                'active': c.get('active', True),
+                'tracked_product': tracked_prod,
+                'tracked_quantity_per_unit': c.get('tracked_quantity_per_unit', 1),
+            }
+            if cid and cid in existing_choices:
+                obj = existing_choices[cid]
+                for fk, fv in fields.items():
+                    setattr(obj, fk, fv)
+                obj.save()
+                kept_ids.add(obj.id)
+            else:
+                obj = ProductOptionChoice.objects.create(group=grp, **fields)
+                kept_ids.add(obj.id)
+        grp.choices.exclude(id__in=kept_ids).delete()
+        return grp
+
+    def create(self, request, *args, **kwargs):
+        serializer = ProductOptionGroupWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        grp = self._save_group(instance=None, data=serializer.validated_data, organization=request.user.organization)
+        return Response(ProductOptionGroupSerializer(grp).data, status=status.HTTP_201_CREATED)
+
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = ProductOptionGroupWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        grp = self._save_group(instance=instance, data=serializer.validated_data, organization=request.user.organization)
+        return Response(ProductOptionGroupSerializer(grp).data)
+
+    def partial_update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if 'active' in request.data and len(request.data) == 1:
+            instance.active = bool(request.data['active'])
+            instance.save(update_fields=['active', 'updated_at'])
+            return Response(ProductOptionGroupSerializer(instance).data)
+        serializer = ProductOptionGroupWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        grp = self._save_group(instance=instance, data=serializer.validated_data, organization=request.user.organization)
+        return Response(ProductOptionGroupSerializer(grp).data)
+
+    @action(detail=False, methods=['post'], url_path='seed-defaults')
+    def seed_defaults(self, request):
+        groups = seed_packaging_option_templates(organization=request.user.organization)
+        return Response(ProductOptionGroupSerializer(groups, many=True).data)

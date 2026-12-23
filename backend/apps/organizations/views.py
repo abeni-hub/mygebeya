@@ -45,7 +45,7 @@ class OrganizationSettingsView(APIView):
             organization=org,
             defaults={'shop_name': org.name, 'phone': org.phone, 'currency': org.currency},
         )
-        return Response(OrganizationSettingsSerializer(settings_obj).data)
+        return Response(OrganizationSettingsSerializer(settings_obj, context={'request': request}).data)
 
     def patch(self, request):
         org = request.user.organization
@@ -53,7 +53,7 @@ class OrganizationSettingsView(APIView):
             organization=org,
             defaults={'shop_name': org.name, 'phone': org.phone, 'currency': org.currency},
         )
-        serializer = OrganizationSettingsSerializer(settings_obj, data=request.data, partial=True)
+        serializer = OrganizationSettingsSerializer(settings_obj, data=request.data, partial=True, context={'request': request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
         log_audit(

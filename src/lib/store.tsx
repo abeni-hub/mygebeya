@@ -14,9 +14,11 @@ import type {
   DeliveryRecord,
   DeliveryZone,
   EarningsAdjustment,
+  InShopCheckoutInput,
   Order,
   PointsLedgerEntry,
   Product,
+  ProductOptionGroup,
   Promotion,
   Reservation,
   Reseller,
@@ -24,10 +26,14 @@ import type {
   RewardRedemption,
   Role,
   Sale,
+  SalesChannel,
   Settlement,
   SettlementLine,
   StockMovement,
   StockTransfer,
+  TelegramDeliveryStatus,
+  TelegramVerifyGroupResult,
+  WeeklyCommissionReport,
 } from '@/types';
 import {
   adaptAdjustment,
@@ -38,6 +44,7 @@ import {
   adaptOrder,
   adaptPointEntry,
   adaptProduct,
+  adaptProductOptionGroup,
   adaptPromotion,
   adaptReservation,
   adaptReseller,
@@ -46,7 +53,9 @@ import {
   adaptSale,
   adaptSettings,
   adaptSettlement,
+  adaptTelegramDeliveryStatus,
   adaptTransfer,
+  adaptWeeklyCommissionReport,
   adaptZone,
   apiRequest,
   clearTokens,
@@ -56,10 +65,12 @@ import {
   loginWithPassword,
   logoutSession,
   reorderProductImages,
+  saveMyBankDetails,
   setPrimaryProductImage,
   unlinkTelegramAccount,
   updateTelegramNotifications,
   uploadProductPhoto,
+  verifyTelegramOwnerGroup,
   type ApiUser,
 } from '@/lib/api';
 import { uid, weekKeyOf, weekRange } from '@/lib/format';
@@ -77,12 +88,17 @@ export interface NewSaleInput {
   unitPrice: number;
   customerName: string;
   customerPhone: string;
+  customerReference?: string;
   deliveryMethod: 'pickup' | 'delivery';
   deliveryFeeMethod: 'included' | 'separate' | 'custom';
   deliveryFee: number;
   deliveryFeePayer: 'customer' | 'reseller' | 'owner';
   zoneId: string | null;
   customerAddress: string;
+  selectedOptions?: { groupId: string; choiceId: string }[];
+  packagingNotes?: string;
+  additionalExpense?: number;
+  expenseNote?: string;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -93,7 +109,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   lowStockThreshold: 5,
   reservationExpiryDays: 3,
   pointsPerBirr: 100,
+  weeklyBonusPoints: 0,
+  weeklyBonusMinPoints: 0,
   weeklySettlementDay: 'Monday',
+  telegramOwnerGroupId: '',
+  telegramOwnerGroupTitle: '',
   imageStorage: {
     provider: 'Cloudflare R2',
     optimizeImages: true,
@@ -130,6 +150,9 @@ interface StoreValue {
   branches: Branch[];
   movements: StockMovement[];
   transfers: StockTransfer[];
+  productOptionGroups: ProductOptionGroup[];
+  weeklyReports: WeeklyCommissionReport[];
+  telegramDeliveryStatus: TelegramDeliveryStatus | null;
   initialLoading: boolean;
   // active user scope
   role: Role;
@@ -146,13 +169,51 @@ interface StoreValue {
   saveProduct: (p: Product) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
   updateStock: (id: string, mode: Product['stockMode'], quantity: number | null, status: Product['status'], branchId?: string) => Promise<void>;
+  saveOptionGroup: (input: {
+    id?: string;
+    name: string;
+    description?: string;
+    selectionMode: 'single' | 'multiple';
+    isRequired: boolean;
+    allowCustomNote: boolean;
+    applyToAll: boolean;
+    categories: string[];
+    productIds: string[];
+    active: boolean;
+    displayOrder?: number;
+    choices: { label: string; trackedProductId?: string | null; trackedQuantityPerUnit?: number; active?: boolean }[];
+  }) => Promise<ProductOptionGroup>;
+  deleteOptionGroup: (id: string) => Promise<void>;
+  seedDefaultOptionGroups: () => Promise<void>;
   // reservation actions
   requestReservation: (productId: string, quantity: number, customerName: string, customerPhone: string, note: string, branchId?: string) => Promise<void>;
   setReservationStatus: (id: string, status: Reservation['status']) => Promise<void>;
-  // sale actions
+  // sale & in-shop actions
   recordSale: (input: NewSaleInput) => Promise<Sale>;
+  recordInShopCheckout: (input: InShopCheckoutInput) => Promise<{ order: Order; sales: Sale[] }>;
+  correctSaleAttribution: (saleId: string, payload: { salesChannel: SalesChannel; resellerId: string | null; reason: string }) => Promise<Sale>;
+  correctOrderAttribution: (orderId: string, payload: { salesChannel: SalesChannel; resellerId: string | null; reason: string }) => Promise<Order>;
   updateSaleDelivery: (saleId: string, status: Sale['deliveryStatus']) => Promise<void>;
   setOrderStatus: (id: string, status: Order['status']) => Promise<void>;
+  // commission reports & bank info
+  generateCommissionReport: (input?: {
+    periodStart?: string;
+    periodEnd?: string;
+    resellerId?: string;
+    refresh?: boolean;
+  }) => Promise<WeeklyCommissionReport>;
+  submitCommissionReport: (
+    reportId: string,
+    destination: 'owner-group' | 'owner-private' | 'both',
+  ) => Promise<WeeklyCommissionReport>;
+  reviseCommissionReport: (reportId: string, reason: string) => Promise<WeeklyCommissionReport>;
+  reconcileCommissionReport: (
+    reportId: string,
+    reconciliationStatus: 'matched' | 'discrepancy',
+    notes: string,
+  ) => Promise<WeeklyCommissionReport>;
+  saveBankDetails: (input: { bankName: string; bankAccountNumber: string; bankAccountName: string }) => Promise<void>;
+  verifyOwnerTelegramGroup: (chatId?: string) => Promise<TelegramVerifyGroupResult>;
   // resellers
   addReseller: (r: Omit<Reseller, 'id' | 'joinedAt' | 'status'> & { password?: string }) => Promise<void>;
   saveReseller: (r: Reseller) => Promise<void>;
@@ -215,12 +276,15 @@ export function settlementLineFor(
 }
 
 export function resellerEarningsOf(sale: Sale): number {
+  if (!sale.resellerId && sale.salesChannel === 'direct-shop') return 0;
+  if (typeof sale.resellerEarning === 'number') return sale.resellerEarning;
   const margin = (sale.unitPrice - sale.wholesalePrice) * sale.quantity;
   const feeCost = sale.deliveryFeePayer === 'reseller' ? sale.deliveryFee : 0;
-  return margin - feeCost;
+  return margin - feeCost - (sale.additionalExpense ?? 0);
 }
 
 export function ownerDueOf(sale: Sale): number {
+  if (typeof sale.ownerDue === 'number') return sale.ownerDue;
   return sale.wholesalePrice * sale.quantity;
 }
 
@@ -251,6 +315,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
+  const [productOptionGroups, setProductOptionGroups] = useState<ProductOptionGroup[]>([]);
+  const [weeklyReports, setWeeklyReports] = useState<WeeklyCommissionReport[]>([]);
+  const [telegramDeliveryStatus, setTelegramDeliveryStatus] = useState<TelegramDeliveryStatus | null>(null);
   const [initialLoading, setInitialLoading] = useState(false);
   const loadedUserIdRef = useRef<string | null>(null);
   const lastSyncAtRef = useRef<number>(0);
@@ -296,6 +363,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         rawResellers,
         rawMovements,
         rawTransfers,
+        rawOptionGroups,
+        rawWeeklyReports,
+        rawDeliveryStatus,
       ] = await Promise.all([
         fetchAllPages('/products/?include_sold_out=true'),
         fetchAllPages('/branches/'),
@@ -312,9 +382,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         fetchAllPages('/adjustments/'),
         fetchAllPages('/settlements/'),
         fetchAllPages('/notifications/'),
-        user.role === 'owner' ? fetchAllPages<ApiUser>('/users/?role=reseller') : Promise.resolve([] as ApiUser[]),
+        user.role !== 'reseller' ? fetchAllPages<ApiUser>('/users/?role=reseller').catch(() => [] as ApiUser[]) : Promise.resolve([] as ApiUser[]),
         canViewInventoryOps ? fetchAllPages('/stock-movements/') : Promise.resolve([]),
         canViewInventoryOps ? fetchAllPages('/stock-transfers/') : Promise.resolve([]),
+        fetchAllPages('/product-options/').catch(() => []),
+        (user.role === 'owner' || user.role === 'reseller')
+          ? fetchAllPages('/weekly-commission-reports/').catch(() => [])
+          : Promise.resolve([]),
+        apiRequest('/integrations/telegram/delivery-status/').catch(() => null),
       ]);
 
       const adaptedBranches = rawBranches.map(adaptBranch);
@@ -338,29 +413,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setNotifications(rawNotifications.map(adaptNotification));
       setMovements(rawMovements.map(adaptMovement));
       setTransfers(rawTransfers.map(adaptTransfer));
+      setProductOptionGroups(rawOptionGroups.map(adaptProductOptionGroup));
+      setWeeklyReports(rawWeeklyReports.map(adaptWeeklyCommissionReport));
+      if (rawDeliveryStatus) setTelegramDeliveryStatus(adaptTelegramDeliveryStatus(rawDeliveryStatus));
 
-      if (user.role === 'owner') {
+      if (user.role !== 'reseller') {
         setResellers(rawResellers.map(adaptReseller));
-      } else if (user.role === 'reseller') {
+      } else {
         setResellers([adaptReseller(user)]);
         setCurrentResellerId(user.id);
-      } else {
-        // Non-owner staff cannot list /users/, so build minimal reseller names from sales/reservations.
-        const map = new Map<string, Reseller>();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        for (const item of [...rawSales, ...rawReservations] as any[]) {
-          if (item.reseller && !map.has(item.reseller)) {
-            map.set(item.reseller, {
-              id: item.reseller,
-              name: item.reseller_name || 'Reseller',
-              phone: '',
-              town: '',
-              joinedAt: '',
-              status: 'active',
-            });
-          }
-        }
-        setResellers(Array.from(map.values()));
       }
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Failed to load workspace data.');
@@ -474,6 +535,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             name: p.name,
             description: p.description,
+            category: p.category || '',
             wholesale_price: p.wholesalePrice.toFixed(2),
             points: p.points,
           }),
@@ -538,6 +600,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             name: p.name,
             description: p.description,
+            category: p.category || '',
             wholesale_price: p.wholesalePrice.toFixed(2),
             points: p.points,
             stock_mode: p.stockMode || 'exact',
@@ -699,6 +762,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           unit_price: input.unitPrice.toFixed(2),
           customer_name: input.customerName,
           customer_phone: input.customerPhone,
+          customer_reference: input.customerReference ?? '',
           delivery_method: input.deliveryMethod,
           delivery_fee_method: input.deliveryFeeMethod,
           delivery_fee: input.deliveryFee.toFixed(2),
@@ -706,12 +770,262 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           delivery_zone: input.zoneId,
           customer_address: input.customerAddress,
           complete_immediately: input.deliveryMethod === 'pickup',
+          selected_options: input.selectedOptions ?? [],
+          packaging_notes: input.packagingNotes ?? '',
+          additional_expense: (input.additionalExpense ?? 0).toFixed(2),
+          expense_note: input.expenseNote ?? '',
         }),
       });
       await refreshData();
       return adaptSale(created);
     }, 'Sale recorded.');
   }, [branches, currentBranchId, products, refreshData, runMutation]);
+
+  const recordInShopCheckout = useCallback(async (input: InShopCheckoutInput): Promise<{ order: Order; sales: Sale[] }> => {
+    return runMutation(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await apiRequest<any>('/sales/in-shop-checkout/', {
+        method: 'POST',
+        body: JSON.stringify({
+          sales_channel: input.salesChannel,
+          reseller: input.salesChannel === 'direct-shop' ? null : input.resellerId,
+          branch: input.branchId,
+          customer_name: input.customerName,
+          customer_phone: input.customerPhone,
+          customer_address: input.customerAddress,
+          customer_reference: input.customerReference,
+          delivery_method: input.deliveryMethod,
+          delivery_fee_method: input.deliveryFeeMethod,
+          delivery_fee: input.deliveryFee.toFixed(2),
+          delivery_fee_payer: input.deliveryFeePayer,
+          delivery_zone: input.zoneId,
+          complete_immediately: input.completeImmediately ?? input.deliveryMethod === 'pickup',
+          items: input.items.map((it) => ({
+            product: it.productId,
+            quantity: it.quantity,
+            unit_price: it.unitPrice.toFixed(2),
+            additional_expense: (it.additionalExpense ?? 0).toFixed(2),
+            expense_note: it.expenseNote ?? '',
+            selected_options: it.selectedOptions ?? [],
+            packaging_notes: it.packagingNotes ?? '',
+          })),
+        }),
+      });
+      await refreshData();
+      return {
+        order: adaptOrder(res.order),
+        sales: Array.isArray(res.sales) ? res.sales.map(adaptSale) : [],
+      };
+    }, 'In-shop transaction recorded.');
+  }, [refreshData, runMutation]);
+
+  const correctSaleAttribution = useCallback(async (
+    saleId: string,
+    payload: { salesChannel: SalesChannel; resellerId: string | null; reason: string },
+  ): Promise<Sale> => {
+    return runMutation(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const updated = await apiRequest<any>(`/sales/${saleId}/correct-attribution/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sales_channel: payload.salesChannel,
+          reseller: payload.salesChannel === 'direct-shop' ? null : payload.resellerId,
+          reason: payload.reason,
+        }),
+      });
+      await refreshData();
+      return adaptSale(updated);
+    }, 'Sale attribution updated.');
+  }, [refreshData, runMutation]);
+
+  const correctOrderAttribution = useCallback(async (
+    orderId: string,
+    payload: { salesChannel: SalesChannel; resellerId: string | null; reason: string },
+  ): Promise<Order> => {
+    return runMutation(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const updated = await apiRequest<any>(`/orders/${orderId}/correct-attribution/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sales_channel: payload.salesChannel,
+          reseller: payload.salesChannel === 'direct-shop' ? null : payload.resellerId,
+          reason: payload.reason,
+        }),
+      });
+      await refreshData();
+      return adaptOrder(updated);
+    }, 'Order attribution updated.');
+  }, [refreshData, runMutation]);
+
+  const saveOptionGroup = useCallback(async (input: {
+    id?: string;
+    name: string;
+    description?: string;
+    selectionMode: 'single' | 'multiple';
+    isRequired: boolean;
+    allowCustomNote: boolean;
+    applyToAll: boolean;
+    categories: string[];
+    productIds: string[];
+    active: boolean;
+    displayOrder?: number;
+    choices: { label: string; trackedProductId?: string | null; trackedQuantityPerUnit?: number; active?: boolean }[];
+  }): Promise<ProductOptionGroup> => {
+    return runMutation(async () => {
+      const payload = {
+        name: input.name,
+        description: input.description ?? '',
+        selection_mode: input.selectionMode,
+        is_required: input.isRequired,
+        allow_custom_note: input.allowCustomNote,
+        apply_to_all: input.applyToAll,
+        categories: input.categories,
+        products: input.productIds,
+        active: input.active,
+        display_order: input.displayOrder ?? 0,
+        choices: input.choices.map((c, idx) => ({
+          label: c.label,
+          display_order: idx,
+          active: c.active ?? true,
+          tracked_product: c.trackedProductId || null,
+          tracked_quantity_per_unit: c.trackedQuantityPerUnit ?? 1,
+        })),
+      };
+      const isExisting = isUuid(input.id) && productOptionGroups.some((g) => g.id === input.id);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const saved = await apiRequest<any>(isExisting ? `/product-options/${input.id}/` : '/product-options/', {
+        method: isExisting ? 'PATCH' : 'POST',
+        body: JSON.stringify(payload),
+      });
+      const adapted = adaptProductOptionGroup(saved);
+      setProductOptionGroups((prev) =>
+        isExisting ? prev.map((x) => (x.id === adapted.id ? adapted : x)) : [...prev, adapted],
+      );
+      return adapted;
+    }, `Option group "${input.name}" saved.`);
+  }, [productOptionGroups, runMutation]);
+
+  const deleteOptionGroup = useCallback(async (id: string) => {
+    await runMutation(async () => {
+      await apiRequest(`/product-options/${id}/`, { method: 'DELETE' });
+      setProductOptionGroups((prev) => prev.filter((g) => g.id !== id));
+    }, 'Packaging option group removed.');
+  }, [runMutation]);
+
+  const seedDefaultOptionGroups = useCallback(async () => {
+    await runMutation(async () => {
+      const rows = await apiRequest<unknown[]>('/product-options/seed-defaults/', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (Array.isArray(rows)) {
+        setProductOptionGroups(rows.map(adaptProductOptionGroup));
+      } else {
+        await refreshData();
+      }
+    }, 'Default Watch, Perfume, Glasses, and Gift Wrapping options added.');
+  }, [refreshData, runMutation]);
+
+  const generateCommissionReport = useCallback(async (input?: {
+    periodStart?: string;
+    periodEnd?: string;
+    resellerId?: string;
+    refresh?: boolean;
+  }): Promise<WeeklyCommissionReport> => {
+    return runMutation(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const raw = await apiRequest<any>('/weekly-commission-reports/generate/', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(input?.periodStart ? { period_start: input.periodStart } : {}),
+          ...(input?.periodEnd ? { period_end: input.periodEnd } : {}),
+          ...(input?.resellerId ? { reseller: input.resellerId } : {}),
+          refresh: input?.refresh ?? true,
+        }),
+      });
+      const adapted = adaptWeeklyCommissionReport(raw);
+      setWeeklyReports((prev) => {
+        const rest = prev.filter((r) => r.id !== adapted.id);
+        return [adapted, ...rest];
+      });
+      return adapted;
+    });
+  }, [runMutation]);
+
+  const submitCommissionReport = useCallback(async (
+    reportId: string,
+    destination: 'owner-group' | 'owner-private' | 'both',
+  ): Promise<WeeklyCommissionReport> => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const raw = await apiRequest<any>(`/weekly-commission-reports/${reportId}/submit/`, {
+        method: 'POST',
+        body: JSON.stringify({ destination }),
+      });
+      const adapted = adaptWeeklyCommissionReport(raw);
+      setWeeklyReports((prev) => prev.map((r) => (r.id === adapted.id ? adapted : r)));
+      pushToast('success', 'Weekly commission report sent to Telegram.');
+      return adapted;
+    } catch (err) {
+      // Reload report list so FAILED delivery state & error reason from server are immediately shown
+      await refreshData();
+      pushToast('error', err instanceof Error ? err.message : 'Telegram delivery failed.');
+      throw err;
+    }
+  }, [pushToast, refreshData]);
+
+  const reviseCommissionReport = useCallback(async (reportId: string, reason: string): Promise<WeeklyCommissionReport> => {
+    return runMutation(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const raw = await apiRequest<any>(`/weekly-commission-reports/${reportId}/revise/`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      await refreshData();
+      return adaptWeeklyCommissionReport(raw);
+    }, 'Revision created from live sales.');
+  }, [refreshData, runMutation]);
+
+  const reconcileCommissionReport = useCallback(async (
+    reportId: string,
+    reconciliationStatus: 'matched' | 'discrepancy',
+    notes: string,
+  ): Promise<WeeklyCommissionReport> => {
+    return runMutation(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const raw = await apiRequest<any>(`/weekly-commission-reports/${reportId}/reconcile/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reconciliation_status: reconciliationStatus,
+          reconciliation_notes: notes,
+        }),
+      });
+      const adapted = adaptWeeklyCommissionReport(raw);
+      setWeeklyReports((prev) => prev.map((r) => (r.id === adapted.id ? adapted : r)));
+      return adapted;
+    }, 'Report reconciliation updated.');
+  }, [runMutation]);
+
+  const saveBankDetails = useCallback(async (input: {
+    bankName: string;
+    bankAccountNumber: string;
+    bankAccountName: string;
+  }) => {
+    await runMutation(async () => {
+      const updatedUser = await saveMyBankDetails(input);
+      setCurrentUser(updatedUser);
+      setResellers((prev) => prev.map((r) => (r.id === updatedUser.id ? adaptReseller(updatedUser) : r)));
+    }, 'Bank account details saved.');
+  }, [runMutation]);
+
+  const verifyOwnerTelegramGroup = useCallback(async (chatId?: string): Promise<TelegramVerifyGroupResult> => {
+    return runMutation(async () => {
+      const res = await verifyTelegramOwnerGroup(chatId);
+      const statusRaw = await apiRequest('/integrations/telegram/delivery-status/').catch(() => null);
+      if (statusRaw) setTelegramDeliveryStatus(adaptTelegramDeliveryStatus(statusRaw));
+      return res;
+    });
+  }, [runMutation]);
 
   const updateSaleDelivery = useCallback(async (saleId: string, status: Sale['deliveryStatus']) => {
     await runMutation(async () => {
@@ -943,7 +1257,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           low_stock_threshold: s.lowStockThreshold,
           reservation_expiry_days: s.reservationExpiryDays,
           points_per_birr: s.pointsPerBirr,
+          weekly_bonus_points: s.weeklyBonusPoints,
+          weekly_bonus_min_points: s.weeklyBonusMinPoints,
           weekly_settlement_day: s.weeklySettlementDay,
+          telegram_owner_group_id: s.telegramOwnerGroupId,
+          telegram_owner_group_title: s.telegramOwnerGroupTitle,
           image_storage_provider: s.imageStorage.provider,
           optimize_images: s.imageStorage.optimizeImages,
           max_photo_kb: s.imageStorage.maxPhotoKb,
@@ -951,6 +1269,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }),
       });
       setSettings(adaptSettings(updated));
+      const statusRaw = await apiRequest('/integrations/telegram/delivery-status/').catch(() => null);
+      if (statusRaw) setTelegramDeliveryStatus(adaptTelegramDeliveryStatus(statusRaw));
     }, 'Settings saved.');
   }, [runMutation]);
 
@@ -1149,6 +1469,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       branches,
       movements,
       transfers,
+      productOptionGroups,
+      weeklyReports,
+      telegramDeliveryStatus,
       initialLoading,
       role,
       currentResellerId,
@@ -1162,11 +1485,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       saveProduct,
       deleteProduct,
       updateStock,
+      saveOptionGroup,
+      deleteOptionGroup,
+      seedDefaultOptionGroups,
       requestReservation,
       setReservationStatus,
       recordSale,
+      recordInShopCheckout,
+      correctSaleAttribution,
+      correctOrderAttribution,
       updateSaleDelivery,
       setOrderStatus,
+      generateCommissionReport,
+      submitCommissionReport,
+      reviseCommissionReport,
+      reconcileCommissionReport,
+      saveBankDetails,
+      verifyOwnerTelegramGroup,
       addReseller,
       saveReseller,
       setResellerStatus,
@@ -1200,10 +1535,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [
       currentUser, authChecked, signedOut, login, logout, hydrateFromUser, refreshData,
       products, resellers, reservations, orders, sales, adjustments, pointsLedger, rewards, rewardRedemptions, settlements, zones,
-      deliveryRecords, promotions, notifications, settings, branches, movements, transfers, initialLoading,
+      deliveryRecords, promotions, notifications, settings, branches, movements, transfers,
+      productOptionGroups, weeklyReports, telegramDeliveryStatus, initialLoading,
       role, currentResellerId, currentBranchId, setRole,
-      toasts, pushToast, dismissToast, saveProduct, deleteProduct, updateStock, requestReservation,
-      setReservationStatus, recordSale, updateSaleDelivery, setOrderStatus, addReseller, saveReseller,
+      toasts, pushToast, dismissToast, saveProduct, deleteProduct, updateStock,
+      saveOptionGroup, deleteOptionGroup, seedDefaultOptionGroups,
+      requestReservation,
+      setReservationStatus, recordSale, recordInShopCheckout, correctSaleAttribution, correctOrderAttribution,
+      updateSaleDelivery, setOrderStatus,
+      generateCommissionReport, submitCommissionReport, reviseCommissionReport, reconcileCommissionReport,
+      saveBankDetails, verifyOwnerTelegramGroup,
+      addReseller, saveReseller,
       setResellerStatus, saveZone, deleteZone, savePromotion, deletePromotion, addAdjustment, setAdjustmentStatus,
       approveSettlement, recordPayment, createSettlement, markNotificationRead, markAllNotificationsRead,
       updateSettings, saveReward, deleteReward, redeemReward, transitionRedemption, adjustPoints,

@@ -10,6 +10,7 @@ import type {
   PointsLedgerEntry,
   Product,
   ProductCategory,
+  ProductOptionGroup,
   ProductPhoto,
   Promotion,
   Reservation,
@@ -18,9 +19,14 @@ import type {
   RewardRedemption,
   Role,
   Sale,
+  SalesChannel,
+  SelectedProductOption,
   Settlement,
   StockMovement,
   StockTransfer,
+  TelegramDeliveryStatus,
+  TelegramVerifyGroupResult,
+  WeeklyCommissionReport,
 } from '@/types';
 
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1').replace(/\/$/, '');
@@ -65,6 +71,9 @@ export interface ApiUser {
     id: string;
     code: string;
     town: string;
+    bank_name?: string;
+    bank_account_number?: string;
+    bank_account_name?: string;
     status: 'active' | 'inactive';
     joined_at: string;
   } | null;
@@ -288,6 +297,28 @@ export async function updateTelegramNotifications(notificationsEnabled: boolean)
   });
 }
 
+export async function saveMyBankDetails(input: {
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountName: string;
+}): Promise<ApiUser> {
+  return apiRequest<ApiUser>('/auth/me/', {
+    method: 'PATCH',
+    body: JSON.stringify({
+      bank_name: input.bankName,
+      bank_account_number: input.bankAccountNumber,
+      bank_account_name: input.bankAccountName,
+    }),
+  });
+}
+
+export async function verifyTelegramOwnerGroup(chatId?: string): Promise<TelegramVerifyGroupResult> {
+  return apiRequest<TelegramVerifyGroupResult>('/integrations/telegram/verify-group/', {
+    method: 'POST',
+    body: JSON.stringify(chatId !== undefined ? { chat_id: chatId } : {}),
+  });
+}
+
 export async function unlinkTelegramAccount(): Promise<void> {
   await apiRequest('/auth/telegram/unlink/', { method: 'POST', body: JSON.stringify({}) });
 }
@@ -468,8 +499,23 @@ export function adaptReseller(u: ApiUser): Reseller {
     phone: u.phone,
     telegramUsername: u.telegram_username || u.telegram?.username || '',
     town: u.reseller_profile?.town || '',
+    bankName: u.reseller_profile?.bank_name || '',
+    bankAccountNumber: u.reseller_profile?.bank_account_number || '',
+    bankAccountName: u.reseller_profile?.bank_account_name || '',
     joinedAt: u.reseller_profile?.joined_at || u.date_joined.slice(0, 10),
     status: u.is_active ? 'active' : 'inactive',
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function adaptSelectedOption(opt: any): SelectedProductOption {
+  return {
+    groupId: String(opt?.group_id ?? ''),
+    groupName: String(opt?.group_name ?? ''),
+    choiceId: String(opt?.choice_id ?? ''),
+    choiceLabel: String(opt?.choice_label ?? ''),
+    ...(opt?.tracked_product_id ? { trackedProductId: String(opt.tracked_product_id) } : {}),
+    ...(opt?.tracked_quantity_per_unit ? { trackedQuantityPerUnit: Number(opt.tracked_quantity_per_unit) } : {}),
   };
 }
 
@@ -491,16 +537,43 @@ export function adaptReservation(r: any): Reservation {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function adaptOrder(o: any): Order {
-  const first = Array.isArray(o.items) ? o.items[0] : null;
+  const rawItems = Array.isArray(o.items) ? o.items : [];
+  const first = rawItems[0] ?? null;
+  const totalQty = rawItems.reduce((s: number, it: { quantity?: number }) => s + Number(it?.quantity ?? 0), 0);
+  const totalValue = rawItems.reduce(
+    (s: number, it: { quantity?: number; unit_price?: number | string }) => s + Number(it?.quantity ?? 0) * Number(it?.unit_price ?? 0),
+    0,
+  );
   return {
     id: o.id,
+    code: o.code || undefined,
     productId: first?.product ?? '',
-    resellerId: o.reseller,
+    resellerId: o.reseller || null,
+    resellerName: o.reseller_name || '',
+    assistedById: o.assisted_by || null,
+    assistedByName: o.assisted_by_name || '',
+    salesChannel: (o.sales_channel || 'reseller-direct') as SalesChannel,
+    branchId: o.branch || undefined,
+    branchName: o.branch_name || '',
     customerName: o.customer_name,
-    customerPhone: o.customer_phone,
+    customerPhone: o.customer_phone || '',
     customerAddress: o.customer_address || '',
-    quantity: Number(first?.quantity ?? 1),
-    unitPrice: Number(first?.unit_price ?? 0),
+    customerReference: o.customer_reference || '',
+    quantity: totalQty || Number(first?.quantity ?? 1),
+    unitPrice: rawItems.length > 1 && totalQty > 0 ? totalValue / totalQty : Number(first?.unit_price ?? 0),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    items: rawItems.map((it: any) => ({
+      id: it.id,
+      productId: it.product,
+      productName: it.product_name_snapshot,
+      productCode: it.product_code_snapshot,
+      wholesalePrice: Number(it.wholesale_price_snapshot),
+      unitPrice: Number(it.unit_price),
+      pointsPerUnit: Number(it.points_per_unit_snapshot ?? 0),
+      quantity: Number(it.quantity),
+      selectedOptions: Array.isArray(it.selected_options) ? it.selected_options.map(adaptSelectedOption) : [],
+      packagingNotes: it.packaging_notes || '',
+    })),
     status: o.order_status === 'cancelled' ? 'cancelled' : 'confirmed',
     createdAt: o.created_at,
   };
@@ -510,13 +583,31 @@ export function adaptOrder(o: any): Order {
 export function adaptSale(s: any): Sale {
   return {
     id: s.id,
+    code: s.code || undefined,
+    orderId: s.order || null,
+    orderCode: s.order_code || undefined,
     productId: s.product,
-    resellerId: s.reseller,
+    productName: s.product_name_snapshot || undefined,
+    branchId: s.branch || undefined,
+    branchName: s.branch_name || undefined,
+    resellerId: s.reseller || null,
+    resellerName: s.reseller_name || '',
+    assistedById: s.assisted_by || null,
+    assistedByName: s.assisted_by_name || '',
+    salesChannel: (s.sales_channel || 'reseller-direct') as SalesChannel,
     customerName: s.customer_name,
     customerPhone: s.customer_phone || '',
+    customerReference: s.customer_reference || '',
     quantity: Number(s.quantity),
     unitPrice: Number(s.unit_price),
     wholesalePrice: Number(s.wholesale_price),
+    pointsPerUnit: Number(s.points_per_unit ?? 0),
+    selectedOptions: Array.isArray(s.selected_options) ? s.selected_options.map(adaptSelectedOption) : [],
+    packagingNotes: s.packaging_notes || '',
+    additionalExpense: Number(s.additional_expense ?? 0),
+    expenseNote: s.expense_note || '',
+    resellerEarning: s.reseller_earning !== undefined ? Number(s.reseller_earning) : undefined,
+    ownerDue: s.owner_due !== undefined ? Number(s.owner_due) : undefined,
     deliveryMethod: s.delivery_method,
     deliveryFeeMethod: s.delivery_fee_method,
     deliveryFee: Number(s.delivery_fee),
@@ -713,13 +804,126 @@ export function adaptSettings(s: any): AppSettings {
     lowStockThreshold: Number(s.low_stock_threshold ?? 5),
     reservationExpiryDays: Number(s.reservation_expiry_days ?? 3),
     pointsPerBirr: Number(s.points_per_birr ?? 100),
+    weeklyBonusPoints: Number(s.weekly_bonus_points ?? 0),
+    weeklyBonusMinPoints: Number(s.weekly_bonus_min_points ?? 0),
     weeklySettlementDay: s.weekly_settlement_day || 'Monday',
+    telegramOwnerGroupId: s.telegram_owner_group_id || '',
+    telegramOwnerGroupTitle: s.telegram_owner_group_title || '',
     imageStorage: {
       provider: s.image_storage_provider || 'Cloudflare R2',
       optimizeImages: Boolean(s.optimize_images),
       maxPhotoKb: Number(s.max_photo_kb ?? 800),
       generateThumbnails: Boolean(s.generate_thumbnails),
     },
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptTelegramDeliveryStatus(d: any): TelegramDeliveryStatus {
+  return {
+    botConfigured: Boolean(d?.bot_configured),
+    botUsername: d?.bot_username || '',
+    groupConfigured: Boolean(d?.group_configured),
+    groupTitle: d?.group_title || '',
+    ownerLinked: Boolean(d?.owner_linked),
+    ownerPrivateReady: Boolean(d?.owner_private_ready),
+    ownerInstruction: d?.owner_instruction || '',
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptProductOptionGroup(g: any): ProductOptionGroup {
+  return {
+    id: g.id,
+    name: g.name,
+    description: g.description || '',
+    selectionMode: g.selection_mode === 'multiple' ? 'multiple' : 'single',
+    isRequired: Boolean(g.is_required),
+    allowCustomNote: Boolean(g.allow_custom_note),
+    applyToAll: Boolean(g.apply_to_all),
+    categories: Array.isArray(g.categories) ? g.categories : [],
+    productIds: Array.isArray(g.products) ? g.products : [],
+    active: Boolean(g.active),
+    displayOrder: Number(g.display_order ?? 0),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    choices: Array.isArray(g.choices) ? g.choices.map((c: any) => ({
+      id: c.id,
+      label: c.label,
+      displayOrder: Number(c.display_order ?? 0),
+      active: Boolean(c.active),
+      trackedProductId: c.tracked_product || null,
+      trackedProductName: c.tracked_product_name || '',
+      trackedQuantityPerUnit: Number(c.tracked_quantity_per_unit ?? 1),
+    })) : [],
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptWeeklyCommissionReport(r: any): WeeklyCommissionReport {
+  return {
+    id: r.id,
+    resellerId: r.reseller,
+    resellerName: r.reseller_name || '',
+    resellerPhone: r.reseller_phone || '',
+    weekKey: r.week_key,
+    periodStart: r.period_start,
+    periodEnd: r.period_end,
+    revisionNumber: Number(r.revision_number ?? 1),
+    parentReportId: r.parent_report || null,
+    isLatest: Boolean(r.is_latest),
+    revisionReason: r.revision_reason || '',
+    status: r.status,
+    salesCount: Number(r.sales_count ?? 0),
+    grossSalesTotal: Number(r.gross_sales_total ?? 0),
+    wholesaleCostTotal: Number(r.wholesale_cost_total ?? 0),
+    deductionsTotal: Number(r.deductions_total ?? 0),
+    promotionBonusTotal: Number(r.promotion_bonus_total ?? 0),
+    totalCommission: Number(r.total_commission ?? 0),
+    earnedPoints: Number(r.earned_points ?? 0),
+    bonusPoints: Number(r.bonus_points ?? 0),
+    totalWeeklyPoints: Number(r.total_weekly_points ?? 0),
+    bankName: r.bank_name || '',
+    bankAccountNumber: r.bank_account_number || '',
+    bankAccountName: r.bank_account_name || '',
+    renderedMessage: r.rendered_message || '',
+    submissionDestination: r.submission_destination || '',
+    submittedAt: r.submitted_at || null,
+    submittedByName: r.submitted_by_name || '',
+    deliveryResult: (r.delivery_result && typeof r.delivery_result === 'object') ? r.delivery_result : {},
+    deliveryError: r.delivery_error || '',
+    reconciliationStatus: r.reconciliation_status || 'unreviewed',
+    reconciliationNotes: r.reconciliation_notes || '',
+    reconciledByName: r.reconciled_by_name || '',
+    reconciledAt: r.reconciled_at || null,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    items: Array.isArray(r.items) ? r.items.map((it: any) => ({
+      id: it.id,
+      saleId: it.sale || null,
+      saleDate: it.sale_date,
+      completedAtSnapshot: it.completed_at_snapshot,
+      productName: it.product_name_snapshot,
+      productCode: it.product_code_snapshot,
+      quantity: Number(it.quantity ?? 1),
+      sellingTotal: Number(it.selling_total ?? 0),
+      costTotal: Number(it.cost_total ?? 0),
+      deductionTotal: Number(it.deduction_total ?? 0),
+      promotionBonus: Number(it.promotion_bonus ?? 0),
+      commissionAmount: Number(it.commission_amount ?? 0),
+      pointsEarned: Number(it.points_earned ?? 0),
+      packagingSummary: it.packaging_summary || '',
+    })) : [],
+    liveComparison: r.live_comparison ? {
+      liveSalesCount: Number(r.live_comparison.live_sales_count ?? 0),
+      liveTotalCommission: Number(r.live_comparison.live_total_commission ?? 0),
+      liveEarnedPoints: Number(r.live_comparison.live_earned_points ?? 0),
+      liveBonusPoints: Number(r.live_comparison.live_bonus_points ?? 0),
+      liveTotalWeeklyPoints: Number(r.live_comparison.live_total_weekly_points ?? 0),
+      commissionDifference: Number(r.live_comparison.commission_difference ?? 0),
+      pointsDifference: Number(r.live_comparison.points_difference ?? 0),
+      hasDrift: Boolean(r.live_comparison.has_drift),
+    } : null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
   };
 }
 

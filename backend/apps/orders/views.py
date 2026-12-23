@@ -3,11 +3,18 @@ from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from apps.accounts.models import User
 from apps.branches.models import Branch
 from apps.common.permissions import HasOrganization, IsBranchStaffOrAbove, IsOwner
 from apps.inventory.models import Product
 from .models import CustomerInterest, Order, Reservation
-from .serializers import CustomerInterestSerializer, OrderCreateSerializer, OrderSerializer, ReservationSerializer
+from .serializers import (
+    AttributionCorrectionSerializer,
+    CustomerInterestSerializer,
+    OrderCreateSerializer,
+    OrderSerializer,
+    ReservationSerializer,
+)
 from .services import (
     approve_reservation,
     create_order,
@@ -88,7 +95,11 @@ class OrderViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     filterset_fields = ['order_status', 'delivery_status', 'payment_status', 'branch']
 
     def get_queryset(self):
-        qs = Order.objects.filter(organization=self.request.user.organization).prefetch_related('items')
+        qs = (
+            Order.objects.filter(organization=self.request.user.organization)
+            .select_related('reseller', 'assisted_by', 'branch')
+            .prefetch_related('items')
+        )
         if self.request.user.role == 'reseller':
             qs = qs.filter(reseller=self.request.user)
         return qs
@@ -98,6 +109,25 @@ class OrderViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         branch = get_object_or_404(Branch, id=data['branch'], organization=request.user.organization)
+
+        sales_channel = Order.SalesChannel.RESELLER_DIRECT
+        reseller = request.user
+        assisted_by = None
+        if request.user.role != User.Role.RESELLER:
+            sales_channel = data.get('sales_channel') or Order.SalesChannel.IN_SHOP_ASSISTED
+            assisted_by = request.user
+            if sales_channel == Order.SalesChannel.DIRECT_SHOP:
+                reseller = None
+            elif data.get('reseller'):
+                reseller = get_object_or_404(
+                    User,
+                    id=data['reseller'],
+                    organization=request.user.organization,
+                    role=User.Role.RESELLER,
+                )
+            else:
+                reseller = None
+
         reservation = None
         if data.get('reservation'):
             res_filters = {'id': data['reservation'], 'organization': request.user.organization}
@@ -107,17 +137,26 @@ class OrderViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         items_input = []
         for item in data['items']:
             prod = get_object_or_404(Product, id=item['product'], organization=request.user.organization)
-            items_input.append({'product': prod, 'quantity': item['quantity'], 'unit_price': item['unit_price']})
+            items_input.append({
+                'product': prod,
+                'quantity': item['quantity'],
+                'unit_price': item['unit_price'],
+                'selected_options': item.get('selected_options', []),
+                'packaging_notes': item.get('packaging_notes', ''),
+            })
 
         order = create_order(
             organization=request.user.organization,
-            reseller=request.user,
+            reseller=reseller,
             branch=branch,
             customer_name=data['customer_name'],
-            customer_phone=data['customer_phone'],
+            customer_phone=data.get('customer_phone', ''),
             customer_address=data.get('customer_address', ''),
+            customer_reference=data.get('customer_reference', ''),
             items_input=items_input,
             reservation=reservation,
+            sales_channel=sales_channel,
+            assisted_by=assisted_by,
         )
         return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
@@ -127,4 +166,28 @@ class OrderViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         if new_status not in Order.OrderStatus.values:
             return Response({'detail': 'Invalid order status.'}, status=status.HTTP_400_BAD_REQUEST)
         order = transition_order_status(order=self.get_object(), new_status=new_status)
+        return Response(OrderSerializer(order).data)
+
+    @action(detail=True, methods=['post'], url_path='correct-attribution', permission_classes=[IsOwner])
+    def correct_attribution(self, request, pk=None):
+        from apps.sales.services import correct_order_attribution
+
+        serializer = AttributionCorrectionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        new_reseller = None
+        if data.get('reseller'):
+            new_reseller = get_object_or_404(
+                User,
+                id=data['reseller'],
+                organization=request.user.organization,
+                role=User.Role.RESELLER,
+            )
+        order = correct_order_attribution(
+            order=self.get_object(),
+            new_reseller=new_reseller,
+            sales_channel=data['sales_channel'],
+            user=request.user,
+            reason=data['reason'],
+        )
         return Response(OrderSerializer(order).data)

@@ -83,9 +83,45 @@ export interface StockTransfer {
   receivedAt: string | null;
 }
 
-export type ProductCategory = 'Watches' | 'Perfumes' | 'Glasses' | 'Accessories';
+export type ProductCategory = 'Watches' | 'Perfumes' | 'Glasses' | 'Accessories' | 'Other';
 
-export const PRODUCT_CATEGORIES: ProductCategory[] = ['Watches', 'Perfumes', 'Glasses', 'Accessories'];
+export const PRODUCT_CATEGORIES: ProductCategory[] = ['Watches', 'Perfumes', 'Glasses', 'Accessories', 'Other'];
+
+export type SalesChannel = 'reseller-direct' | 'in-shop-assisted' | 'direct-shop';
+
+export interface SelectedProductOption {
+  groupId: string;
+  groupName: string;
+  choiceId: string;
+  choiceLabel: string;
+  trackedProductId?: string;
+  trackedQuantityPerUnit?: number;
+}
+
+export interface ProductOptionChoice {
+  id: string;
+  label: string;
+  displayOrder: number;
+  active: boolean;
+  trackedProductId: string | null;
+  trackedProductName?: string;
+  trackedQuantityPerUnit: number;
+}
+
+export interface ProductOptionGroup {
+  id: string;
+  name: string;
+  description: string;
+  selectionMode: 'single' | 'multiple';
+  isRequired: boolean;
+  allowCustomNote: boolean;
+  applyToAll: boolean;
+  categories: ProductCategory[];
+  productIds: string[];
+  active: boolean;
+  displayOrder: number;
+  choices: ProductOptionChoice[];
+}
 
 export interface Reseller {
   id: string;
@@ -93,6 +129,9 @@ export interface Reseller {
   phone: string;
   telegramUsername?: string;
   town: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountName?: string;
   joinedAt: string;
   status: 'active' | 'inactive';
 }
@@ -119,15 +158,37 @@ export interface Reservation {
   expiresAt: string;
 }
 
-export interface Order {
+export interface OrderItemDetail {
   id: string;
   productId: string;
-  resellerId: string;
+  productName: string;
+  productCode: string;
+  wholesalePrice: number;
+  unitPrice: number;
+  pointsPerUnit: number;
+  quantity: number;
+  selectedOptions: SelectedProductOption[];
+  packagingNotes: string;
+}
+
+export interface Order {
+  id: string;
+  code?: string;
+  productId: string;
+  resellerId: string | null;
+  resellerName?: string;
+  assistedById?: string | null;
+  assistedByName?: string;
+  salesChannel?: SalesChannel;
+  branchId?: string;
+  branchName?: string;
   customerName: string;
   customerPhone: string;
   customerAddress: string;
+  customerReference?: string;
   quantity: number;
   unitPrice: number; // agreed selling price per unit
+  items?: OrderItemDetail[];
   status: OrderStatus;
   createdAt: string;
 }
@@ -164,13 +225,31 @@ export type SaleStatus = 'completed' | 'pending-approval';
 
 export interface Sale {
   id: string;
+  code?: string;
+  orderId?: string | null;
+  orderCode?: string;
   productId: string;
-  resellerId: string;
+  productName?: string;
+  branchId?: string;
+  branchName?: string;
+  resellerId: string | null;
+  resellerName?: string;
+  assistedById?: string | null;
+  assistedByName?: string;
+  salesChannel?: SalesChannel;
   customerName: string;
   customerPhone: string;
+  customerReference?: string;
   quantity: number;
   unitPrice: number; // customer selling price per unit
   wholesalePrice: number; // snapshot of owner's price at sale time
+  pointsPerUnit?: number;
+  selectedOptions?: SelectedProductOption[];
+  packagingNotes?: string;
+  additionalExpense?: number;
+  expenseNote?: string;
+  resellerEarning?: number;
+  ownerDue?: number;
   deliveryMethod: DeliveryMethod;
   deliveryFeeMethod: DeliveryFeeMethod;
   deliveryFee: number;
@@ -306,11 +385,135 @@ export interface AppSettings {
   lowStockThreshold: number;
   reservationExpiryDays: number;
   pointsPerBirr: number;
+  weeklyBonusPoints: number;
+  weeklyBonusMinPoints: number;
   weeklySettlementDay: string;
+  telegramOwnerGroupId: string;
+  telegramOwnerGroupTitle: string;
   imageStorage: {
     provider: string; // e.g. "Cloudflare R2 (planned)"
     optimizeImages: boolean;
     maxPhotoKb: number;
     generateThumbnails: boolean;
   };
+}
+
+export interface TelegramDeliveryStatus {
+  botConfigured: boolean;
+  botUsername: string;
+  groupConfigured: boolean;
+  groupTitle: string;
+  ownerLinked: boolean;
+  ownerPrivateReady: boolean;
+  ownerInstruction: string;
+}
+
+export interface TelegramVerifyGroupResult {
+  configured: boolean;
+  ok: boolean;
+  can_send_messages: boolean;
+  chat_id: string;
+  chat_title: string;
+  bot_username?: string;
+  detail: string;
+}
+
+export type CommissionReportStatus = 'draft' | 'ready' | 'sent' | 'failed';
+export type CommissionReportDestination = '' | 'owner-group' | 'owner-private' | 'both';
+export type ReconciliationStatus = 'unreviewed' | 'matched' | 'discrepancy' | 'revised';
+
+export interface WeeklyCommissionReportItem {
+  id: string;
+  saleId: string | null;
+  saleDate: string;
+  completedAtSnapshot: string;
+  productName: string;
+  productCode: string;
+  quantity: number;
+  sellingTotal: number;
+  costTotal: number;
+  deductionTotal: number;
+  promotionBonus: number;
+  commissionAmount: number;
+  pointsEarned: number;
+  packagingSummary: string;
+}
+
+export interface WeeklyCommissionLiveComparison {
+  liveSalesCount: number;
+  liveTotalCommission: number;
+  liveEarnedPoints: number;
+  liveBonusPoints: number;
+  liveTotalWeeklyPoints: number;
+  commissionDifference: number;
+  pointsDifference: number;
+  hasDrift: boolean;
+}
+
+export interface WeeklyCommissionReport {
+  id: string;
+  resellerId: string;
+  resellerName: string;
+  resellerPhone: string;
+  weekKey: string;
+  periodStart: string;
+  periodEnd: string;
+  revisionNumber: number;
+  parentReportId: string | null;
+  isLatest: boolean;
+  revisionReason: string;
+  status: CommissionReportStatus;
+  salesCount: number;
+  grossSalesTotal: number;
+  wholesaleCostTotal: number;
+  deductionsTotal: number;
+  promotionBonusTotal: number;
+  totalCommission: number;
+  earnedPoints: number;
+  bonusPoints: number;
+  totalWeeklyPoints: number;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountName: string;
+  renderedMessage: string;
+  submissionDestination: CommissionReportDestination;
+  submittedAt: string | null;
+  submittedByName: string;
+  deliveryResult: Record<string, unknown>;
+  deliveryError: string;
+  reconciliationStatus: ReconciliationStatus;
+  reconciliationNotes: string;
+  reconciledByName: string;
+  reconciledAt: string | null;
+  items: WeeklyCommissionReportItem[];
+  liveComparison: WeeklyCommissionLiveComparison | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InShopCheckoutItemInput {
+  productId: string;
+  quantity: number;
+  unitPrice: number;
+  additionalExpense?: number;
+  expenseNote?: string;
+  selectedOptions?: { groupId: string; choiceId: string }[];
+  packagingNotes?: string;
+}
+
+export interface InShopCheckoutInput {
+  salesChannel: SalesChannel;
+  resellerId: string | null;
+  branchId: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  customerReference: string;
+  deliveryMethod: DeliveryMethod;
+  deliveryFeeMethod: DeliveryFeeMethod;
+  deliveryFee: number;
+  deliveryFeePayer: DeliveryFeePayer;
+  zoneId: string | null;
+  completeImmediately?: boolean;
+  items: InShopCheckoutItemInput[];
 }

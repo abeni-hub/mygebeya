@@ -1,23 +1,36 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ShoppingCart, X } from 'lucide-react';
+import { Check, Pencil, ShoppingCart, X } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
-import { OrderBadge, ReservationBadge } from '@/components/Badges';
-import { ConfirmDeleteDialog } from '@/components/Dialog';
+import { Badge, OrderBadge, ReservationBadge } from '@/components/Badges';
+import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
+import { PackagingOptionsList } from '@/components/PackagingOptionsPicker';
 import { cardThumbUrl } from '@/lib/product';
 import { cn, formatETB, formatDateTime, relativeTime } from '@/lib/format';
-import type { Order, Reservation } from '@/types';
+import type { Order, Reservation, SalesChannel } from '@/types';
 
 type Tab = 'reservations' | 'orders';
 type ResFilter = 'all' | 'pending' | 'approved' | 'rejected' | 'expired';
 
 export default function OrdersPage() {
-  const { reservations, orders, products, resellers, setReservationStatus, setOrderStatus } = useStore();
+  const { reservations, orders, products, resellers, role, setReservationStatus, setOrderStatus, correctOrderAttribution } = useStore();
   const [tab, setTab] = useState<Tab>('reservations');
   const [query, setQuery] = useState('');
   const [resFilter, setResFilter] = useState<ResFilter>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cancelOrder, setCancelOrder] = useState<Order | null>(null);
+  const [attrOrder, setAttrOrder] = useState<Order | null>(null);
+  const [attrChannel, setAttrChannel] = useState<SalesChannel>('in-shop-assisted');
+  const [attrResellerId, setAttrResellerId] = useState('');
+  const [attrReason, setAttrReason] = useState('');
+  const [attrSaving, setAttrSaving] = useState(false);
+
+  const openAttr = (o: Order) => {
+    setAttrOrder(o);
+    setAttrChannel(o.salesChannel || (o.resellerId ? 'reseller-direct' : 'direct-shop'));
+    setAttrResellerId(o.resellerId || '');
+    setAttrReason('');
+  };
 
   const filteredReservations = useMemo(() => {
     return reservations
@@ -119,25 +132,48 @@ export default function OrdersPage() {
           <div className="md:hidden divide-y divide-edge">
             {filteredOrders.map((o) => {
               const product = products.find((p) => p.id === o.productId);
-              const reseller = resellers.find((r) => r.id === o.resellerId);
+              const reseller = o.resellerId ? resellers.find((r) => r.id === o.resellerId) : null;
+              const items = o.items ?? [];
+              const summaryName = items.length > 1
+                ? `${items[0].productName} + ${items.length - 1} more`
+                : (items[0]?.productName ?? product?.name ?? '—');
               return (
                 <ResponsiveDataCard key={o.id}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-semibold text-sm text-ink truncate">{product?.name ?? '—'}</p>
+                      <p className="font-semibold text-sm text-ink truncate">{summaryName}</p>
                       <p className="text-xs text-ink-muted truncate">{o.customerName} · {o.customerPhone || 'no phone'}</p>
                     </div>
                     <OrderBadge status={o.status} />
                   </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {o.salesChannel && o.salesChannel !== 'reseller-direct' && (
+                      <Badge tone={o.salesChannel === 'in-shop-assisted' ? 'blue' : 'gray'}>
+                        {o.salesChannel === 'in-shop-assisted' ? 'In-Shop Assisted' : 'Direct Shop'}
+                      </Badge>
+                    )}
+                    {o.assistedByName && <Badge tone="gray">Assisted: {o.assistedByName}</Badge>}
+                  </div>
+                  {items.map((it) => (
+                    <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} />
+                  ))}
+                  {o.customerReference && <p className="text-xs text-ink-muted italic">{o.customerReference}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
-                    <span>{reseller?.name ?? '—'} · {o.quantity} × {formatETB(o.unitPrice)}</span>
+                    <span>{o.resellerId ? (reseller?.name ?? o.resellerName ?? 'Reseller') : 'Direct Shop'} · {o.quantity} unit(s)</span>
                     <span className="font-bold text-sm text-ink">{formatETB(o.quantity * o.unitPrice)}</span>
                   </div>
-                  {o.status === 'confirmed' && (
-                    <div className="flex justify-end pt-1">
-                      <button className="btn-danger btn-action w-full sm:w-auto" onClick={() => setCancelOrder(o)}>
-                        <X size={14} /> Cancel order
-                      </button>
+                  {(o.status === 'confirmed' || role === 'owner') && (
+                    <div className="flex flex-wrap justify-end gap-2 pt-1">
+                      {role === 'owner' && (
+                        <button className="btn-secondary btn-action" onClick={() => openAttr(o)}>
+                          <Pencil size={13} /> Attribution
+                        </button>
+                      )}
+                      {o.status === 'confirmed' && (
+                        <button className="btn-danger btn-action" onClick={() => setCancelOrder(o)}>
+                          <X size={14} /> Cancel order
+                        </button>
+                      )}
                     </div>
                   )}
                 </ResponsiveDataCard>
@@ -163,27 +199,50 @@ export default function OrdersPage() {
                 <tbody>
                   {filteredOrders.map((o) => {
                     const product = products.find((p) => p.id === o.productId);
-                    const reseller = resellers.find((r) => r.id === o.resellerId);
+                    const reseller = o.resellerId ? resellers.find((r) => r.id === o.resellerId) : null;
+                    const items = o.items ?? [];
+                    const summaryName = items.length > 1
+                      ? `${items[0].productName} (+${items.length - 1} more)`
+                      : (items[0]?.productName ?? product?.name ?? '—');
                     return (
                       <tr key={o.id}>
-                        <td className="table-td font-medium">{o.id}</td>
-                        <td className="table-td">{product?.name ?? '—'}</td>
-                        <td className="table-td">{reseller?.name ?? '—'}</td>
+                        <td className="table-td font-medium">{o.code ?? o.id}</td>
+                        <td className="table-td">
+                          <p>{summaryName}</p>
+                          {items.map((it) => (
+                            <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} />
+                          ))}
+                        </td>
+                        <td className="table-td">
+                          <p>{o.resellerId ? (reseller?.name ?? o.resellerName ?? '—') : 'Direct Shop'}</p>
+                          {o.salesChannel && o.salesChannel !== 'reseller-direct' && (
+                            <Badge tone={o.salesChannel === 'in-shop-assisted' ? 'blue' : 'gray'} className="mt-0.5">
+                              {o.salesChannel === 'in-shop-assisted' ? 'In-Shop Assisted' : 'Direct Shop'}
+                            </Badge>
+                          )}
+                          {o.assistedByName && <p className="text-[11px] text-ink-muted">By {o.assistedByName}</p>}
+                        </td>
                         <td className="table-td">
                           <p>{o.customerName}</p>
                           <p className="text-xs text-ink-muted">{o.customerPhone}</p>
+                          {o.customerReference && <p className="text-[11px] text-ink-muted italic">{o.customerReference}</p>}
                         </td>
                         <td className="table-td">{o.quantity} × {formatETB(o.unitPrice)}</td>
                         <td className="table-td font-semibold">{formatETB(o.quantity * o.unitPrice)}</td>
                         <td className="table-td"><OrderBadge status={o.status} /></td>
                         <td className="table-td text-right">
-                          {o.status === 'confirmed' ? (
-                            <button className="btn-danger btn-sm" onClick={() => setCancelOrder(o)}>
-                              <X size={13} /> Cancel
-                            </button>
-                          ) : (
-                            <span className="text-xs text-ink-muted">—</span>
-                          )}
+                          <div className="flex gap-1 justify-end">
+                            {role === 'owner' && (
+                              <button className="btn-secondary btn-sm" onClick={() => openAttr(o)}>
+                                <Pencil size={12} /> Attribution
+                              </button>
+                            )}
+                            {o.status === 'confirmed' && (
+                              <button className="btn-danger btn-sm" onClick={() => setCancelOrder(o)}>
+                                <X size={13} /> Cancel
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -205,6 +264,64 @@ export default function OrdersPage() {
           if (cancelOrder) await setOrderStatus(cancelOrder.id, 'cancelled');
         }}
       />
+
+      <Dialog
+        open={!!attrOrder}
+        onClose={() => !attrSaving && setAttrOrder(null)}
+        closeDisabled={attrSaving}
+        title="Correct order attribution"
+        description={`Audited attribution update for ${attrOrder?.code ?? attrOrder?.id ?? ''}. Updates all linked sales and points cleanly.`}
+        footer={
+          attrOrder && (
+            <FormActions>
+              <button type="button" className="btn-secondary" disabled={attrSaving} onClick={() => setAttrOrder(null)}>Cancel</button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={attrSaving || attrReason.trim().length < 3 || (attrChannel !== 'direct-shop' && !attrResellerId)}
+                onClick={async () => {
+                  setAttrSaving(true);
+                  try {
+                    await correctOrderAttribution(attrOrder.id, {
+                      salesChannel: attrChannel,
+                      resellerId: attrChannel === 'direct-shop' ? null : attrResellerId,
+                      reason: attrReason.trim(),
+                    });
+                    setAttrOrder(null);
+                  } finally {
+                    setAttrSaving(false);
+                  }
+                }}
+              >
+                {attrSaving ? 'Updating...' : 'Save attribution'}
+              </button>
+            </FormActions>
+          )
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Sales channel">
+            <select className="input" value={attrChannel} onChange={(e) => setAttrChannel(e.target.value as SalesChannel)}>
+              <option value="in-shop-assisted">In-Shop Assisted Sale</option>
+              <option value="reseller-direct">Reseller Telegram / Online</option>
+              <option value="direct-shop">Direct Shop Sale (No Reseller)</option>
+            </select>
+          </Field>
+          {attrChannel !== 'direct-shop' && (
+            <Field label="Attributed reseller *">
+              <select className="input" value={attrResellerId} onChange={(e) => setAttrResellerId(e.target.value)}>
+                <option value="">Select reseller...</option>
+                {resellers.filter((r) => r.status === 'active').map((r) => (
+                  <option key={r.id} value={r.id}>{r.name}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Audit reason *">
+            <input className="input" value={attrReason} onChange={(e) => setAttrReason(e.target.value)} placeholder="Why attribution is being corrected..." />
+          </Field>
+        </div>
+      </Dialog>
     </div>
   );
 }
