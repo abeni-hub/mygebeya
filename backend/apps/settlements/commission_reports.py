@@ -326,6 +326,15 @@ def get_or_generate_commission_report(
             period_end=p_end,
         )
         new_status = WeeklyCommissionReport.Status.READY if payload['sales_count'] > 0 else WeeklyCommissionReport.Status.DRAFT
+        if (
+            existing.status == new_status
+            and existing.sales_count == payload['sales_count']
+            and existing.total_commission == payload['total_commission']
+            and existing.earned_points == payload['earned_points']
+            and existing.bonus_points == payload['bonus_points']
+            and existing.rendered_message == payload['rendered_message']
+        ):
+            return existing
         return _write_report_contents(existing, payload, status_override=new_status)
 
     payload = _compute_snapshot_payload(

@@ -140,6 +140,15 @@ export default function InShopSalePage() {
     setCart((prev) => prev.map((line) => (line.product.id === productId ? { ...line, ...patch } : line)));
   };
 
+  const updateCartLineSelections = (
+    productId: string,
+    updater: (prev: Record<string, string[]>) => Record<string, string[]>,
+  ) => {
+    setCart((prev) =>
+      prev.map((line) => (line.product.id === productId ? { ...line, selections: updater(line.selections) } : line)),
+    );
+  };
+
   const removeCartLine = (productId: string) => {
     setCart((prev) => prev.filter((line) => line.product.id !== productId));
   };
@@ -407,6 +416,15 @@ export default function InShopSalePage() {
                         <span className="font-semibold text-accent tabular-nums">{p.points} pts</span>
                       </div>
                     </div>
+                    {avail <= 0 && p.stockMode === 'exact' && (
+                      <p className="text-[11px] text-ink-muted">
+                        {(() => {
+                          const alt = p.branchStock.find((bs) => bs.quantity > 0);
+                          const altBranch = alt ? branches.find((b) => b.id === alt.branchId) : null;
+                          return altBranch ? `Stock at ${altBranch.name}: ${alt!.quantity} units` : 'Out of stock or held in reservation';
+                        })()}
+                      </p>
+                    )}
 
                     <div className="grid grid-cols-2 gap-2">
                       <button
@@ -524,7 +542,7 @@ export default function InShopSalePage() {
                         groups={productOptionGroups}
                         value={line.selections}
                         notes={line.packagingNotes}
-                        onChange={(next) => updateCartLine(line.product.id, { selections: next })}
+                        onChange={(updater) => updateCartLineSelections(line.product.id, updater)}
                         onNotesChange={(next) => updateCartLine(line.product.id, { packagingNotes: next })}
                       />
 

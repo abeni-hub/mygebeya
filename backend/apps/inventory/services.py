@@ -514,8 +514,8 @@ def validate_and_snapshot_options(
         for item in raw_selections:
             if not isinstance(item, dict):
                 continue
-            gid = item.get('group_id') or item.get('group')
-            cid = item.get('choice_id') or item.get('choice')
+            gid = item.get('group_id') or item.get('groupId') or item.get('group')
+            cid = item.get('choice_id') or item.get('choiceId') or item.get('choice')
             if gid and cid:
                 pairs.append((str(gid), str(cid)))
 

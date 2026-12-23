@@ -93,22 +93,23 @@ export function PackagingOptionsPicker({
   groups: ProductOptionGroup[];
   value: Record<string, string[]>;
   notes: string;
-  onChange: (next: Record<string, string[]>) => void;
+  onChange: (updater: (prev: Record<string, string[]>) => Record<string, string[]>) => void;
   onNotesChange: (next: string) => void;
   compact?: boolean;
 }) {
   const applicable = getApplicableOptionGroups(product, groups);
 
   const toggleChoice = (grp: ProductOptionGroup, choiceId: string) => {
-    const current = value[grp.id] ?? [];
-    if (grp.selectionMode === 'single') {
-      const nextIds = current.includes(choiceId) && !grp.isRequired ? [] : [choiceId];
-      onChange({ ...value, [grp.id]: nextIds });
-    } else {
+    onChange((prev) => {
+      const current = prev[grp.id] ?? [];
+      if (grp.selectionMode === 'single') {
+        const nextIds = current.includes(choiceId) && !grp.isRequired ? [] : [choiceId];
+        return { ...prev, [grp.id]: nextIds };
+      }
       const exists = current.includes(choiceId);
       const nextIds = exists ? current.filter((x) => x !== choiceId) : [...current, choiceId];
-      onChange({ ...value, [grp.id]: nextIds });
-    }
+      return { ...prev, [grp.id]: nextIds };
+    });
   };
 
   if (applicable.length === 0 && compact) {

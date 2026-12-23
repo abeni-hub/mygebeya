@@ -41,6 +41,8 @@ function isoDateLocal(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+const inFlightReportRequests = new Map<string, Promise<WeeklyCommissionReport>>();
+
 function recentCompletedWeeks(count = 10): WeekPeriodOption[] {
   const now = new Date();
   const day = now.getDay(); // 0 Sun .. 1 Mon .. 6 Sat
@@ -114,13 +116,21 @@ export default function WeeklyReportsPage() {
   );
 
   const loadPeriod = async (refresh = false) => {
+    const reqKey = `${currentResellerId}:${selectedPeriod.start}:${refresh ? '1' : '0'}`;
     setLoading(true);
     try {
-      const rpt = await generateCommissionReport({
-        periodStart: selectedPeriod.start,
-        periodEnd: selectedPeriod.end,
-        refresh,
-      });
+      let promise = inFlightReportRequests.get(reqKey);
+      if (!promise) {
+        promise = generateCommissionReport({
+          periodStart: selectedPeriod.start,
+          periodEnd: selectedPeriod.end,
+          refresh,
+        }).finally(() => {
+          inFlightReportRequests.delete(reqKey);
+        });
+        inFlightReportRequests.set(reqKey, promise);
+      }
+      const rpt = await promise;
       setActiveReport(rpt);
     } catch {
       // Toast handled by store
