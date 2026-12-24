@@ -148,21 +148,22 @@ Before implementing changes, the existing backend apps and frontend workspace we
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final edit:
   - `No changes detected` (0 pending model migrations).
-  - **`35 passed, 35 warnings in 5.46s`** (`0 failed`, `0 skipped`) across all 9 test modules:
+  - **`36 passed, 36 warnings in 5.78s`** (`0 failed`, `0 skipped`) across all 9 test modules:
     - Existing suites (`test_implementation_fixes.py`, `test_phase1_auth_branches.py`, `test_phase2_3_inventory.py`, `test_phase4_reservations_orders.py`, `test_phase5_6_sales_delivery_rewards.py`, `test_phase7_8_settlements_security_telegram.py`, `test_qa_security_and_workflows.py`, `test_telegram_mini_app.py`): **30 passed**.
-    - New integration suite (`backend/tests/test_production_enhancements.py`): **5 passed**, covering:
+    - New integration suite (`backend/tests/test_production_enhancements.py`): **6 passed**, covering:
       1. Monday–Sunday cutoff excluding `Monday 00:05 AM` local time sales, exact Telegram message formatting, deductions, weekly bonus rules, graceful empty weeks, historical price immutability, and reseller bank privacy (`test_weekly_commission_report_cutoff_exact_format_and_bonus_rules`).
       2. Telegram group & private delivery, `/start` & group-permission failure persistence (`502` + DB `FAILED`), duplicate submission lock (`409`), live reconciliation drift detection, controlled revision `v1 -> v2`, and `verify-group` / `delivery-status` endpoints (`test_weekly_report_telegram_submissions_failures_duplicates_revisions_and_reconciliation`).
       3. Multi-product In-Shop Assisted checkout, reseller attribution & notifications, Direct Shop Sale (`reseller=None`, `0` commission/points), owner-only audited attribution reassignment with balanced `PointTransaction` adjustments, and atomic oversell/reservation stock rollback (`test_in_shop_assisted_multi_product_direct_shop_and_attribution_correction`).
       4. Category-scoped required/optional packaging options, frozen snapshots after option deletion, and optional tracked packaging SKU stock deduction + `StockMovement` (`test_packaging_options_required_optional_snapshots_and_tracked_inventory`).
       5. Mandatory Watch Packaging (`is_required=True`, allowing `0 ETB` `"Without original box"` or priced box/gift wrap), dynamic deduction of box/wrap fees (`300`/`350`/`450` ETB) from reseller earnings (`6600 - 4600 - 350 = 1650`), Weekly Commission Report formatted breakdown, and `@Aben14i` direct Telegram redirect & submission persistence (`test_dynamic_packaging_prices_and_owner_username_redirect`).
+      6. Delivery area auto-detected fee (`zone.estimated_fee`), simplified payer derivation, and required customer name + phone number validation on delivery (`test_delivery_area_auto_fee_and_required_customer_phone`).
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0` (0 errors).
   - `eslint .`: exited `0` (`0 errors, 6 warnings` — pre-existing `react-refresh/only-export-components` hook/helper warnings).
-  - `vite build`: succeeded in `4.15s` (`dist/assets/index-BJrDUqks.js 508.79 kB`, `dist/assets/index-CqbuyaxL.css 41.72 kB`).
+  - `vite build`: succeeded in `3.65s` (`dist/assets/index-Bg7x3_FT.js 510.64 kB`, `dist/assets/index-CqbuyaxL.css 41.72 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
@@ -178,7 +179,8 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `resellerBankSave`: `PASSED` (Telegram Dark Mode `390px` **Profile** saves bank details via `PATCH /api/v1/auth/me/`).
   - `ownerUsernameRedirect`: `PASSED` (clicking **Send to Owner (@Aben14i)** invokes `openTelegramLink("https://t.me/Aben14i?text=...")` and marks report `Submitted via @Aben14i`).
   - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** shows `5625 - 4500 - 650 = 475` in the preview alongside saved bank account details).
-  - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** enforces required Watch Packaging on watches and updates Estimated earnings dynamically from `1,350 ETB` to `1,050 ETB` when `Small Watch Box` (`300 ETB`) is chosen).
+  - `deliveryAreaAutoFee`: `PASSED` (`390px` **Record Sale** Step 1 removes `"Who pays the delivery fee?"`, selects `Piassa`, auto-populates `150 ETB`, and updates `Total to collect from customer` to `6,000 ETB`).
+  - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** enforces required Watch Packaging, updates Estimated earnings dynamically from `1,350 ETB` to `1,050 ETB` for `Small Watch Box`, and requires `Customer name *` and `Customer phone *` before Step 3 review).
   - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Sales** displays in-shop assisted sale, `Assisted by Kidus Haile`, `5,625 ETB`, commission `475 ETB`, `+3 pts`, `Large Watch Box`, and `Gift wrapped`).
 
 *Note:* Live delivery to real external Telegram Bot API servers / Telegram client app was verified via mocked `Telegram.WebApp` / Telegram HTTP responses in pytest and Settings integration rather than dispatching live messages to a production Telegram chat during automated runs.
