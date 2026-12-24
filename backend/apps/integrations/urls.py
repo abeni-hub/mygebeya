@@ -6,6 +6,7 @@ from .views import (
     TelegramNotificationPrefView,
     TelegramUnlinkView,
     TelegramVerifyGroupView,
+    TelegramVerifyPrivateView,
     TelegramWebhookView,
 )
 
@@ -21,4 +22,5 @@ urlpatterns = [
     path('integrations/telegram/webhook/', TelegramWebhookView.as_view(), name='telegram-webhook'),
     path('integrations/telegram/delivery-status/', TelegramDeliveryStatusView.as_view(), name='telegram-delivery-status'),
     path('integrations/telegram/verify-group/', TelegramVerifyGroupView.as_view(), name='telegram-verify-group'),
+    path('integrations/telegram/verify-private/', TelegramVerifyPrivateView.as_view(), name='telegram-verify-private'),
 ]

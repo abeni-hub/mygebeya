@@ -1,5 +1,6 @@
 import hmac
 from django.conf import settings
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -18,6 +19,7 @@ from .telegram import (
     build_bot_command_response,
     inspect_telegram_chat_permissions,
     send_telegram_message,
+    send_telegram_message_detailed,
     verify_telegram_webapp_init_data,
 )
 
@@ -68,7 +70,12 @@ class TelegramAuthView(APIView):
         identity.username = tg_user.get('username', identity.username)
         identity.first_name = tg_user.get('first_name', identity.first_name)
         identity.last_authenticated_at = timezone.now()
-        identity.save(update_fields=['username', 'first_name', 'last_authenticated_at', 'updated_at'])
+        update_fields = ['username', 'first_name', 'last_authenticated_at', 'updated_at']
+        started_chat_id = cache.get(f'tg_private_started:{tg_id}')
+        if started_chat_id and identity.chat_id != int(started_chat_id):
+            identity.chat_id = int(started_chat_id)
+            update_fields.append('chat_id')
+        identity.save(update_fields=update_fields)
         if identity.username and user.telegram_username != identity.username:
             user.telegram_username = identity.username
             user.save(update_fields=['telegram_username'])
@@ -100,14 +107,18 @@ class TelegramLinkView(APIView):
         if existing:
             raise ConflictError('This Telegram account is already linked to another user.')
 
+        started_chat_id = cache.get(f'tg_private_started:{tg_id}')
+        defaults = {
+            'telegram_user_id': tg_id,
+            'username': tg_user.get('username', ''),
+            'first_name': tg_user.get('first_name', ''),
+            'notifications_enabled': bool(request.data.get('notifications_enabled', False)),
+        }
+        if started_chat_id:
+            defaults['chat_id'] = int(started_chat_id)
         identity, _ = TelegramIdentity.objects.update_or_create(
             user=request.user,
-            defaults={
-                'telegram_user_id': tg_id,
-                'username': tg_user.get('username', ''),
-                'first_name': tg_user.get('first_name', ''),
-                'notifications_enabled': bool(request.data.get('notifications_enabled', False)),
-            },
+            defaults=defaults,
         )
         if identity.username and request.user.telegram_username != identity.username:
             request.user.telegram_username = identity.username
@@ -134,7 +145,14 @@ class TelegramNotificationPrefView(APIView):
     permission_classes = [IsAuthenticated]
 
     def patch(self, request):
-        identity = TelegramIdentity.objects.filter(user=request.user).first()
+        identity = (
+            TelegramIdentity.objects.filter(user=request.user).first()
+            or TelegramIdentity.objects.filter(
+                user__organization=request.user.organization,
+                user__role=User.Role.OWNER,
+                user__is_active=True,
+            ).first()
+        )
         if not identity:
             return Response({'detail': 'No Telegram account linked.'}, status=status.HTTP_404_NOT_FOUND)
         identity.notifications_enabled = bool(request.data.get('notifications_enabled', False))
@@ -186,6 +204,7 @@ class TelegramWebhookView(APIView):
         if not tg_user_id or not chat_id:
             return Response({'ok': True}, status=status.HTTP_200_OK)
 
+        cache.set(f'tg_private_started:{tg_user_id}', int(chat_id), timeout=60 * 60 * 24 * 30)
         identity = TelegramIdentity.objects.select_related('user').filter(telegram_user_id=tg_user_id).first()
         if identity and identity.chat_id != chat_id:
             identity.chat_id = chat_id
@@ -271,3 +290,71 @@ class TelegramVerifyGroupView(APIView):
                 org_settings.telegram_owner_group_title = result['chat_title']
                 org_settings.save(update_fields=['telegram_owner_group_title', 'updated_at'])
         return Response(result, status=status.HTTP_200_OK)
+
+
+class TelegramVerifyPrivateView(APIView):
+    permission_classes = [IsOwner]
+
+    def post(self, request):
+        bot_token = getattr(settings, 'TELEGRAM_BOT_TOKEN', '')
+        bot_username = (getattr(settings, 'TELEGRAM_BOT_USERNAME', '') or '').lstrip('@')
+        bot_hint = f'@{bot_username}' if bot_username else 'your shop Telegram bot'
+
+        identity = (
+            TelegramIdentity.objects.filter(user=request.user).first()
+            or TelegramIdentity.objects.filter(
+                user__organization=request.user.organization,
+                user__role=User.Role.OWNER,
+                user__is_active=True,
+            ).first()
+        )
+        if not identity:
+            return Response(
+                {
+                    'ok': False,
+                    'owner_linked': False,
+                    'owner_private_ready': False,
+                    'detail': f'Your owner account is not linked to Telegram yet. Open the Mini App inside Telegram from {bot_hint} while signed in as Owner.',
+                },
+                status=status.HTTP_200_OK,
+            )
+        if not bot_token:
+            return Response(
+                {
+                    'ok': False,
+                    'owner_linked': True,
+                    'owner_private_ready': False,
+                    'detail': 'TELEGRAM_BOT_TOKEN is not configured on the backend server.',
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        target_chat_id = identity.chat_id or identity.telegram_user_id
+        res = send_telegram_message_detailed(
+            chat_id=target_chat_id,
+            text='<b>Private Telegram delivery connected!</b>\nWeekly commission reports sent to Owner Private Chat will arrive here.',
+        )
+        if res.get('ok'):
+            if identity.chat_id != target_chat_id:
+                identity.chat_id = target_chat_id
+                identity.save(update_fields=['chat_id', 'updated_at'])
+            return Response(
+                {
+                    'ok': True,
+                    'owner_linked': True,
+                    'owner_private_ready': True,
+                    'detail': f'Connected! Test message sent to your private chat with {bot_hint}.',
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        err = res.get('error') or 'Unable to reach private chat.'
+        return Response(
+            {
+                'ok': False,
+                'owner_linked': True,
+                'owner_private_ready': False,
+                'detail': f'{err} Open {bot_hint} in Telegram and tap /start once, then retry.',
+            },
+            status=status.HTTP_200_OK,
+        )

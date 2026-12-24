@@ -71,6 +71,7 @@ import {
   updateTelegramNotifications,
   uploadProductPhoto,
   verifyTelegramOwnerGroup,
+  verifyTelegramPrivateChat,
   type ApiUser,
 } from '@/lib/api';
 import { uid, weekKeyOf, weekRange } from '@/lib/format';
@@ -214,6 +215,7 @@ interface StoreValue {
   ) => Promise<WeeklyCommissionReport>;
   saveBankDetails: (input: { bankName: string; bankAccountNumber: string; bankAccountName: string }) => Promise<void>;
   verifyOwnerTelegramGroup: (chatId?: string) => Promise<TelegramVerifyGroupResult>;
+  verifyOwnerPrivateTelegram: () => Promise<{ ok: boolean; owner_linked: boolean; owner_private_ready: boolean; detail: string }>;
   // resellers
   addReseller: (r: Omit<Reseller, 'id' | 'joinedAt' | 'status'> & { password?: string }) => Promise<void>;
   saveReseller: (r: Reseller) => Promise<void>;
@@ -1027,6 +1029,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, [runMutation]);
 
+  const verifyOwnerPrivateTelegram = useCallback(async () => {
+    return runMutation(async () => {
+      const res = await verifyTelegramPrivateChat();
+      const statusRaw = await apiRequest('/integrations/telegram/delivery-status/').catch(() => null);
+      if (statusRaw) setTelegramDeliveryStatus(adaptTelegramDeliveryStatus(statusRaw));
+      return res;
+    });
+  }, [runMutation]);
+
   const updateSaleDelivery = useCallback(async (saleId: string, status: Sale['deliveryStatus']) => {
     await runMutation(async () => {
       if (status === 'returned') {
@@ -1502,6 +1513,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       reconcileCommissionReport,
       saveBankDetails,
       verifyOwnerTelegramGroup,
+      verifyOwnerPrivateTelegram,
       addReseller,
       saveReseller,
       setResellerStatus,
@@ -1544,7 +1556,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setReservationStatus, recordSale, recordInShopCheckout, correctSaleAttribution, correctOrderAttribution,
       updateSaleDelivery, setOrderStatus,
       generateCommissionReport, submitCommissionReport, reviseCommissionReport, reconcileCommissionReport,
-      saveBankDetails, verifyOwnerTelegramGroup,
+      saveBankDetails, verifyOwnerTelegramGroup, verifyOwnerPrivateTelegram,
       addReseller, saveReseller,
       setResellerStatus, saveZone, deleteZone, savePromotion, deletePromotion, addAdjustment, setAdjustmentStatus,
       approveSettlement, recordPayment, createSettlement, markNotificationRead, markAllNotificationsRead,

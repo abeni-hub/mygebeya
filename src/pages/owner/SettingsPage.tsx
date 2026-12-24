@@ -8,11 +8,13 @@ import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 import type { AppSettings as SettingsData, TelegramVerifyGroupResult } from '@/types';
 
 export default function SettingsPage() {
-  const { settings, updateSettings, telegramDeliveryStatus, verifyOwnerTelegramGroup, role } = useStore();
+  const { settings, updateSettings, telegramDeliveryStatus, verifyOwnerTelegramGroup, verifyOwnerPrivateTelegram, role } = useStore();
   const [form, setForm] = useState<SettingsData>(settings);
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<TelegramVerifyGroupResult | null>(null);
+  const [verifyingPrivate, setVerifyingPrivate] = useState(false);
+  const [privateResult, setPrivateResult] = useState<{ ok: boolean; detail: string } | null>(null);
 
   useEffect(() => {
     setForm(settings);
@@ -45,6 +47,19 @@ export default function SettingsPage() {
       // Toast handled by store
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const checkPrivate = async () => {
+    if (verifyingPrivate) return;
+    setVerifyingPrivate(true);
+    try {
+      const res = await verifyOwnerPrivateTelegram();
+      setPrivateResult({ ok: res.ok, detail: res.detail });
+    } catch {
+      // Toast handled by store
+    } finally {
+      setVerifyingPrivate(false);
     }
   };
 
@@ -133,6 +148,34 @@ export default function SettingsPage() {
                   ? `Your private Telegram chat is linked and started${telegramDeliveryStatus.botUsername ? ` with @${telegramDeliveryStatus.botUsername.replace(/^@/, '')}` : ''}.`
                   : telegramDeliveryStatus?.ownerInstruction || 'Open your shop Telegram bot in a private chat, send /start, and open the Mini App while signed in to link your account.'}
               </p>
+              <p className="text-[11px] text-ink-muted">
+                You only need one bot for both the Mini App and report delivery. Note: this handle comes from the server&apos;s <code className="font-mono">TELEGRAM_BOT_USERNAME</code> setting.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {telegramDeliveryStatus?.botUsername && (
+                  <a
+                    href={`https://t.me/${telegramDeliveryStatus.botUsername.replace(/^@/, '')}?start=owner`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-secondary btn-sm"
+                  >
+                    Open @{telegramDeliveryStatus.botUsername.replace(/^@/, '')}
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={verifyingPrivate}
+                  onClick={() => void checkPrivate()}
+                >
+                  {verifyingPrivate ? 'Testing private chat...' : 'Test private bot chat'}
+                </button>
+              </div>
+              {privateResult && (
+                <p className={`text-xs font-medium ${privateResult.ok ? 'text-success' : 'text-danger'}`}>
+                  {privateResult.detail}
+                </p>
+              )}
             </div>
 
             <div className="grid sm:grid-cols-2 gap-4">

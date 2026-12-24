@@ -319,6 +319,18 @@ export async function verifyTelegramOwnerGroup(chatId?: string): Promise<Telegra
   });
 }
 
+export async function verifyTelegramPrivateChat(): Promise<{
+  ok: boolean;
+  owner_linked: boolean;
+  owner_private_ready: boolean;
+  detail: string;
+}> {
+  return apiRequest('/integrations/telegram/verify-private/', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export async function unlinkTelegramAccount(): Promise<void> {
   await apiRequest('/auth/telegram/unlink/', { method: 'POST', body: JSON.stringify({}) });
 }
@@ -616,6 +628,7 @@ export function adaptSale(s: any): Sale {
     deliveryStatus: s.delivery_status,
     status: s.status === 'completed' ? 'completed' : 'pending-approval',
     pointsEarned: Number(s.points_earned ?? 0),
+    completedAt: s.completed_at || null,
     createdAt: s.created_at,
     weekKey: s.week_key,
   };

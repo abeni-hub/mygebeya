@@ -426,8 +426,18 @@ def test_weekly_report_telegram_submissions_failures_duplicates_revisions_and_re
         assert vg.status_code == 200
         assert vg.data['can_send_messages'] is True
 
+    with patch(
+        'apps.integrations.views.send_telegram_message_detailed',
+        return_value={'ok': True, 'status_code': 200, 'message_id': 91, 'error': ''},
+    ):
+        vp = api_client.post('/api/v1/integrations/telegram/verify-private/', {}, format='json')
+        assert vp.status_code == 200
+        assert vp.data['ok'] is True
+        assert vp.data['owner_private_ready'] is True
+
     api_client.force_authenticate(user=reseller_one)
     assert api_client.post('/api/v1/integrations/telegram/verify-group/', {}, format='json').status_code == 403
+    assert api_client.post('/api/v1/integrations/telegram/verify-private/', {}, format='json').status_code == 403
 
 
 @pytest.mark.django_db

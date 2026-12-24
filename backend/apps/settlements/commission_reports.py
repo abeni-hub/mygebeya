@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from django.conf import settings as django_settings
 from django.db import transaction
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts.models import ResellerProfile, User
@@ -92,16 +93,16 @@ def _summarize_packaging(sale: Sale) -> str:
 def _query_eligible_sales(*, organization, reseller: User, period_start: date, period_end: date) -> list[Sale]:
     start_dt, end_exclusive_dt = week_datetime_range(period_start, period_end)
     return list(
-        Sale.objects.filter(
+        Sale.objects.annotate(effective_completed_at=Coalesce('completed_at', 'created_at'))
+        .filter(
             organization=organization,
             reseller=reseller,
             status=Sale.Status.COMPLETED,
-            completed_at__isnull=False,
-            completed_at__gte=start_dt,
-            completed_at__lt=end_exclusive_dt,
+            effective_completed_at__gte=start_dt,
+            effective_completed_at__lt=end_exclusive_dt,
         )
         .select_related('product', 'branch')
-        .order_by('completed_at', 'created_at')
+        .order_by('effective_completed_at', 'created_at')
     )
 
 
@@ -203,7 +204,8 @@ def _compute_snapshot_payload(*, organization, reseller: User, period_start: dat
     earned_points = 0
 
     for sale in sales:
-        local_dt = timezone.localtime(sale.completed_at)
+        completed_ts = sale.completed_at or sale.created_at
+        local_dt = timezone.localtime(completed_ts)
         selling_total = (sale.unit_price * sale.quantity).quantize(Decimal('0.01'))
         cost_total = (sale.wholesale_price * sale.quantity).quantize(Decimal('0.01'))
         delivery_cost = sale.delivery_fee if sale.delivery_fee_payer == 'reseller' else Decimal('0.00')
@@ -222,7 +224,7 @@ def _compute_snapshot_payload(*, organization, reseller: User, period_start: dat
         items.append({
             'sale': sale,
             'sale_date': local_dt.date(),
-            'completed_at_snapshot': sale.completed_at,
+            'completed_at_snapshot': completed_ts,
             'product_name_snapshot': sale.product_name_snapshot,
             'product_code_snapshot': sale.product_code_snapshot,
             'quantity': sale.quantity,
@@ -552,11 +554,15 @@ def submit_commission_report(
                 results['owner_private'] = {'ok': False, 'error': err}
                 errors.append(err)
             else:
+                target_chat = linked_owner.telegram_identity.chat_id or linked_owner.telegram_identity.telegram_user_id
                 res_priv = send_telegram_message_detailed(
-                    chat_id=linked_owner.telegram_identity.telegram_user_id,
+                    chat_id=target_chat,
                     text=text_to_send,
                     parse_mode=None,
                 )
+                if res_priv.get('ok') and not linked_owner.telegram_identity.chat_id:
+                    linked_owner.telegram_identity.chat_id = target_chat
+                    linked_owner.telegram_identity.save(update_fields=['chat_id', 'updated_at'])
                 if not res_priv.get('ok') and ('initiate' in (res_priv.get('error') or '').lower() or res_priv.get('status_code') == 403):
                     res_priv['error'] = (
                         f"{res_priv.get('error')}. The owner must send /start to {bot_hint} before the bot can DM them."

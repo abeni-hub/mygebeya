@@ -32,6 +32,7 @@ interface WeekPeriodOption {
   start: string;
   end: string;
   label: string;
+  isCurrent: boolean;
 }
 
 function isoDateLocal(d: Date): string {
@@ -43,24 +44,26 @@ function isoDateLocal(d: Date): string {
 
 const inFlightReportRequests = new Map<string, Promise<WeeklyCommissionReport>>();
 
-function recentCompletedWeeks(count = 10): WeekPeriodOption[] {
+function recentReportWeeks(count = 10): WeekPeriodOption[] {
   const now = new Date();
   const day = now.getDay(); // 0 Sun .. 1 Mon .. 6 Sat
   const diffToCurrentMonday = day === 0 ? 6 : day - 1;
   const currentMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToCurrentMonday);
 
   const list: WeekPeriodOption[] = [];
-  for (let i = 1; i <= count; i++) {
+  for (let i = 0; i <= count; i++) {
     const start = new Date(currentMonday);
     start.setDate(currentMonday.getDate() - i * 7);
     const end = new Date(start);
     end.setDate(start.getDate() + 6);
     const startIso = isoDateLocal(start);
     const endIso = isoDateLocal(end);
+    const prefix = i === 0 ? 'This week (in progress) · ' : i === 1 ? 'Last week · ' : '';
     list.push({
       start: startIso,
       end: endIso,
-      label: `${i === 1 ? 'Last week · ' : ''}${formatDate(startIso)} – ${formatDate(endIso)} (Mon–Sun)`,
+      label: `${prefix}${formatDate(startIso)} – ${formatDate(endIso)} (Mon–Sun)`,
+      isCurrent: i === 0,
     });
   }
   return list;
@@ -76,6 +79,7 @@ function ReportStatusBadge({ status }: { status: CommissionReportStatus }) {
 export default function WeeklyReportsPage() {
   const {
     currentUser,
+    sales,
     weeklyReports,
     currentResellerId,
     telegramDeliveryStatus,
@@ -86,9 +90,40 @@ export default function WeeklyReportsPage() {
     pushToast,
   } = useStore();
 
-  const weeks = useMemo(() => recentCompletedWeeks(10), []);
-  const [selectedStart, setSelectedStart] = useState(weeks[0].start);
-  const selectedPeriod = weeks.find((w) => w.start === selectedStart) ?? weeks[0];
+  const weeks = useMemo(() => recentReportWeeks(10), []);
+  const currentWeekOption = weeks[0];
+  const lastWeekOption = weeks[1];
+
+  const myCompletedSalesByWeek = useMemo(() => {
+    const completed = sales.filter((s) => s.resellerId === currentResellerId && s.status === 'completed');
+    const inRange = (startIso: string, endIso: string) =>
+      completed.filter((s) => {
+        const d = isoDateLocal(new Date(s.completedAt || s.createdAt));
+        return d >= startIso && d <= endIso;
+      }).length;
+    return {
+      currentCount: inRange(currentWeekOption.start, currentWeekOption.end),
+      lastCount: inRange(lastWeekOption.start, lastWeekOption.end),
+    };
+  }, [sales, currentResellerId, currentWeekOption.start, currentWeekOption.end, lastWeekOption.start, lastWeekOption.end]);
+
+  const userPickedRef = React.useRef(false);
+  const [selectedStart, setSelectedStart] = useState(() => {
+    const isMonday = new Date().getDay() === 1;
+    return !isMonday && myCompletedSalesByWeek.lastCount === 0 && myCompletedSalesByWeek.currentCount > 0
+      ? currentWeekOption.start
+      : lastWeekOption.start;
+  });
+
+  useEffect(() => {
+    if (userPickedRef.current) return;
+    const isMonday = new Date().getDay() === 1;
+    if (!isMonday && myCompletedSalesByWeek.lastCount === 0 && myCompletedSalesByWeek.currentCount > 0) {
+      setSelectedStart(currentWeekOption.start);
+    }
+  }, [myCompletedSalesByWeek.lastCount, myCompletedSalesByWeek.currentCount, currentWeekOption.start]);
+
+  const selectedPeriod = weeks.find((w) => w.start === selectedStart) ?? lastWeekOption;
 
   const [activeReport, setActiveReport] = useState<WeeklyCommissionReport | null>(null);
   const [loading, setLoading] = useState(false);
@@ -239,9 +274,12 @@ export default function WeeklyReportsPage() {
         actions={
           <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
             <Select
-              className="w-full sm:w-72"
+              className="w-full sm:w-80"
               value={selectedStart}
-              onChange={setSelectedStart}
+              onChange={(v) => {
+                userPickedRef.current = true;
+                setSelectedStart(v);
+              }}
               ariaLabel="Select Monday–Sunday reporting week"
               options={weeks.map((w) => ({ value: w.start, label: w.label }))}
             />
@@ -295,6 +333,45 @@ export default function WeeklyReportsPage() {
           </div>
           <button type="button" className="btn-secondary btn-sm shrink-0" onClick={openBankModal}>
             Save bank info
+          </button>
+        </div>
+      )}
+
+      {selectedPeriod.isCurrent && (
+        <div className="rounded-xl border border-edge bg-surface-muted p-3 text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Viewing <strong>this week in progress</strong> ({formatDate(selectedPeriod.start)} – {formatDate(selectedPeriod.end)}). Next Monday&apos;s sales will automatically stay excluded from this period&apos;s Monday report.
+          </span>
+          <button
+            type="button"
+            className="text-accent font-semibold hover:underline shrink-0"
+            onClick={() => {
+              userPickedRef.current = true;
+              setSelectedStart(lastWeekOption.start);
+            }}
+          >
+            Switch to last week
+          </button>
+        </div>
+      )}
+
+      {report && report.salesCount === 0 && selectedStart !== currentWeekOption.start && myCompletedSalesByWeek.currentCount > 0 && (
+        <div className="rounded-xl border border-accent-border bg-accent-soft p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs sm:text-sm text-ink">
+            <p className="font-semibold">
+              You have {myCompletedSalesByWeek.currentCount} completed sale{myCompletedSalesByWeek.currentCount === 1 ? '' : 's'} in the current week ({formatDate(currentWeekOption.start)} – {formatDate(currentWeekOption.end)})
+            </p>
+            <p className="text-ink-secondary">Switch to view your running weekly commission summary now.</p>
+          </div>
+          <button
+            type="button"
+            className="btn-primary btn-sm shrink-0"
+            onClick={() => {
+              userPickedRef.current = true;
+              setSelectedStart(currentWeekOption.start);
+            }}
+          >
+            View this week&apos;s report
           </button>
         </div>
       )}

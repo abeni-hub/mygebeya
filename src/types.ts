@@ -258,6 +258,7 @@ export interface Sale {
   deliveryStatus: DeliveryStatus;
   status: SaleStatus;
   pointsEarned: number;
+  completedAt?: string | null;
   createdAt: string;
   weekKey: string;
 }
