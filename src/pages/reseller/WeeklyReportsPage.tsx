@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   CalendarCheck,
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   History,
   Landmark,
   RefreshCw,
@@ -13,6 +13,8 @@ import {
   Users,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
+import { useTelegram } from '@/lib/telegram/useTelegram';
+import { openTelegramChatWithMessage } from '@/lib/telegram/telegram';
 import {
   PageHeader,
   SectionCard,
@@ -80,6 +82,7 @@ export default function WeeklyReportsPage() {
   const {
     currentUser,
     sales,
+    settings,
     weeklyReports,
     currentResellerId,
     telegramDeliveryStatus,
@@ -89,6 +92,8 @@ export default function WeeklyReportsPage() {
     saveBankDetails,
     pushToast,
   } = useStore();
+  const { webApp, isTelegram } = useTelegram();
+  const ownerUsername = (settings.telegramOwnerUsername || telegramDeliveryStatus?.ownerUsername || 'Aben14i').trim().replace(/^@+/, '');
 
   const weeks = useMemo(() => recentReportWeeks(10), []);
   const currentWeekOption = weeks[0];
@@ -213,12 +218,18 @@ export default function WeeklyReportsPage() {
     }
   };
 
-  const handleSend = async (destination: 'owner-group' | 'owner-private' | 'both') => {
+  const handleSend = async (destination: 'owner-username' | 'owner-group' | 'owner-private' | 'both') => {
     if (!activeReport || sendingTarget) return;
     setSendingTarget(destination);
+    if (destination === 'owner-username' && !isTelegram) {
+      openTelegramChatWithMessage(webApp, ownerUsername, activeReport.renderedMessage);
+    }
     try {
       const updated = await submitCommissionReport(activeReport.id, destination);
       setActiveReport(updated);
+      if (destination === 'owner-username' && isTelegram) {
+        openTelegramChatWithMessage(webApp, ownerUsername, updated.renderedMessage);
+      }
     } catch {
       const refreshed = weeklyReports.find((r) => r.id === activeReport.id);
       if (refreshed) setActiveReport(refreshed);
@@ -547,18 +558,25 @@ export default function WeeklyReportsPage() {
               </pre>
 
               {isSent ? (
-                <div className="mt-4 space-y-3">
+                <div className="mt-4 space-y-2.5">
                   <div className="rounded-xl border border-accent-border bg-accent-soft p-3 text-xs sm:text-sm flex items-start gap-2.5">
                     <CheckCircle2 size={18} className="text-accent shrink-0 mt-0.5" />
                     <div>
                       <p className="font-semibold text-ink">
-                        Submitted via {report.submissionDestination.replace('-', ' ')}
+                        Submitted via {report.submissionDestination === 'owner-username' ? `@${ownerUsername}` : report.submissionDestination.replace('-', ' ')}
                       </p>
                       <p className="text-ink-secondary">
                         Sent {report.submittedAt ? formatDateTime(report.submittedAt) : ''}. Duplicate re-submission is locked to prevent double payouts.
                       </p>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    className="btn-primary w-full min-h-[44px]"
+                    onClick={() => openTelegramChatWithMessage(webApp, ownerUsername, report.renderedMessage)}
+                  >
+                    <ExternalLink size={15} /> Open @{ownerUsername} in Telegram
+                  </button>
                   <button type="button" className="btn-secondary w-full" onClick={() => setReviseOpen(true)}>
                     <RefreshCw size={15} /> Create controlled revision (after sales correction)
                   </button>
@@ -569,28 +587,27 @@ export default function WeeklyReportsPage() {
                     type="button"
                     className="btn-primary w-full min-h-[44px]"
                     disabled={Boolean(sendingTarget)}
-                    onClick={() => void handleSend('owner-group')}
-                  >
-                    <Users size={16} />
-                    {sendingTarget === 'owner-group' ? 'Sending to Owner Group...' : 'Send to Owner Telegram Group'}
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn-secondary w-full min-h-[44px]"
-                    disabled={Boolean(sendingTarget)}
-                    onClick={() => void handleSend('owner-private')}
+                    onClick={() => void handleSend('owner-username')}
                   >
                     <Send size={16} />
-                    {sendingTarget === 'owner-private' ? 'Sending Private Chat...' : 'Send to Owner Private Chat'}
+                    {sendingTarget === 'owner-username' ? `Opening @${ownerUsername}...` : `Send to Owner (@${ownerUsername})`}
                   </button>
 
-                  {telegramDeliveryStatus && !telegramDeliveryStatus.ownerPrivateReady && telegramDeliveryStatus.ownerInstruction && (
-                    <p className="text-[11px] text-ink-muted flex items-start gap-1.5">
-                      <AlertTriangle size={13} className="text-warning shrink-0 mt-0.5" />
-                      <span>{telegramDeliveryStatus.ownerInstruction}</span>
-                    </p>
+                  {telegramDeliveryStatus?.groupConfigured && (
+                    <button
+                      type="button"
+                      className="btn-secondary w-full min-h-[44px]"
+                      disabled={Boolean(sendingTarget)}
+                      onClick={() => void handleSend('owner-group')}
+                    >
+                      <Users size={16} />
+                      {sendingTarget === 'owner-group' ? 'Sending to Owner Group...' : 'Send to Owner Telegram Group'}
+                    </button>
                   )}
+
+                  <p className="text-[11px] text-ink-muted">
+                    Opens Telegram chat with <strong className="text-ink">@{ownerUsername}</strong> with your formatted report ready to send.
+                  </p>
                 </div>
               )}
 

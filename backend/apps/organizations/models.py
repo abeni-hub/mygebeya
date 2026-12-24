@@ -48,6 +48,7 @@ class OrganizationSettings(TimeStampedUUIDModel):
     weekly_bonus_points = models.PositiveIntegerField(default=0)
     weekly_bonus_min_points = models.PositiveIntegerField(default=0)
     weekly_settlement_day = models.CharField(max_length=20, default='Monday')
+    telegram_owner_username = models.CharField(max_length=120, blank=True, default='Aben14i')
     telegram_owner_group_id = models.CharField(max_length=64, blank=True, default='')
     telegram_owner_group_title = models.CharField(max_length=200, blank=True, default='')
     image_storage_provider = models.CharField(max_length=100, default='Cloudflare R2')

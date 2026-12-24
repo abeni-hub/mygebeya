@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Phone, UserPlus, Users, View } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, saleTotalOf } from '@/lib/store';
 import { PageHeader, SearchInput, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
@@ -111,7 +111,7 @@ function ResellerDetailDialog({
   const { sales, pointsLedger } = useStore();
   if (!reseller) return null;
   const rs = sales.filter((s) => s.resellerId === reseller.id && s.status === 'completed');
-  const totalSales = rs.reduce((sum, s) => sum + s.unitPrice * s.quantity, 0);
+  const totalSales = rs.reduce((sum, s) => sum + saleTotalOf(s), 0);
   const units = rs.reduce((sum, s) => sum + s.quantity, 0);
   const points = pointsLedger.filter((p) => p.resellerId === reseller.id).reduce((sum, p) => sum + p.points, 0);
   const recent = rs.slice(0, 5);
@@ -170,7 +170,7 @@ function ResellerDetailDialog({
               {recent.map((s) => (
                 <li key={s.id} className="px-3.5 py-2.5 flex items-center justify-between text-sm">
                   <span className="text-ink-secondary">{formatDate(s.createdAt)}</span>
-                  <span className="font-semibold text-ink">{formatETB(s.unitPrice * s.quantity)}</span>
+                  <span className="font-semibold text-ink">{formatETB(saleTotalOf(s))}</span>
                 </li>
               ))}
             </ul>
@@ -194,7 +194,7 @@ export default function ResellersPage() {
     () =>
       resellers.map((r) => {
         const rs = sales.filter((s) => s.resellerId === r.id && s.status === 'completed');
-        const totalSales = rs.reduce((sum, s) => sum + s.unitPrice * s.quantity, 0);
+        const totalSales = rs.reduce((sum, s) => sum + saleTotalOf(s), 0);
         const units = rs.reduce((sum, s) => sum + s.quantity, 0);
         const points = pointsLedger.filter((p) => p.resellerId === r.id).reduce((sum, p) => sum + p.points, 0);
         return { ...r, totalSales, units, points, saleCount: rs.length };

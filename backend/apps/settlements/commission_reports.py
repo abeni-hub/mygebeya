@@ -1,6 +1,7 @@
 from collections import OrderedDict
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from urllib.parse import quote
 from django.conf import settings as django_settings
 from django.db import transaction
 from django.db.models.functions import Coalesce
@@ -80,11 +81,21 @@ def _reseller_promo_bonus(sale: Sale) -> Decimal:
 
 
 def _summarize_packaging(sale: Sale) -> str:
-    parts = [
-        f"{opt.get('group_name')}: {opt.get('choice_label')}"
-        for opt in (sale.selected_options or [])
-        if isinstance(opt, dict) and opt.get('choice_label')
-    ]
+    parts = []
+    option_sum = Decimal('0.00')
+    for opt in sale.selected_options or []:
+        if not isinstance(opt, dict) or not opt.get('choice_label'):
+            continue
+        lbl = f"{opt.get('group_name')}: {opt.get('choice_label')}"
+        raw_p = opt.get('price')
+        if raw_p is not None and Decimal(str(raw_p)) > Decimal('0.00'):
+            p = Decimal(str(raw_p)).quantize(Decimal('0.01'))
+            option_sum += p
+            lbl += f" (+{_fmt_num(p)} ETB)"
+        parts.append(lbl)
+    total_pkg = Decimal(sale.packaging_fee or 0).quantize(Decimal('0.01'))
+    if total_pkg > option_sum:
+        parts.append(f"Other packaging (+{_fmt_num(total_pkg - option_sum)} ETB)")
     if sale.packaging_notes:
         parts.append(sale.packaging_notes)
     return ' | '.join(parts)[:255]
@@ -206,8 +217,9 @@ def _compute_snapshot_payload(*, organization, reseller: User, period_start: dat
     for sale in sales:
         completed_ts = sale.completed_at or sale.created_at
         local_dt = timezone.localtime(completed_ts)
-        selling_total = (sale.unit_price * sale.quantity).quantize(Decimal('0.01'))
-        cost_total = (sale.wholesale_price * sale.quantity).quantize(Decimal('0.01'))
+        pkg_fee = Decimal(sale.packaging_fee or 0).quantize(Decimal('0.01'))
+        selling_total = (sale.unit_price * sale.quantity + pkg_fee).quantize(Decimal('0.01'))
+        cost_total = (sale.wholesale_price * sale.quantity + pkg_fee).quantize(Decimal('0.01'))
         delivery_cost = sale.delivery_fee if sale.delivery_fee_payer == 'reseller' else Decimal('0.00')
         deduction_total = (sale.additional_expense + delivery_cost).quantize(Decimal('0.01'))
         promo_bonus = _reseller_promo_bonus(sale)
@@ -478,11 +490,12 @@ def submit_commission_report(
     Telegram deliveries are accurately persisted rather than rolled back.
     """
     if destination not in (
+        WeeklyCommissionReport.Destination.OWNER_USERNAME,
         WeeklyCommissionReport.Destination.OWNER_GROUP,
         WeeklyCommissionReport.Destination.OWNER_PRIVATE,
         WeeklyCommissionReport.Destination.BOTH,
     ):
-        raise DomainError('Choose a valid Telegram destination (owner-group, owner-private, or both).')
+        raise DomainError('Choose a valid Telegram destination (owner-username, owner-group, owner-private, or both).')
 
     # Phase 1: Atomically lock the report, check duplicate send, refresh unsent draft contents
     with transaction.atomic():
@@ -520,6 +533,20 @@ def submit_commission_report(
     errors: list[str] = []
 
     try:
+        if destination == WeeklyCommissionReport.Destination.OWNER_USERNAME:
+            owner_username = ((org_settings.telegram_owner_username if org_settings else '') or 'Aben14i').strip().lstrip('@')
+            if not owner_username:
+                err = 'Owner Telegram username is not configured in Settings.'
+                results['owner_username'] = {'ok': False, 'error': err}
+                errors.append(err)
+            else:
+                redirect_url = f'https://t.me/{owner_username}?text={quote(locked.rendered_message)}'
+                results['owner_username'] = {
+                    'ok': True,
+                    'username': owner_username,
+                    'redirect_url': redirect_url,
+                }
+
         if destination in (WeeklyCommissionReport.Destination.OWNER_GROUP, WeeklyCommissionReport.Destination.BOTH):
             group_id = (org_settings.telegram_owner_group_id if org_settings else '').strip()
             if not group_id:

@@ -228,6 +228,7 @@ class GenerateCommissionReportSerializer(serializers.Serializer):
 class SubmitCommissionReportSerializer(serializers.Serializer):
     destination = serializers.ChoiceField(
         choices=[
+            WeeklyCommissionReport.Destination.OWNER_USERNAME,
             WeeklyCommissionReport.Destination.OWNER_GROUP,
             WeeklyCommissionReport.Destination.OWNER_PRIVATE,
             WeeklyCommissionReport.Destination.BOTH,

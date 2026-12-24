@@ -50,6 +50,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             'quantity',
             'selected_options',
             'packaging_notes',
+            'packaging_fee',
         ]
 
 
@@ -59,6 +60,7 @@ class OrderItemInputSerializer(serializers.Serializer):
     unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0)
     selected_options = serializers.JSONField(required=False, default=list)
     packaging_notes = serializers.CharField(required=False, allow_blank=True, default='')
+    extra_packaging_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, required=False, default=0)
 
 
 class OrderSerializer(serializers.ModelSerializer):

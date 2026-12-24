@@ -143,6 +143,7 @@ class OrderViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 'unit_price': item['unit_price'],
                 'selected_options': item.get('selected_options', []),
                 'packaging_notes': item.get('packaging_notes', ''),
+                'extra_packaging_fee': item.get('extra_packaging_fee', 0),
             })
 
         order = create_order(

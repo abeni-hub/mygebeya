@@ -1,3 +1,4 @@
+from decimal import Decimal
 from io import BytesIO
 import uuid
 from django.core.files.base import ContentFile
@@ -525,6 +526,8 @@ class ProductOptionGroupViewSet(viewsets.ModelViewSet):
                 tracked_prod = get_object_or_404(Product, id=tracked_id, organization=organization)
             fields = {
                 'label': c['label'].strip(),
+                'price': c.get('price', Decimal('0.00')),
+                'allow_custom_price': bool(c.get('allow_custom_price', False)),
                 'display_order': c.get('display_order', idx),
                 'active': c.get('active', True),
                 'tracked_product': tracked_prod,

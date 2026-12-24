@@ -20,11 +20,14 @@ import {
 } from '@/components/ui';
 import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
+import { PackagingOptionsPicker } from '@/components/PackagingOptionsPicker';
 import {
-  PackagingOptionsPicker,
+  computePackagingTotal,
+  createEmptyPackagingState,
   serializePackagingSelections,
   validatePackagingSelections,
-} from '@/components/PackagingOptionsPicker';
+  type PackagingSelectionState,
+} from '@/lib/packaging';
 import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import { cn, formatETB } from '@/lib/format';
 import {
@@ -41,8 +44,7 @@ interface CartLine {
   unitPrice: number;
   additionalExpense: number;
   expenseNote: string;
-  selections: Record<string, string[]>;
-  packagingNotes: string;
+  packaging: PackagingSelectionState;
 }
 
 export default function InShopSalePage() {
@@ -129,8 +131,7 @@ export default function InShopSalePage() {
           unitPrice: Math.round(p.wholesalePrice * 1.25),
           additionalExpense: 0,
           expenseNote: '',
-          selections: {},
-          packagingNotes: '',
+          packaging: createEmptyPackagingState(),
         },
       ];
     });
@@ -140,12 +141,12 @@ export default function InShopSalePage() {
     setCart((prev) => prev.map((line) => (line.product.id === productId ? { ...line, ...patch } : line)));
   };
 
-  const updateCartLineSelections = (
+  const updateCartLinePackaging = (
     productId: string,
-    updater: (prev: Record<string, string[]>) => Record<string, string[]>,
+    updater: (prev: PackagingSelectionState) => PackagingSelectionState,
   ) => {
     setCart((prev) =>
-      prev.map((line) => (line.product.id === productId ? { ...line, selections: updater(line.selections) } : line)),
+      prev.map((line) => (line.product.id === productId ? { ...line, packaging: updater(line.packaging) } : line)),
     );
   };
 
@@ -154,14 +155,16 @@ export default function InShopSalePage() {
   };
 
   const cartTotals = useMemo(() => {
-    const gross = cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
+    const productSubtotal = cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
+    const packagingTotal = cart.reduce((s, l) => s + computePackagingTotal(l.product, productOptionGroups, l.packaging), 0);
+    const gross = productSubtotal + packagingTotal;
     const wholesale = cart.reduce((s, l) => s + l.product.wholesalePrice * l.quantity, 0);
     const deductions = cart.reduce((s, l) => s + (l.additionalExpense || 0), 0);
     const resellerFee = deliveryMethod === 'delivery' && deliveryFeePayer === 'reseller' ? deliveryFee : 0;
-    const commission = salesChannel === 'direct-shop' ? 0 : gross - wholesale - deductions - resellerFee;
+    const commission = salesChannel === 'direct-shop' ? 0 : productSubtotal - wholesale - deductions - resellerFee;
     const points = salesChannel === 'direct-shop' ? 0 : cart.reduce((s, l) => s + l.product.points * l.quantity, 0);
-    return { gross, wholesale, deductions, commission, points };
-  }, [cart, deliveryMethod, deliveryFeePayer, deliveryFee, salesChannel]);
+    return { productSubtotal, packagingTotal, gross, wholesale, deductions, commission, points };
+  }, [cart, productOptionGroups, deliveryMethod, deliveryFeePayer, deliveryFee, salesChannel]);
 
   const selectedReseller = activeResellers.find((r) => r.id === resellerId) ?? null;
 
@@ -180,7 +183,7 @@ export default function InShopSalePage() {
       if (line.product.stockMode === 'exact' && line.quantity > avail) {
         return setError(`Only ${avail} unit(s) of ${line.product.name} available at this branch.`);
       }
-      const optErr = validatePackagingSelections(line.product, productOptionGroups, line.selections);
+      const optErr = validatePackagingSelections(line.product, productOptionGroups, line.packaging);
       if (optErr) return setError(`${line.product.name}: ${optErr}`);
     }
 
@@ -206,8 +209,9 @@ export default function InShopSalePage() {
           unitPrice: line.unitPrice,
           additionalExpense: line.additionalExpense || 0,
           expenseNote: line.expenseNote,
-          selectedOptions: serializePackagingSelections(line.product, productOptionGroups, line.selections),
-          packagingNotes: line.packagingNotes,
+          selectedOptions: serializePackagingSelections(line.product, productOptionGroups, line.packaging),
+          packagingNotes: line.packaging.notes.trim(),
+          extraPackagingFee: line.packaging.extraPrice > 0 ? line.packaging.extraPrice : 0,
         })),
       });
       setLastReceipt({
@@ -540,14 +544,21 @@ export default function InShopSalePage() {
                         compact
                         product={line.product}
                         groups={productOptionGroups}
-                        value={line.selections}
-                        notes={line.packagingNotes}
-                        onChange={(updater) => updateCartLineSelections(line.product.id, updater)}
-                        onNotesChange={(next) => updateCartLine(line.product.id, { packagingNotes: next })}
+                        value={line.packaging}
+                        onChange={(updater) => updateCartLinePackaging(line.product.id, updater)}
                       />
 
-                      <div className="flex justify-between text-xs pt-1 border-t border-edge">
-                        <span className="text-ink-muted">Line total: <strong className="text-ink">{formatETB(line.unitPrice * line.quantity)}</strong></span>
+                      <div className="flex flex-wrap justify-between gap-2 text-xs pt-1 border-t border-edge">
+                        {(() => {
+                          const pkgTotal = computePackagingTotal(line.product, productOptionGroups, line.packaging);
+                          const lineGross = line.unitPrice * line.quantity + pkgTotal;
+                          return (
+                            <span className="text-ink-muted">
+                              Line total: <strong className="text-ink">{formatETB(lineGross)}</strong>
+                              {pkgTotal > 0 ? ` (incl. +${formatETB(pkgTotal)} pkg)` : ''}
+                            </span>
+                          );
+                        })()}
                         {salesChannel !== 'direct-shop' ? (
                           <span className="text-accent font-semibold">Commission: {formatETB(lineProfit)}</span>
                         ) : (
@@ -623,8 +634,20 @@ export default function InShopSalePage() {
                   )}
 
                   <div className="rounded-xl bg-accent-soft border border-accent-border p-3.5 text-sm space-y-1">
+                    {cartTotals.packagingTotal > 0 && (
+                      <>
+                        <div className="flex justify-between text-xs text-ink-secondary">
+                          <span>Products subtotal</span>
+                          <span>{formatETB(cartTotals.productSubtotal)}</span>
+                        </div>
+                        <div className="flex justify-between text-xs text-ink-secondary">
+                          <span>Packaging &amp; gift wrap</span>
+                          <span>+{formatETB(cartTotals.packagingTotal)}</span>
+                        </div>
+                      </>
+                    )}
                     <div className="flex justify-between">
-                      <span className="text-ink-secondary">Total selling value</span>
+                      <span className="text-ink-secondary font-medium">Total sale</span>
                       <span className="font-bold text-ink">{formatETB(cartTotals.gross)}</span>
                     </div>
                     {salesChannel === 'direct-shop' ? (

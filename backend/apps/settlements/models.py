@@ -134,6 +134,7 @@ class WeeklyCommissionReport(TimeStampedUUIDModel):
 
     class Destination(models.TextChoices):
         NONE = '', 'Not sent'
+        OWNER_USERNAME = 'owner-username', 'Owner Telegram (@username)'
         OWNER_GROUP = 'owner-group', 'Owner Telegram group'
         OWNER_PRIVATE = 'owner-private', 'Owner private Telegram chat'
         BOTH = 'both', 'Group & private chat'

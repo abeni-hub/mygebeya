@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Pencil, Truck } from 'lucide-react';
-import { useStore, resellerEarningsOf, ownerDueOf } from '@/lib/store';
+import { useStore, resellerEarningsOf, ownerDueOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge, DeliveryStatusBadge } from '@/components/Badges';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
@@ -62,12 +62,12 @@ export default function SalesPage() {
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const todaySales = sales.filter((s) => s.createdAt.slice(0, 10) === todayIso);
-  const revenue = todaySales.reduce((s, x) => s + x.unitPrice * x.quantity, 0);
+  const revenue = todaySales.reduce((s, x) => s + saleTotalOf(x), 0);
   const ownerDue = filtered.reduce((s, x) => s + ownerDueOf(x), 0);
   const failedDeliveries = sales.filter((s) => s.deliveryStatus === 'failed' || s.deliveryStatus === 'returned');
 
   const exportCsv = () => {
-    const header = 'Sale,Date,Channel,Product,Reseller,Assisted By,Customer,Qty,Unit price,Total,Earnings\n';
+    const header = 'Sale,Date,Channel,Product,Reseller,Assisted By,Customer,Qty,Unit price,Packaging,Total,Earnings\n';
     const rows = filtered
       .map((s) => {
         const p = products.find((x) => x.id === s.productId)?.name ?? s.productName ?? '';
@@ -82,7 +82,8 @@ export default function SalesPage() {
           s.customerName,
           s.quantity,
           s.unitPrice,
-          s.unitPrice * s.quantity,
+          s.packagingFee ?? 0,
+          saleTotalOf(s),
           resellerEarningsOf(s),
         ]
           .map(csvCell)
@@ -184,13 +185,13 @@ export default function SalesPage() {
                           </Badge>
                         )}
                       </div>
-                      <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} />
+                      <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
                       <p className="type-caption mt-0.5">{relativeTime(s.createdAt)}</p>
                     </div>
                     <DeliveryStatusBadge status={s.deliveryStatus} />
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-sm text-ink">{formatETB(s.unitPrice * s.quantity)}</span>
+                    <span className="font-semibold text-sm text-ink">{formatETB(saleTotalOf(s))}</span>
                     <span className="text-ink-muted">Earns {formatETB(resellerEarningsOf(s))}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-1">
@@ -243,7 +244,7 @@ export default function SalesPage() {
                         <td className="table-td">
                           <p>{product?.name ?? s.productName ?? '—'}</p>
                           <p className="text-xs text-ink-muted">×{s.quantity}</p>
-                          <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} />
+                          <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
                         </td>
                         <td className="table-td">
                           <p>{s.resellerId ? (reseller?.name ?? s.resellerName ?? '—') : 'Direct Shop'}</p>
@@ -254,7 +255,7 @@ export default function SalesPage() {
                           )}
                         </td>
                         <td className="table-td">{s.customerName}</td>
-                        <td className="table-td font-semibold">{formatETB(s.unitPrice * s.quantity)}</td>
+                        <td className="table-td font-semibold">{formatETB(saleTotalOf(s))}</td>
                         <td className="table-td">{formatETB(resellerEarningsOf(s))}</td>
                         <td className="table-td"><DeliveryStatusBadge status={s.deliveryStatus} /></td>
                         <td className="table-td text-right">
@@ -309,6 +310,7 @@ export default function SalesPage() {
               <Info label="Phone" value={detail.customerPhone} />
               <Info label="Selling price" value={formatETB(detail.unitPrice)} />
               <Info label="Wholesale price" value={formatETB(detail.wholesalePrice)} />
+              {(detail.packagingFee ?? 0) > 0 && <Info label="Packaging / box fee" value={`+${formatETB(detail.packagingFee ?? 0)}`} />}
               {(detail.additionalExpense ?? 0) > 0 && (
                 <Info label="Additional deduction" value={`${formatETB(detail.additionalExpense ?? 0)}${detail.expenseNote ? ` (${detail.expenseNote})` : ''}`} />
               )}
@@ -328,7 +330,7 @@ export default function SalesPage() {
                 <p className="text-sm text-ink break-words">{detail.customerReference}</p>
               </div>
             )}
-            <PackagingOptionsList options={detail.selectedOptions} notes={detail.packagingNotes} />
+            <PackagingOptionsList options={detail.selectedOptions} notes={detail.packagingNotes} packagingFee={detail.packagingFee} />
             <div className="rounded-lg bg-accent-soft border border-accent-border p-3">
               <p className="text-xs text-accent font-medium">Reseller earnings from this sale</p>
               <p className="text-lg font-bold text-ink">{formatETB(resellerEarningsOf(detail))}</p>

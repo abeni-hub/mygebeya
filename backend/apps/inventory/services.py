@@ -495,57 +495,74 @@ def validate_and_snapshot_options(
     product: Product,
     raw_selections,
     sale_quantity: int = 1,
-) -> tuple[list[dict], list[tuple[Product, int]]]:
-    """Validate selected product options against applicable active groups and return frozen snapshots."""
+) -> tuple[list[dict], list[tuple[Product, int]], Decimal]:
+    """Validate selected product options against applicable active groups and return frozen snapshots + total option price."""
+    from decimal import InvalidOperation
+
     applicable = get_applicable_option_groups(organization=organization, product=product)
     group_map = {str(g.id): g for g in applicable}
 
-    # Normalize incoming shape to list of (group_id_str, choice_id_str)
-    pairs: list[tuple[str, str]] = []
+    # Normalize incoming shape to list of (group_id_str, choice_id_str, explicit_price_or_None)
+    entries: list[tuple[str, str, Decimal | None]] = []
     if isinstance(raw_selections, dict):
         for g_key, c_val in raw_selections.items():
             if isinstance(c_val, list):
                 for cid in c_val:
-                    if cid:
-                        pairs.append((str(g_key), str(cid)))
+                    if isinstance(cid, dict):
+                        entries.append((str(g_key), str(cid.get('choice_id') or cid.get('choice') or ''), None))
+                    elif cid:
+                        entries.append((str(g_key), str(cid), None))
             elif c_val:
-                pairs.append((str(g_key), str(c_val)))
+                entries.append((str(g_key), str(c_val), None))
     elif isinstance(raw_selections, list):
         for item in raw_selections:
             if not isinstance(item, dict):
                 continue
             gid = item.get('group_id') or item.get('groupId') or item.get('group')
             cid = item.get('choice_id') or item.get('choiceId') or item.get('choice')
+            raw_price = item.get('price')
+            parsed_price: Decimal | None = None
+            if raw_price is not None and raw_price != '':
+                try:
+                    parsed_price = Decimal(str(raw_price))
+                except (InvalidOperation, ValueError) as exc:
+                    raise DomainError('Packaging option price must be a valid number.') from exc
+                if parsed_price < Decimal('0.00'):
+                    raise DomainError('Packaging option price cannot be negative.')
             if gid and cid:
-                pairs.append((str(gid), str(cid)))
+                entries.append((str(gid), str(cid), parsed_price))
 
-    selected_by_group: dict[str, list[ProductOptionChoice]] = {}
-    for gid, cid in pairs:
+    selected_by_group: dict[str, list[tuple[ProductOptionChoice, Decimal]]] = {}
+    for gid, cid, custom_price in entries:
         grp = group_map.get(gid)
         if not grp:
             raise DomainError('Selected option group does not apply to this product or is inactive.')
         choice = next((c for c in grp.choices.all() if str(c.id) == cid and c.active), None)
         if not choice:
             raise DomainError(f'Invalid or inactive choice for option group "{grp.name}".')
+        effective_price = (custom_price if custom_price is not None else Decimal(choice.price)).quantize(Decimal('0.01'))
         bucket = selected_by_group.setdefault(gid, [])
-        if all(x.id != choice.id for x in bucket):
-            bucket.append(choice)
+        if all(x.id != choice.id for x, _ in bucket):
+            bucket.append((choice, effective_price))
         if grp.selection_mode == ProductOptionGroup.SelectionMode.SINGLE and len(bucket) > 1:
             raise DomainError(f'Only one choice may be selected for "{grp.name}".')
 
     snapshots: list[dict] = []
     tracked_allocations: list[tuple[Product, int]] = []
+    option_fee_total = Decimal('0.00')
     for grp in applicable:
         gid = str(grp.id)
         chosen = selected_by_group.get(gid, [])
         if grp.is_required and not chosen:
             raise DomainError(f'Please select an option for "{grp.name}".')
-        for c in chosen:
+        for c, effective_price in chosen:
+            option_fee_total += effective_price
             snap = {
                 'group_id': gid,
                 'group_name': grp.name,
                 'choice_id': str(c.id),
                 'choice_label': c.label,
+                'price': str(effective_price),
             }
             if (
                 c.tracked_product_id
@@ -559,24 +576,29 @@ def validate_and_snapshot_options(
                 tracked_allocations.append((c.tracked_product, c.tracked_quantity_per_unit * sale_quantity))
             snapshots.append(snap)
 
-    return snapshots, tracked_allocations
+    return snapshots, tracked_allocations, option_fee_total.quantize(Decimal('0.01'))
 
 
 @transaction.atomic
 def seed_packaging_option_templates(*, organization) -> list[ProductOptionGroup]:
-    """Create standard Watch, Perfume, Glasses, and Gift Wrapping option groups when none exist."""
+    """Create standard Watch (Small 300 / Large 450), Perfume, Glasses, and Gift Wrapping option groups when none exist."""
     if ProductOptionGroup.objects.filter(organization=organization).exists():
         return list(ProductOptionGroup.objects.filter(organization=organization).prefetch_related('choices'))
 
     templates = [
         {
             'name': 'Watch Packaging',
-            'description': 'Box preference when fulfilling watch orders.',
+            'description': 'Box size & preference for watch orders (Small box 300 ETB, Large box 450 ETB).',
             'categories': [Product.Category.WATCHES],
             'is_required': False,
             'selection_mode': ProductOptionGroup.SelectionMode.SINGLE,
             'display_order': 1,
-            'choices': ['With original box', 'Without original box', 'Box availability not confirmed'],
+            'choices': [
+                {'label': 'Small Watch Box', 'price': Decimal('300.00'), 'allow_custom_price': True},
+                {'label': 'Large Watch Box', 'price': Decimal('450.00'), 'allow_custom_price': True},
+                {'label': 'Without original box', 'price': Decimal('0.00'), 'allow_custom_price': False},
+                {'label': 'Box availability not confirmed', 'price': Decimal('0.00'), 'allow_custom_price': False},
+            ],
         },
         {
             'name': 'Perfume Packaging',
@@ -585,7 +607,11 @@ def seed_packaging_option_templates(*, organization) -> list[ProductOptionGroup]
             'is_required': False,
             'selection_mode': ProductOptionGroup.SelectionMode.SINGLE,
             'display_order': 2,
-            'choices': ['Gift packaging', 'Standard packaging', 'Additional gift bag'],
+            'choices': [
+                {'label': 'Gift packaging', 'price': Decimal('0.00'), 'allow_custom_price': True},
+                {'label': 'Standard packaging', 'price': Decimal('0.00'), 'allow_custom_price': False},
+                {'label': 'Additional gift bag', 'price': Decimal('0.00'), 'allow_custom_price': True},
+            ],
         },
         {
             'name': 'Glasses Case',
@@ -594,11 +620,15 @@ def seed_packaging_option_templates(*, organization) -> list[ProductOptionGroup]
             'is_required': False,
             'selection_mode': ProductOptionGroup.SelectionMode.SINGLE,
             'display_order': 3,
-            'choices': ['Original case included', 'Case not included', 'Gift packaging'],
+            'choices': [
+                {'label': 'Original case included', 'price': Decimal('0.00'), 'allow_custom_price': True},
+                {'label': 'Case not included', 'price': Decimal('0.00'), 'allow_custom_price': False},
+                {'label': 'Gift packaging', 'price': Decimal('0.00'), 'allow_custom_price': True},
+            ],
         },
         {
             'name': 'Gift Wrapping',
-            'description': 'Gift wrapping choice across categories.',
+            'description': 'Gift wrapping choice across categories (enter variable gift wrap price when wrapped).',
             'categories': [
                 Product.Category.WATCHES,
                 Product.Category.PERFUMES,
@@ -610,14 +640,24 @@ def seed_packaging_option_templates(*, organization) -> list[ProductOptionGroup]
             'allow_custom_note': True,
             'selection_mode': ProductOptionGroup.SelectionMode.SINGLE,
             'display_order': 4,
-            'choices': ['Gift wrapped', 'Not gift wrapped', 'Customer will decide later'],
+            'choices': [
+                {'label': 'Gift wrapped', 'price': Decimal('0.00'), 'allow_custom_price': True},
+                {'label': 'Not gift wrapped', 'price': Decimal('0.00'), 'allow_custom_price': False},
+                {'label': 'Customer will decide later', 'price': Decimal('0.00'), 'allow_custom_price': False},
+            ],
         },
     ]
     created: list[ProductOptionGroup] = []
     for t in templates:
         choices = t.pop('choices')
         grp = ProductOptionGroup.objects.create(organization=organization, **t)
-        for idx, label in enumerate(choices):
-            ProductOptionChoice.objects.create(group=grp, label=label, display_order=idx)
+        for idx, ch in enumerate(choices):
+            ProductOptionChoice.objects.create(
+                group=grp,
+                label=ch['label'],
+                price=ch['price'],
+                allow_custom_price=ch['allow_custom_price'],
+                display_order=idx,
+            )
         created.append(grp)
     return created

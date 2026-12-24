@@ -168,6 +168,7 @@ def create_sale(
     expense_note: str = '',
     selected_options=None,
     packaging_notes: str = '',
+    extra_packaging_fee: Decimal = Decimal('0.00'),
     sales_channel: str = Sale.SalesChannel.RESELLER_DIRECT,
     assisted_by=None,
     emit_alerts: bool = True,
@@ -184,12 +185,13 @@ def create_sale(
     elif reseller is None:
         raise DomainError('A referring reseller is required for this sales channel.')
 
-    option_snaps, tracked_allocations = validate_and_snapshot_options(
+    option_snaps, tracked_allocations, option_fee = validate_and_snapshot_options(
         organization=organization,
         product=product,
         raw_selections=selected_options,
         sale_quantity=quantity,
     )
+    total_packaging_fee = (option_fee + max(Decimal('0.00'), Decimal(str(extra_packaging_fee or 0)))).quantize(Decimal('0.01'))
 
     requirements: dict[str, tuple[Product, int]] = {}
     if product.stock_mode == Product.StockMode.EXACT:
@@ -218,14 +220,14 @@ def create_sale(
             reseller_bonus=reseller_bonus,
             additional_expense=additional_expense,
         )
-        owner_due = max(Decimal('0.00'), (product.wholesale_price * quantity) - owner_reduction)
+        owner_due = max(Decimal('0.00'), (product.wholesale_price * quantity) + total_packaging_fee - owner_reduction)
         points_per_unit = product.points
     else:
         reseller_bonus = Decimal('0.00')
         owner_reduction = Decimal('0.00')
         promo_snaps = []
         earning = Decimal('0.00')
-        owner_due = max(Decimal('0.00'), (unit_price * quantity) - additional_expense)
+        owner_due = max(Decimal('0.00'), (unit_price * quantity) + total_packaging_fee - additional_expense)
         points_per_unit = 0
 
     delivery_rec = DeliveryRecord.objects.create(
@@ -261,6 +263,7 @@ def create_sale(
         points_per_unit=points_per_unit,
         selected_options=option_snaps,
         packaging_notes=packaging_notes,
+        packaging_fee=total_packaging_fee,
         delivery_method=delivery_method,
         delivery_fee_method=delivery_fee_method,
         delivery_fee=delivery_fee,
@@ -413,12 +416,14 @@ def create_in_shop_checkout(
         if qty <= 0:
             raise DomainError('Quantity must be at least 1.')
 
-        option_snaps, tracked_allocations = validate_and_snapshot_options(
+        option_snaps, tracked_allocations, option_fee = validate_and_snapshot_options(
             organization=organization,
             product=product,
             raw_selections=raw.get('selected_options'),
             sale_quantity=qty,
         )
+        extra_pkg = Decimal(str(raw.get('extra_packaging_fee') or 0))
+        total_pkg_fee = (option_fee + max(Decimal('0.00'), extra_pkg)).quantize(Decimal('0.01'))
         if product.stock_mode == Product.StockMode.EXACT:
             pid = str(product.id)
             prev_qty = stock_requirements[pid][1] if pid in stock_requirements else 0
@@ -440,6 +445,7 @@ def create_in_shop_checkout(
             'expense_note': raw.get('expense_note', ''),
             'option_snaps': option_snaps,
             'packaging_notes': raw.get('packaging_notes', ''),
+            'packaging_fee': total_pkg_fee,
         })
 
     # 2. Lock all BranchStock rows upfront in deterministic order before creating records
@@ -467,6 +473,7 @@ def create_in_shop_checkout(
         qty = item['quantity']
         unit_price = item['unit_price']
         additional_expense = item['additional_expense']
+        item_packaging_fee = item['packaging_fee']
         # Apply delivery fee once per order (first item) so multi-product carts do not multiply fees
         item_delivery_fee = delivery_fee if idx == 0 else Decimal('0.00')
 
@@ -481,6 +488,7 @@ def create_in_shop_checkout(
             quantity=qty,
             selected_options=item['option_snaps'],
             packaging_notes=item['packaging_notes'],
+            packaging_fee=item_packaging_fee,
         )
 
         if reseller is not None:
@@ -499,14 +507,14 @@ def create_in_shop_checkout(
                 reseller_bonus=reseller_bonus,
                 additional_expense=additional_expense,
             )
-            owner_due = max(Decimal('0.00'), (product.wholesale_price * qty) - owner_reduction)
+            owner_due = max(Decimal('0.00'), (product.wholesale_price * qty) + item_packaging_fee - owner_reduction)
             points_per_unit = product.points
         else:
             reseller_bonus = Decimal('0.00')
             owner_reduction = Decimal('0.00')
             promo_snaps = []
             earning = Decimal('0.00')
-            owner_due = max(Decimal('0.00'), (unit_price * qty) - additional_expense)
+            owner_due = max(Decimal('0.00'), (unit_price * qty) + item_packaging_fee - additional_expense)
             points_per_unit = 0
 
         delivery_rec = DeliveryRecord.objects.create(
@@ -542,6 +550,7 @@ def create_in_shop_checkout(
             points_per_unit=points_per_unit,
             selected_options=item['option_snaps'],
             packaging_notes=item['packaging_notes'],
+            packaging_fee=item_packaging_fee,
             delivery_method=delivery_method,
             delivery_fee_method=delivery_fee_method,
             delivery_fee=item_delivery_fee,
@@ -642,13 +651,13 @@ def _apply_attribution_to_locked_sale(
             reseller_bonus=reseller_bonus,
             additional_expense=sale.additional_expense,
         )
-        new_owner_due = max(Decimal('0.00'), (sale.wholesale_price * sale.quantity) - owner_reduction)
+        new_owner_due = max(Decimal('0.00'), (sale.wholesale_price * sale.quantity) + sale.packaging_fee - owner_reduction)
         new_points_per_unit = sale.product.points
         new_points_earned = new_points_per_unit * sale.quantity if sale.status == Sale.Status.COMPLETED else 0
         promo_discount = reseller_bonus + owner_reduction
     else:
         new_earning = Decimal('0.00')
-        new_owner_due = max(Decimal('0.00'), (sale.unit_price * sale.quantity) - sale.additional_expense)
+        new_owner_due = max(Decimal('0.00'), (sale.unit_price * sale.quantity) + sale.packaging_fee - sale.additional_expense)
         new_points_per_unit = 0
         new_points_earned = 0
         promo_snaps = []

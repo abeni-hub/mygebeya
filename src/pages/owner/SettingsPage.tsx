@@ -131,6 +131,21 @@ export default function SettingsPage() {
           }
         >
           <div className="space-y-4">
+            <Field
+              label="Owner Telegram Username (Direct Send Redirect)"
+              hint="Resellers tap Send to Owner on their Weekly Commission Report to open Telegram directly to this account with the formatted report pre-filled."
+            >
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-muted">@</span>
+                <input
+                  className="input pl-7 font-mono text-sm"
+                  value={form.telegramOwnerUsername}
+                  onChange={(e) => set('telegramOwnerUsername', e.target.value.replace(/^@+/, ''))}
+                  placeholder="Aben14i"
+                />
+              </div>
+            </Field>
+
             <div className="rounded-lg border border-edge bg-surface-muted p-3.5 text-sm space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium text-ink flex items-center gap-2">

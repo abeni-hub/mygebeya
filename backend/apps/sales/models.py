@@ -50,6 +50,7 @@ class Sale(TimeStampedUUIDModel):
     points_per_unit = models.PositiveIntegerField(default=0)
     selected_options = models.JSONField(default=list, blank=True)
     packaging_notes = models.TextField(blank=True, default='')
+    packaging_fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
 
     # Delivery arrangement snapshot & additional deduction
     delivery_method = models.CharField(max_length=16, default='pickup')

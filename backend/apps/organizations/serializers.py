@@ -20,6 +20,7 @@ class OrganizationSettingsSerializer(serializers.ModelSerializer):
             'weekly_bonus_points',
             'weekly_bonus_min_points',
             'weekly_settlement_day',
+            'telegram_owner_username',
             'telegram_owner_group_id',
             'telegram_owner_group_title',
             'telegram_group_configured',
@@ -30,6 +31,9 @@ class OrganizationSettingsSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'telegram_group_configured', 'updated_at']
+
+    def validate_telegram_owner_username(self, value: str) -> str:
+        return (value or '').strip().lstrip('@')
 
     def get_telegram_group_configured(self, obj: OrganizationSettings) -> bool:
         return bool((obj.telegram_owner_group_id or '').strip())

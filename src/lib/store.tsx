@@ -96,8 +96,9 @@ export interface NewSaleInput {
   deliveryFeePayer: 'customer' | 'reseller' | 'owner';
   zoneId: string | null;
   customerAddress: string;
-  selectedOptions?: { groupId: string; choiceId: string }[];
+  selectedOptions?: { groupId: string; choiceId: string; price?: number }[];
   packagingNotes?: string;
+  extraPackagingFee?: number;
   additionalExpense?: number;
   expenseNote?: string;
 }
@@ -113,6 +114,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   weeklyBonusPoints: 0,
   weeklyBonusMinPoints: 0,
   weeklySettlementDay: 'Monday',
+  telegramOwnerUsername: 'Aben14i',
   telegramOwnerGroupId: '',
   telegramOwnerGroupTitle: '',
   imageStorage: {
@@ -182,7 +184,14 @@ interface StoreValue {
     productIds: string[];
     active: boolean;
     displayOrder?: number;
-    choices: { label: string; trackedProductId?: string | null; trackedQuantityPerUnit?: number; active?: boolean }[];
+    choices: {
+      label: string;
+      price?: number;
+      allowCustomPrice?: boolean;
+      trackedProductId?: string | null;
+      trackedQuantityPerUnit?: number;
+      active?: boolean;
+    }[];
   }) => Promise<ProductOptionGroup>;
   deleteOptionGroup: (id: string) => Promise<void>;
   seedDefaultOptionGroups: () => Promise<void>;
@@ -205,7 +214,7 @@ interface StoreValue {
   }) => Promise<WeeklyCommissionReport>;
   submitCommissionReport: (
     reportId: string,
-    destination: 'owner-group' | 'owner-private' | 'both',
+    destination: 'owner-username' | 'owner-group' | 'owner-private' | 'both',
   ) => Promise<WeeklyCommissionReport>;
   reviseCommissionReport: (reportId: string, reason: string) => Promise<WeeklyCommissionReport>;
   reconcileCommissionReport: (
@@ -285,9 +294,13 @@ export function resellerEarningsOf(sale: Sale): number {
   return margin - feeCost - (sale.additionalExpense ?? 0);
 }
 
+export function saleTotalOf(sale: Pick<Sale, 'unitPrice' | 'quantity' | 'packagingFee'>): number {
+  return sale.unitPrice * sale.quantity + (sale.packagingFee ?? 0);
+}
+
 export function ownerDueOf(sale: Sale): number {
   if (typeof sale.ownerDue === 'number') return sale.ownerDue;
-  return sale.wholesalePrice * sale.quantity;
+  return sale.wholesalePrice * sale.quantity + (sale.packagingFee ?? 0);
 }
 
 function isUuid(id: string | undefined | null): boolean {
@@ -772,8 +785,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           delivery_zone: input.zoneId,
           customer_address: input.customerAddress,
           complete_immediately: input.deliveryMethod === 'pickup',
-          selected_options: (input.selectedOptions ?? []).map((o) => ({ group_id: o.groupId, choice_id: o.choiceId })),
+          selected_options: (input.selectedOptions ?? []).map((o) => ({
+            group_id: o.groupId,
+            choice_id: o.choiceId,
+            ...(o.price !== undefined ? { price: Number(o.price).toFixed(2) } : {}),
+          })),
           packaging_notes: input.packagingNotes ?? '',
+          extra_packaging_fee: (input.extraPackagingFee ?? 0).toFixed(2),
           additional_expense: (input.additionalExpense ?? 0).toFixed(2),
           expense_note: input.expenseNote ?? '',
         }),
@@ -808,8 +826,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             unit_price: it.unitPrice.toFixed(2),
             additional_expense: (it.additionalExpense ?? 0).toFixed(2),
             expense_note: it.expenseNote ?? '',
-            selected_options: (it.selectedOptions ?? []).map((o) => ({ group_id: o.groupId, choice_id: o.choiceId })),
+            selected_options: (it.selectedOptions ?? []).map((o) => ({
+              group_id: o.groupId,
+              choice_id: o.choiceId,
+              ...(o.price !== undefined ? { price: Number(o.price).toFixed(2) } : {}),
+            })),
             packaging_notes: it.packagingNotes ?? '',
+            extra_packaging_fee: (it.extraPackagingFee ?? 0).toFixed(2),
           })),
         }),
       });
@@ -871,7 +894,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     productIds: string[];
     active: boolean;
     displayOrder?: number;
-    choices: { label: string; trackedProductId?: string | null; trackedQuantityPerUnit?: number; active?: boolean }[];
+    choices: {
+      label: string;
+      price?: number;
+      allowCustomPrice?: boolean;
+      trackedProductId?: string | null;
+      trackedQuantityPerUnit?: number;
+      active?: boolean;
+    }[];
   }): Promise<ProductOptionGroup> => {
     return runMutation(async () => {
       const payload = {
@@ -887,6 +917,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         display_order: input.displayOrder ?? 0,
         choices: input.choices.map((c, idx) => ({
           label: c.label,
+          price: (c.price ?? 0).toFixed(2),
+          allow_custom_price: Boolean(c.allowCustomPrice),
           display_order: idx,
           active: c.active ?? true,
           tracked_product: c.trackedProductId || null,
@@ -956,7 +988,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const submitCommissionReport = useCallback(async (
     reportId: string,
-    destination: 'owner-group' | 'owner-private' | 'both',
+    destination: 'owner-username' | 'owner-group' | 'owner-private' | 'both',
   ): Promise<WeeklyCommissionReport> => {
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -966,7 +998,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
       const adapted = adaptWeeklyCommissionReport(raw);
       setWeeklyReports((prev) => prev.map((r) => (r.id === adapted.id ? adapted : r)));
-      pushToast('success', 'Weekly commission report sent to Telegram.');
+      pushToast('success', destination === 'owner-username' ? 'Report marked sent and opened in Telegram.' : 'Weekly commission report sent to Telegram.');
       return adapted;
     } catch (err) {
       // Reload report list so FAILED delivery state & error reason from server are immediately shown
@@ -1271,6 +1303,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           weekly_bonus_points: s.weeklyBonusPoints,
           weekly_bonus_min_points: s.weeklyBonusMinPoints,
           weekly_settlement_day: s.weeklySettlementDay,
+          telegram_owner_username: s.telegramOwnerUsername.trim().replace(/^@+/, ''),
           telegram_owner_group_id: s.telegramOwnerGroupId,
           telegram_owner_group_title: s.telegramOwnerGroupTitle,
           image_storage_provider: s.imageStorage.provider,

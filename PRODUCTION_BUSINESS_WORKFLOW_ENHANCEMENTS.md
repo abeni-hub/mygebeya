@@ -41,10 +41,10 @@ Before implementing changes, the existing backend apps and frontend workspace we
 3. **Reseller Bank Account Management & Privacy (`ResellerProfile` + `/api/v1/auth/me/`):**
    - Resellers save and update `bank_name`, `bank_account_number`, and `bank_account_name` from Profile or inside the Weekly Commission Report dialog.
    - `ResellerProfileSerializer.to_representation()` strips `bank_*` fields for all viewers except the reseller themselves (`self`) and their organization `owner`.
-4. **Telegram Delivery, Permission Checks, Duplicate Prevention & Controlled Revisions:**
-   - `submit_commission_report()` locks the report row (`select_for_update`), blocks re-submission once `status='sent'` (`409 Conflict`) or while an in-progress send is active, and runs `inspect_telegram_chat_permissions()` (`getMe` / `getChat` / `getChatMember`) before group sends.
-   - Private owner delivery targets the active owner's linked `TelegramIdentity`; if the owner has not started the bot or linked their account, returns an actionable one-time `/start` instruction and persists `status='failed'` + `delivery_error` + `delivery_result` cleanly (`HTTP 502` response so failed delivery is never silently swallowed or rolled back).
-   - Submitted (`sent`) reports remain immutable snapshots; when backdated or corrected sales cause drift, owners see a live comparison (`live_comparison.has_drift`) under **Weekly Settlements → Commission reports**, can mark `matched` or `discrepancy` (`reconcile`), and can generate Revision `N+1` via controlled `revise` with a mandatory audit reason (`uniq_latest_commission_report`).
+4. **Direct Telegram Owner Username Redirect (`@Aben14i` Default) & Delivery Safeguards:**
+   - Added `OrganizationSettings.telegram_owner_username` (default `'Aben14i'`, editable under Owner **Settings**) and `WeeklyCommissionReport.Destination.OWNER_USERNAME = 'owner-username'`.
+   - Clicking **Send to Owner (@Aben14i)** submits the report snapshot (`status='sent'`, `submission_destination='owner-username'`) and opens `https://t.me/Aben14i?text=<encoded_report>` using `Telegram.WebApp.openTelegramLink` inside the Mini App (after persisting `'sent'`) or in a new browser tab outside Telegram so the app tab stays open, requiring no bot `/start` setup for direct owner chat.
+   - Retained `submit_commission_report()` atomic row locking (`409 Conflict` duplicate lock), live reconciliation (`live_comparison.has_drift`), and controlled `revise` (`Revision N+1`), alongside group and bot-private delivery options (`inspect_telegram_chat_permissions()` / `502` on delivery failure).
 
 ### B. In-Shop Customer Assistance & Multi-Product Reseller Attribution
 
@@ -60,14 +60,17 @@ Before implementing changes, the existing backend apps and frontend workspace we
 3. **Owner-Only Audited Attribution Correction (`correct_sale_attribution` / `correct_order_attribution`):**
    - Restricted to `IsOwner` with mandatory `reason` logging to `AuditLog`, financial recalculation, and balanced `PointTransaction(kind='adjustment')` entries (respecting existing `uniq_point_tx_per_sale_kind` constraints).
 
-### C. Product Packaging, Box & Gift-Wrapping Options
+### C. Product Packaging, Box Sizes & Dynamic Gift-Wrapping Pricing
 
-1. **Configurable Option Groups & Choices (`ProductOptionGroup`, `ProductOptionChoice`):**
+1. **Configurable Option Groups, Box Sizes & Default/Variable ETB Pricing (`ProductOptionGroup`, `ProductOptionChoice`):**
    - Owners manage reusable option groups in **Products → Packaging options** (`src/components/ProductOptionsDialog.tsx`) with `single` or `multiple` selection, `is_required`, `active`, `allow_custom_note`, targeting `apply_to_all`, selected `categories` (`Watches`, `Perfumes`, `Glasses`, `Accessories`, `Other`), or specific products.
-   - Supports 1-click template loading (`seed-defaults`) for **Watch Packaging**, **Perfume Packaging**, **Glasses Case**, and **Gift Wrapping**.
+   - Each `ProductOptionChoice` supports a default `price` (ETB) and `allow_custom_price` flag so choices carry preset prices or expose an editable numeric ETB input during sale entry:
+     - **Watch Packaging defaults (`seed-defaults` & data migration):** `Small Watch Box` (`300 ETB`), `Large Watch Box` (`450 ETB`), `Without original box` (`0 ETB`), and `Box availability not confirmed` (`0 ETB`).
+     - **Variable Pricing & Other Packaging:** `Gift wrapped`, `Gift packaging`, `Additional gift bag`, and `Original case included` show a numeric ETB price input when selected, plus an **Other packaging (ETB)** numeric input for ad-hoc packaging fees.
    - Choices optionally link a `tracked_product` + `tracked_quantity_per_unit`; packaging stock is committed/deducted ONLY when a choice explicitly configures a tracked exact-mode inventory SKU.
-2. **Checkout Picker & Historical Snapshot Integrity:**
-   - `PackagingOptionsPicker` renders relevant option groups cleanly in both **Owner In-Shop Sales** and **Reseller Record Sale** (`SaleWizard`), validates required selections before checkout, and freezes `selected_options` + `packaging_notes` snapshots onto both `OrderItem` and `Sale`.
+2. **Checkout Picker, Live Total Sale Calculation & Historical Snapshot Integrity:**
+   - `PackagingOptionsPicker` (`src/components/PackagingOptionsPicker.tsx`, helpers in `src/lib/packaging.ts`) renders applicable option groups in both **Owner In-Shop Sales** (`InShopSalePage`) and **Reseller Record Sale** (`RecordSale`), immediately increasing **Total Sale** (`unitPrice * quantity + packagingFee`) as box sizes, custom gift-wrap prices, or other packaging fees change.
+   - Backend validates selections (`validate_and_snapshot_options`), freezes `selected_options`, `packaging_notes`, and `packaging_fee` onto both `OrderItem` and `Sale`, adds `packaging_fee` into `owner_due` (keeping reseller profit margin exact at `(unit_price - wholesale_price) * quantity`), and includes `packaging_fee` in Weekly Commission Report totals and formatted line summaries.
    - Later edits or deletion of `ProductOptionGroup` records never alter historical sale snapshots or financial reports.
 
 ---
@@ -80,10 +83,15 @@ Before implementing changes, the existing backend apps and frontend workspace we
 | :--- | :--- | :--- |
 | `accounts` | `ResellerProfile.bank_name`, `bank_account_number`, `bank_account_name` | `backend/apps/accounts/migrations/0004_resellerprofile_bank_account_name_and_more.py` |
 | `organizations` | `OrganizationSettings.weekly_bonus_points`, `weekly_bonus_min_points`, `telegram_owner_group_id`, `telegram_owner_group_title` | `backend/apps/organizations/migrations/0002_organizationsettings_telegram_owner_group_id_and_more.py` |
+| `organizations` | `OrganizationSettings.telegram_owner_username` (default `'Aben14i'`) | `backend/apps/organizations/migrations/0003_organizationsettings_telegram_owner_username.py` |
 | `inventory` | `ProductOptionGroup`, `ProductOptionChoice` | `backend/apps/inventory/migrations/0003_productoptiongroup_productoptionchoice.py` |
+| `inventory` | `ProductOptionChoice.price`, `allow_custom_price` + safe migration adding Small/Large Watch Box (`300`/`450 ETB`) defaults | `backend/apps/inventory/migrations/0004_productoptionchoice_allow_custom_price_and_more.py` |
 | `orders` | `Order.sales_channel`, nullable `Order.reseller`, `Order.assisted_by`, `Order.customer_reference`, `OrderItem.selected_options`, `OrderItem.packaging_notes` | `backend/apps/orders/migrations/0002_order_assisted_by_order_customer_reference_and_more.py` |
+| `orders` | `OrderItem.packaging_fee` | `backend/apps/orders/migrations/0003_orderitem_packaging_fee.py` |
 | `sales` | `Sale.order` converted to `ForeignKey`, nullable `Sale.reseller`, `sales_channel`, `assisted_by`, `customer_reference`, `additional_expense`, `expense_note`, `selected_options`, `packaging_notes` | `backend/apps/sales/migrations/0002_sale_additional_expense_sale_assisted_by_and_more.py` |
+| `sales` | `Sale.packaging_fee` | `backend/apps/sales/migrations/0003_sale_packaging_fee.py` |
 | `settlements` | `WeeklyCommissionReport`, `WeeklyCommissionReportItem` with `uniq_commission_report_revision` & `uniq_latest_commission_report` | `backend/apps/settlements/migrations/0002_weeklycommissionreport_weeklycommissionreportitem_and_more.py` |
+| `settlements` | `WeeklyCommissionReport.Destination.OWNER_USERNAME` (`'owner-username'`) | `backend/apps/settlements/migrations/0003_alter_weeklycommissionreport_submission_destination.py` |
 
 ### New / Extended API Endpoints
 
@@ -97,7 +105,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
 - **Weekly Commission Reports (`/api/v1/weekly-commission-reports/`):**
   - `GET /api/v1/weekly-commission-reports/` — reseller sees own reports; owner sees organization reports with live reconciliation metrics.
   - `POST /api/v1/weekly-commission-reports/generate/` — returns/generates Monday–Sunday report (never mutates `sent` snapshots).
-  - `POST /api/v1/weekly-commission-reports/{id}/submit/` — submits to `owner-group`, `owner-private`, or `both`; returns `502` while persisting `status='failed'` on delivery failure; returns `409` on duplicate send.
+  - `POST /api/v1/weekly-commission-reports/{id}/submit/` — submits to `owner-username` (records `sent` + direct `https://t.me/<owner_username>?text=...` handoff), `owner-group`, `owner-private`, or `both`; returns `502` while persisting `status='failed'` on bot delivery failure; returns `409` on duplicate send.
   - `POST /api/v1/weekly-commission-reports/{id}/revise/` — creates `revision_number + 1` while archiving prior snapshot history.
   - `POST /api/v1/weekly-commission-reports/{id}/reconcile/` (`IsOwner`) — marks `matched` or `discrepancy` with audit notes.
 - **Telegram Delivery Config & Checks (`/api/v1/integrations/telegram/`):**
@@ -135,40 +143,43 @@ Before implementing changes, the existing backend apps and frontend workspace we
 
 ### A. Backend Migration Check & Test Suite
 - Command:
-  `python manage.py makemigrations --check --dry-run --settings=config.settings.test`
+  `python manage.py makemigrations --check --dry-run --no-color --settings=config.settings.test`
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final edit:
   - `No changes detected` (0 pending model migrations).
-  - **`34 passed, 34 warnings in 5.46s`** (`0 failed`, `0 skipped`) across all 9 test modules:
+  - **`35 passed, 35 warnings in 5.46s`** (`0 failed`, `0 skipped`) across all 9 test modules:
     - Existing suites (`test_implementation_fixes.py`, `test_phase1_auth_branches.py`, `test_phase2_3_inventory.py`, `test_phase4_reservations_orders.py`, `test_phase5_6_sales_delivery_rewards.py`, `test_phase7_8_settlements_security_telegram.py`, `test_qa_security_and_workflows.py`, `test_telegram_mini_app.py`): **30 passed**.
-    - New integration suite (`backend/tests/test_production_enhancements.py`): **4 passed**, covering:
+    - New integration suite (`backend/tests/test_production_enhancements.py`): **5 passed**, covering:
       1. Monday–Sunday cutoff excluding `Monday 00:05 AM` local time sales, exact Telegram message formatting, deductions, weekly bonus rules, graceful empty weeks, historical price immutability, and reseller bank privacy (`test_weekly_commission_report_cutoff_exact_format_and_bonus_rules`).
       2. Telegram group & private delivery, `/start` & group-permission failure persistence (`502` + DB `FAILED`), duplicate submission lock (`409`), live reconciliation drift detection, controlled revision `v1 -> v2`, and `verify-group` / `delivery-status` endpoints (`test_weekly_report_telegram_submissions_failures_duplicates_revisions_and_reconciliation`).
       3. Multi-product In-Shop Assisted checkout, reseller attribution & notifications, Direct Shop Sale (`reseller=None`, `0` commission/points), owner-only audited attribution reassignment with balanced `PointTransaction` adjustments, and atomic oversell/reservation stock rollback (`test_in_shop_assisted_multi_product_direct_shop_and_attribution_correction`).
       4. Category-scoped required/optional packaging options, frozen snapshots after option deletion, and optional tracked packaging SKU stock deduction + `StockMovement` (`test_packaging_options_required_optional_snapshots_and_tracked_inventory`).
+      5. Dynamic packaging box sizes (`Small Watch Box` 300 ETB / `Large Watch Box` 450 ETB) + custom numeric Gift Wrap + extra packaging fee calculation in `owner_due`, Total Sale, Weekly Commission Report totals, and `@Aben14i` (`owner-username`) direct Telegram redirect & submission persistence (`test_dynamic_packaging_prices_and_owner_username_redirect`).
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0` (0 errors).
-  - `eslint .`: exited `0` (`0 errors, 9 warnings` — pre-existing `react-refresh/only-export-components` hook/helper warnings).
-  - `vite build`: succeeded in `4.20s` (`dist/assets/index-wh-PoCIn.js 498.67 kB`, `dist/assets/index-jjiJ2J67.css 41.64 kB`).
+  - `eslint .`: exited `0` (`0 errors, 6 warnings` — pre-existing `react-refresh/only-export-components` hook/helper warnings).
+  - `vite build`: succeeded in `4.01s` (`dist/assets/index-CAB4fdoi.js 509.21 kB`, `dist/assets/index-CqbuyaxL.css 41.72 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
 - Viewports & Modes Verified: Desktop (`1280x820`) and Telegram Mini App Mobile Dark Mode (`390x740` and `360x740`)
 - Observed Result (`status: "ALL_PASSED"`, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
-  - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays seeded templates cleanly without horizontal overflow).
-  - `inShopAssistedCheckout`: `PASSED` (owner **In-Shop Sales** compares products side-by-side, selects referring reseller, picks `With original box` + `Gift wrapped`, records sale atomically with attribution confirmation, verified at `1280px` and `360px`).
-  - `ownerSettingsTelegram`: `PASSED` (**Settings → Telegram Weekly Commission Delivery** & weekly bonus configuration verified at `1280px`).
+  - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays Small/Large Watch Box and Perfume/Glasses/Gift templates without horizontal overflow).
+  - `dynamicPackagingPriceTotal`: `PASSED` (selecting `Large Watch Box` `+450 ETB` + `Gift wrapped` custom numeric `200 ETB` immediately updates Total Sale to `6,275 ETB` with `+650 ETB` packaging total).
+  - `inShopAssistedCheckout`: `PASSED` (owner **In-Shop Sales** compares products side-by-side, selects referring reseller, picks `Large Watch Box` + `Gift wrapped`, records sale atomically with attribution confirmation, verified at `1280px` and `360px`).
+  - `ownerSettingsTelegram`: `PASSED` (**Settings → Telegram Weekly Commission Delivery** shows Owner Telegram Username `Aben14i`, group config, and weekly bonus settings at `1280px`).
   - `ownerReconciliationTab`: `PASSED` (**Weekly Settlements → Commission reports** tab renders without overflow).
   - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge cleanly).
   - `resellerBankSave`: `PASSED` (Telegram Dark Mode `390px` **Profile** saves bank details via `PATCH /api/v1/auth/me/`).
-  - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** loads deduplicated preview with exact message format and saved bank account details).
+  - `ownerUsernameRedirect`: `PASSED` (clicking **Send to Owner (@Aben14i)** invokes `openTelegramLink("https://t.me/Aben14i?text=...")` and marks report `Submitted via @Aben14i`).
+  - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** loads preview with exact message format and saved bank account details).
   - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** renders category-matched `Perfume Packaging` options cleanly).
-  - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Sales** displays in-shop assisted sale, `Assisted by Kidus Haile`, commission, `+3 pts`, `With original box`, and `Gift wrapped`).
+  - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Sales** displays in-shop assisted sale, `Assisted by Kidus Haile`, `6,275 ETB`, `+3 pts`, `Large Watch Box`, and `Gift wrapped`).
 
-*Note:* Live delivery to real external Telegram Bot API servers was verified via mocked Telegram HTTP responses in pytest and Settings permission integration rather than dispatching live messages to a production Telegram chat during automated runs.
+*Note:* Live delivery to real external Telegram Bot API servers / Telegram client app was verified via mocked `Telegram.WebApp` / Telegram HTTP responses in pytest and Settings integration rather than dispatching live messages to a production Telegram chat during automated runs.
 
 ---
 

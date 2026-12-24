@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CalendarCheck, CheckCircle2, FileText, RefreshCw, Wallet } from 'lucide-react';
-import { useStore, settlementLineFor, resellerEarningsOf } from '@/lib/store';
+import { useStore, settlementLineFor, resellerEarningsOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, SectionCard, EmptyState, StatCard, StatGrid, Select, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge, SettlementBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
@@ -292,7 +292,7 @@ export default function SettlementsPage() {
                     <p className="text-xs text-ink-muted">{resellers.find((r) => r.id === s.resellerId)?.name ?? '—'} · Qty {s.quantity}</p>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="font-semibold text-sm text-ink">{formatETB(s.unitPrice * s.quantity)}</p>
+                    <p className="font-semibold text-sm text-ink">{formatETB(saleTotalOf(s))}</p>
                     <p className="text-xs text-ink-muted">Earns {formatETB(resellerEarningsOf(s))}</p>
                   </div>
                 </div>
@@ -320,7 +320,7 @@ export default function SettlementsPage() {
                       <td className="table-td">{resellers.find((r) => r.id === s.resellerId)?.name}</td>
                       <td className="table-td">{products.find((p) => p.id === s.productId)?.name ?? s.productId}</td>
                       <td className="table-td">{s.quantity}</td>
-                      <td className="table-td font-semibold">{formatETB(s.unitPrice * s.quantity)}</td>
+                      <td className="table-td font-semibold">{formatETB(saleTotalOf(s))}</td>
                       <td className="table-td">{formatETB(resellerEarningsOf(s))}</td>
                     </tr>
                   ))}

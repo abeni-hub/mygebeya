@@ -225,6 +225,7 @@ def get_telegram_delivery_status_for_org(organization) -> dict:
     org_settings = OrganizationSettings.objects.filter(organization=organization).first()
     group_id = ((org_settings.telegram_owner_group_id if org_settings else '') or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')).strip()
     group_title = (org_settings.telegram_owner_group_title if org_settings else '').strip()
+    owner_username = ((org_settings.telegram_owner_username if org_settings else '') or 'Aben14i').strip().lstrip('@')
 
     owner_users = list(
         User.objects.filter(organization=organization, role=User.Role.OWNER, is_active=True)
@@ -255,6 +256,7 @@ def get_telegram_delivery_status_for_org(organization) -> dict:
     return {
         'bot_configured': bool(bot_token),
         'bot_username': bot_username,
+        'owner_username': owner_username,
         'group_configured': bool(group_id),
         'group_title': group_title,
         'owner_linked': owner_linked,

@@ -16,7 +16,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { useStore, resellerEarningsOf } from '@/lib/store';
+import { useStore, resellerEarningsOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, StatCard, StatGrid, SectionCard, LoadingCards } from '@/components/ui';
 import { Badge, ReservationBadge, DeliveryStatusBadge } from '@/components/Badges';
 import { cardThumbUrl } from '@/lib/product';
@@ -92,7 +92,7 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
         <StatCard label="Available products" value={available.length} sub="Ready to sell" icon={<PackageCheck size={16} />} tone="good" />
         <StatCard label="Sold-out products" value={soldOut.length} sub="Need restocking" icon={<PackageX size={16} />} tone="bad" />
         <StatCard label="Pending reservations" value={pendingReservations.length} sub="Awaiting approval" icon={<Clock size={16} />} tone="warn" />
-        <StatCard label="Today's sales" value={today.length} sub={formatETB(today.reduce((s, x) => s + x.unitPrice * x.quantity, 0))} icon={<Receipt size={16} />} />
+        <StatCard label="Today's sales" value={today.length} sub={formatETB(today.reduce((s, x) => s + saleTotalOf(x), 0))} icon={<Receipt size={16} />} />
         <StatCard label="Branches" value={branches.filter((b) => b.active).length} sub={`${arrivalsToday.length} arrivals today`} icon={<MapPin size={16} />} />
         <StatCard label="Pending transfers" value={pendingTransfers.length} sub="Between branches" icon={<Truck size={16} />} tone={pendingTransfers.length ? 'warn' : 'good'} />
         <StatCard label="Active resellers" value={activeResellers.length} sub={`of ${resellers.length} total`} icon={<Users size={16} />} />
@@ -229,7 +229,7 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
                     <p className="text-xs text-ink-muted">{reseller?.name} · {s.quantity} × {formatETB(s.unitPrice)} · {relativeTime(s.createdAt)}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-semibold text-ink">{formatETB(s.unitPrice * s.quantity)}</p>
+                    <p className="text-sm font-semibold text-ink">{formatETB(saleTotalOf(s))}</p>
                     <p className="text-xs text-ink-muted">earn {formatETB(resellerEarningsOf(s))}</p>
                   </div>
                 </li>

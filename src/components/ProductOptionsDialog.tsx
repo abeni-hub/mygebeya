@@ -9,6 +9,8 @@ import { cn } from '@/lib/format';
 
 interface EditableChoice {
   label: string;
+  price: number;
+  allowCustomPrice: boolean;
   trackedProductId: string;
   trackedQuantityPerUnit: number;
   active: boolean;
@@ -30,7 +32,9 @@ export function ProductOptionsDialog({ open, onClose }: { open: boolean; onClose
   const [categories, setCategories] = useState<string[]>([]);
   const [productIds, setProductIds] = useState<string[]>([]);
   const [active, setActive] = useState(true);
-  const [choices, setChoices] = useState<EditableChoice[]>([{ label: '', trackedProductId: '', trackedQuantityPerUnit: 1, active: true }]);
+  const [choices, setChoices] = useState<EditableChoice[]>([
+    { label: '', price: 0, allowCustomPrice: false, trackedProductId: '', trackedQuantityPerUnit: 1, active: true },
+  ]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -51,11 +55,13 @@ export function ProductOptionsDialog({ open, onClose }: { open: boolean; onClose
         grp.choices.length > 0
           ? grp.choices.map((c) => ({
               label: c.label,
+              price: c.price ?? 0,
+              allowCustomPrice: Boolean(c.allowCustomPrice),
               trackedProductId: c.trackedProductId ?? '',
               trackedQuantityPerUnit: c.trackedQuantityPerUnit || 1,
               active: c.active,
             }))
-          : [{ label: '', trackedProductId: '', trackedQuantityPerUnit: 1, active: true }],
+          : [{ label: '', price: 0, allowCustomPrice: false, trackedProductId: '', trackedQuantityPerUnit: 1, active: true }],
       );
     } else {
       setName('');
@@ -68,8 +74,9 @@ export function ProductOptionsDialog({ open, onClose }: { open: boolean; onClose
       setProductIds([]);
       setActive(true);
       setChoices([
-        { label: 'With original box', trackedProductId: '', trackedQuantityPerUnit: 1, active: true },
-        { label: 'Without original box', trackedProductId: '', trackedQuantityPerUnit: 1, active: true },
+        { label: 'Small Watch Box', price: 300, allowCustomPrice: true, trackedProductId: '', trackedQuantityPerUnit: 1, active: true },
+        { label: 'Large Watch Box', price: 450, allowCustomPrice: true, trackedProductId: '', trackedQuantityPerUnit: 1, active: true },
+        { label: 'Without original box', price: 0, allowCustomPrice: false, trackedProductId: '', trackedQuantityPerUnit: 1, active: true },
       ]);
     }
     setFormOpen(true);
@@ -108,6 +115,8 @@ export function ProductOptionsDialog({ open, onClose }: { open: boolean; onClose
         active,
         choices: validChoices.map((c) => ({
           label: c.label,
+          price: Math.max(0, Number(c.price) || 0),
+          allowCustomPrice: c.allowCustomPrice,
           trackedProductId: c.trackedProductId || null,
           trackedQuantityPerUnit: c.trackedQuantityPerUnit,
           active: c.active,
@@ -191,7 +200,9 @@ export function ProductOptionsDialog({ open, onClose }: { open: boolean; onClose
                     {grp.choices.map((c) => (
                       <span key={c.id} className="text-xs rounded-md border border-edge bg-surface px-2 py-0.5 text-ink-secondary">
                         {c.label}
-                        {c.trackedProductName ? ` (tracks ${c.trackedQuantityPerUnit}× ${c.trackedProductName})` : ''}
+                        {c.price > 0 ? ` (+${c.price} ETB)` : ''}
+                        {c.allowCustomPrice && c.price === 0 ? ' (custom ETB)' : ''}
+                        {c.trackedProductName ? ` · tracks ${c.trackedQuantityPerUnit}× ${c.trackedProductName}` : ''}
                       </span>
                     ))}
                   </div>
@@ -300,7 +311,12 @@ export function ProductOptionsDialog({ open, onClose }: { open: boolean; onClose
               <button
                 type="button"
                 className="btn-secondary btn-sm"
-                onClick={() => setChoices((prev) => [...prev, { label: '', trackedProductId: '', trackedQuantityPerUnit: 1, active: true }])}
+                onClick={() =>
+                  setChoices((prev) => [
+                    ...prev,
+                    { label: '', price: 0, allowCustomPrice: true, trackedProductId: '', trackedQuantityPerUnit: 1, active: true },
+                  ])
+                }
               >
                 <Plus size={13} /> Add choice
               </button>
@@ -312,7 +328,22 @@ export function ProductOptionsDialog({ open, onClose }: { open: boolean; onClose
                     className="input h-9 flex-1"
                     value={ch.label}
                     onChange={(e) => setChoices((prev) => prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))}
-                    placeholder={`Choice #${idx + 1} (e.g. With original box)`}
+                    placeholder={`Choice #${idx + 1} (e.g. Small Watch Box)`}
+                  />
+                  <input
+                    className="input h-9 w-24 text-right text-sm tabular-nums"
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={ch.price === 0 ? '' : ch.price}
+                    onChange={(e) =>
+                      setChoices((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, price: e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0) } : x)),
+                      )
+                    }
+                    placeholder="ETB"
+                    aria-label="Default add-on price in ETB"
+                    title="Default price added to total sale (ETB)"
                   />
                   {choices.length > 1 && (
                     <button
@@ -325,6 +356,17 @@ export function ProductOptionsDialog({ open, onClose }: { open: boolean; onClose
                     </button>
                   )}
                 </div>
+                <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="accent-primary w-3.5 h-3.5"
+                    checked={ch.allowCustomPrice}
+                    onChange={(e) =>
+                      setChoices((prev) => prev.map((x, i) => (i === idx ? { ...x, allowCustomPrice: e.target.checked } : x)))
+                    }
+                  />
+                  Show editable ETB price input during sale (for variable pricing like gift wrapping)
+                </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <select
                     className="input h-8 text-xs sm:col-span-2"

@@ -101,6 +101,7 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             expense_note=data.get('expense_note', ''),
             selected_options=data.get('selected_options', []),
             packaging_notes=data.get('packaging_notes', ''),
+            extra_packaging_fee=data.get('extra_packaging_fee', Decimal('0.00')),
             sales_channel=sales_channel,
             assisted_by=assisted_by,
         )
@@ -135,6 +136,7 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 'expense_note': item.get('expense_note', ''),
                 'selected_options': item.get('selected_options', []),
                 'packaging_notes': item.get('packaging_notes', ''),
+                'extra_packaging_fee': item.get('extra_packaging_fee', Decimal('0.00')),
             })
 
         order, created_sales = create_in_shop_checkout(

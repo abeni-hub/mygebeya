@@ -35,6 +35,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'points_per_unit',
             'selected_options',
             'packaging_notes',
+            'packaging_fee',
             'delivery_method',
             'delivery_fee_method',
             'delivery_fee',
@@ -85,6 +86,7 @@ class SaleCreateInputSerializer(serializers.Serializer):
     expense_note = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
     selected_options = serializers.JSONField(required=False, default=list)
     packaging_notes = serializers.CharField(required=False, allow_blank=True, default='')
+    extra_packaging_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
     reseller = serializers.UUIDField(required=False, allow_null=True)
     sales_channel = serializers.ChoiceField(choices=Sale.SalesChannel.values, required=False, default=Sale.SalesChannel.RESELLER_DIRECT)
 
@@ -97,6 +99,7 @@ class InShopSaleItemInputSerializer(serializers.Serializer):
     expense_note = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
     selected_options = serializers.JSONField(required=False, default=list)
     packaging_notes = serializers.CharField(required=False, allow_blank=True, default='')
+    extra_packaging_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
 
 
 class InShopCheckoutInputSerializer(serializers.Serializer):

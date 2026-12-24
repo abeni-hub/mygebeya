@@ -292,6 +292,8 @@ class ProductOptionGroup(TimeStampedUUIDModel):
 class ProductOptionChoice(TimeStampedUUIDModel):
     group = models.ForeignKey(ProductOptionGroup, on_delete=models.CASCADE, related_name='choices')
     label = models.CharField(max_length=120)
+    price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    allow_custom_price = models.BooleanField(default=False)
     display_order = models.PositiveIntegerField(default=0)
     active = models.BooleanField(default=True)
     tracked_product = models.ForeignKey(

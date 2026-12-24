@@ -258,12 +258,14 @@ def create_order(
         unit_price: Decimal = item['unit_price']
         if qty <= 0:
             raise DomainError('Item quantity must be positive.')
-        option_snaps, _ = validate_and_snapshot_options(
+        option_snaps, _, option_fee = validate_and_snapshot_options(
             organization=organization,
             product=product,
             raw_selections=item.get('selected_options'),
             sale_quantity=qty,
         )
+        extra_pkg = Decimal(str(item.get('extra_packaging_fee') or 0))
+        total_pkg_fee = (option_fee + max(Decimal('0.00'), extra_pkg)).quantize(Decimal('0.01'))
         OrderItem.objects.create(
             order=order,
             product=product,
@@ -275,6 +277,7 @@ def create_order(
             quantity=qty,
             selected_options=option_snaps,
             packaging_notes=item.get('packaging_notes', ''),
+            packaging_fee=total_pkg_fee,
         )
     if reservation is not None:
         reservation.status = Reservation.Status.CONVERTED

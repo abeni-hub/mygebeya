@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
@@ -119,6 +120,7 @@ class OrderItem(TimeStampedUUIDModel):
     quantity = models.PositiveIntegerField()
     selected_options = models.JSONField(default=list, blank=True)
     packaging_notes = models.TextField(blank=True, default='')
+    packaging_fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
 
     class Meta:
         constraints = [

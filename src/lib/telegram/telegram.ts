@@ -54,6 +54,8 @@ export interface TelegramWebApp {
   ready: () => void;
   expand: () => void;
   close: () => void;
+  openTelegramLink?: (url: string) => void;
+  openLink?: (url: string) => void;
   enableClosingConfirmation: () => void;
   disableClosingConfirmation: () => void;
   onEvent: (eventType: string, cb: () => void) => void;
@@ -115,6 +117,34 @@ export function applySafeAreaInsets(wa: TelegramWebApp | null): void {
     const val = (wa.safeAreaInset?.[side] ?? 0) + (wa.contentSafeAreaInset?.[side] ?? 0);
     root.style.setProperty(`--tg-safe-${side}`, `${val}px`);
   }
+}
+
+export function buildTelegramDirectUrl(username: string, message: string): string {
+  const cleanHandle = username.trim().replace(/^@+/, '');
+  return `https://t.me/${encodeURIComponent(cleanHandle)}?text=${encodeURIComponent(message)}`;
+}
+
+export function openTelegramChatWithMessage(
+  wa: TelegramWebApp | null,
+  username: string,
+  message: string,
+): string {
+  const url = buildTelegramDirectUrl(username, message);
+  const inMiniApp = Boolean(wa && wa.initData && wa.initData.length > 0);
+  try {
+    // Only invoke Telegram WebApp bridge inside an actual Mini App session; outside Telegram
+    // telegram-web-app.js falls back to navigating window.location and hijacks the SPA tab.
+    if (inMiniApp && wa?.openTelegramLink) {
+      wa.openTelegramLink(url);
+      return url;
+    }
+  } catch {
+    // Fallback to standard browser navigation outside or on older Telegram WebViews
+  }
+  if (typeof window !== 'undefined') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+  return url;
 }
 
 export function parseDeepLinkStartParam(startParam: string | undefined): { page?: string; entityId?: string } {

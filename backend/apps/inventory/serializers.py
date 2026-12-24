@@ -291,6 +291,8 @@ class ProductOptionChoiceSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'label',
+            'price',
+            'allow_custom_price',
             'display_order',
             'active',
             'tracked_product',
@@ -328,6 +330,8 @@ class ProductOptionGroupSerializer(serializers.ModelSerializer):
 class ProductOptionChoiceInputSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False, allow_null=True)
     label = serializers.CharField(max_length=120)
+    price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
+    allow_custom_price = serializers.BooleanField(required=False, default=False)
     display_order = serializers.IntegerField(min_value=0, default=0)
     active = serializers.BooleanField(default=True)
     tracked_product = serializers.UUIDField(required=False, allow_null=True)

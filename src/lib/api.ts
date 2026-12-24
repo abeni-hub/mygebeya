@@ -526,6 +526,7 @@ function adaptSelectedOption(opt: any): SelectedProductOption {
     groupName: String(opt?.group_name ?? ''),
     choiceId: String(opt?.choice_id ?? ''),
     choiceLabel: String(opt?.choice_label ?? ''),
+    ...(opt?.price !== undefined && opt?.price !== null ? { price: Number(opt.price) } : {}),
     ...(opt?.tracked_product_id ? { trackedProductId: String(opt.tracked_product_id) } : {}),
     ...(opt?.tracked_quantity_per_unit ? { trackedQuantityPerUnit: Number(opt.tracked_quantity_per_unit) } : {}),
   };
@@ -585,6 +586,7 @@ export function adaptOrder(o: any): Order {
       quantity: Number(it.quantity),
       selectedOptions: Array.isArray(it.selected_options) ? it.selected_options.map(adaptSelectedOption) : [],
       packagingNotes: it.packaging_notes || '',
+      packagingFee: Number(it.packaging_fee ?? 0),
     })),
     status: o.order_status === 'cancelled' ? 'cancelled' : 'confirmed',
     createdAt: o.created_at,
@@ -616,6 +618,7 @@ export function adaptSale(s: any): Sale {
     pointsPerUnit: Number(s.points_per_unit ?? 0),
     selectedOptions: Array.isArray(s.selected_options) ? s.selected_options.map(adaptSelectedOption) : [],
     packagingNotes: s.packaging_notes || '',
+    packagingFee: Number(s.packaging_fee ?? 0),
     additionalExpense: Number(s.additional_expense ?? 0),
     expenseNote: s.expense_note || '',
     resellerEarning: s.reseller_earning !== undefined ? Number(s.reseller_earning) : undefined,
@@ -820,6 +823,7 @@ export function adaptSettings(s: any): AppSettings {
     weeklyBonusPoints: Number(s.weekly_bonus_points ?? 0),
     weeklyBonusMinPoints: Number(s.weekly_bonus_min_points ?? 0),
     weeklySettlementDay: s.weekly_settlement_day || 'Monday',
+    telegramOwnerUsername: (s.telegram_owner_username || 'Aben14i').replace(/^@+/, ''),
     telegramOwnerGroupId: s.telegram_owner_group_id || '',
     telegramOwnerGroupTitle: s.telegram_owner_group_title || '',
     imageStorage: {
@@ -836,6 +840,7 @@ export function adaptTelegramDeliveryStatus(d: any): TelegramDeliveryStatus {
   return {
     botConfigured: Boolean(d?.bot_configured),
     botUsername: d?.bot_username || '',
+    ownerUsername: (d?.owner_username || 'Aben14i').replace(/^@+/, ''),
     groupConfigured: Boolean(d?.group_configured),
     groupTitle: d?.group_title || '',
     ownerLinked: Boolean(d?.owner_linked),
@@ -862,6 +867,8 @@ export function adaptProductOptionGroup(g: any): ProductOptionGroup {
     choices: Array.isArray(g.choices) ? g.choices.map((c: any) => ({
       id: c.id,
       label: c.label,
+      price: Number(c.price ?? 0),
+      allowCustomPrice: Boolean(c.allow_custom_price),
       displayOrder: Number(c.display_order ?? 0),
       active: Boolean(c.active),
       trackedProductId: c.tracked_product || null,

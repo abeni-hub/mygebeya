@@ -745,3 +745,103 @@ def test_packaging_options_required_optional_snapshots_and_tracked_inventory(
     assert len(stored_sale.selected_options) == 2
     assert stored_sale.reseller_id == reseller_one.id
     assert {o['choice_label'] for o in stored_sale.selected_options} == {'With original box', 'Gift wrapped'}
+
+
+@pytest.mark.django_db
+def test_dynamic_packaging_prices_and_owner_username_redirect(
+    api_client, org, owner_user, reseller_one, branches
+):
+    from apps.inventory.services import seed_packaging_option_templates
+
+    branch = branches['main']
+    seed_packaging_option_templates(organization=org)
+
+    watch_grp = ProductOptionGroup.objects.get(organization=org, name='Watch Packaging')
+    small_box = watch_grp.choices.get(label='Small Watch Box')
+    large_box = watch_grp.choices.get(label='Large Watch Box')
+    assert small_box.price == Decimal('300.00')
+    assert large_box.price == Decimal('450.00')
+
+    gift_grp = ProductOptionGroup.objects.get(organization=org, name='Gift Wrapping')
+    gift_yes = gift_grp.choices.get(label='Gift wrapped')
+    assert gift_yes.allow_custom_price is True
+
+    watch, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Chronograph Watch Dynamic',
+        category='Watches',
+        wholesale_price=Decimal('4500.00'),
+        points=3,
+        branch=branch,
+        initial_quantity=5,
+    )
+
+    api_client.force_authenticate(user=reseller_one)
+    # Reseller sells 1 watch @ 6000 + Large Box (default 450) + Gift Wrapped (custom 200) + Other packaging (50)
+    sale_res = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(watch.id),
+            'branch': str(branch.id),
+            'quantity': 1,
+            'unit_price': '6000.00',
+            'customer_name': 'Dynamic Package Buyer',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'selected_options': [
+                {'group_id': str(watch_grp.id), 'choice_id': str(large_box.id)},
+                {'group_id': str(gift_grp.id), 'choice_id': str(gift_yes.id), 'price': '200.00'},
+            ],
+            'extra_packaging_fee': '50.00',
+            'packaging_notes': 'Special box + ribbon',
+        },
+        format='json',
+    )
+    assert sale_res.status_code == 201
+    # Total packaging = 450 + 200 + 50 = 700.00 ETB
+    assert Decimal(sale_res.data['packaging_fee']) == Decimal('700.00')
+    assert Decimal(sale_res.data['owner_due']) == Decimal('5200.00')
+    assert Decimal(sale_res.data['reseller_earning']) == Decimal('1500.00')
+    assert Decimal(sale_res.data['selected_options'][0]['price']) == Decimal('450.00')
+    assert Decimal(sale_res.data['selected_options'][1]['price']) == Decimal('200.00')
+
+    # Pin sale inside an explicit Mon-Sun week and verify commission report & @Aben14i redirect submission
+    monday = date(2024, 1, 1)
+    sunday = date(2024, 1, 7)
+    Sale.objects.filter(id=sale_res.data['id']).update(
+        completed_at=timezone.make_aware(datetime(2024, 1, 3, 12, 0), timezone.get_current_timezone())
+    )
+
+    gen = api_client.post(
+        '/api/v1/weekly-commission-reports/generate/',
+        {'period_start': str(monday), 'period_end': str(sunday), 'refresh': True},
+        format='json',
+    )
+    assert gen.status_code == 200
+    assert Decimal(gen.data['gross_sales_total']) == Decimal('6700.00')
+    assert Decimal(gen.data['wholesale_cost_total']) == Decimal('5200.00')
+    assert Decimal(gen.data['total_commission']) == Decimal('1500.00')
+    assert 'Large Watch Box (+450 ETB)' in gen.data['items'][0]['packaging_summary']
+
+    deliv = api_client.get('/api/v1/integrations/telegram/delivery-status/')
+    assert deliv.status_code == 200
+    assert deliv.data['owner_username'] == 'Aben14i'
+
+    sub = api_client.post(
+        f"/api/v1/weekly-commission-reports/{gen.data['id']}/submit/",
+        {'destination': 'owner-username'},
+        format='json',
+    )
+    assert sub.status_code == 200
+    assert sub.data['status'] == 'sent'
+    assert sub.data['submission_destination'] == 'owner-username'
+    redir = sub.data['delivery_result']['owner_username']
+    assert redir['username'] == 'Aben14i'
+    assert redir['redirect_url'].startswith('https://t.me/Aben14i?text=')
+
+    # Owner can update target username via settings
+    api_client.force_authenticate(user=owner_user)
+    upd = api_client.patch('/api/v1/organizations/settings/', {'telegram_owner_username': '@NewOwner'}, format='json')
+    assert upd.status_code == 200
+    assert upd.data['telegram_owner_username'] == 'NewOwner'

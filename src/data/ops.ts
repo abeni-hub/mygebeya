@@ -15,6 +15,7 @@ export const SETTINGS: AppSettings = {
   weeklyBonusPoints: 0,
   weeklyBonusMinPoints: 0,
   weeklySettlementDay: 'Monday',
+  telegramOwnerUsername: 'Aben14i',
   telegramOwnerGroupId: '',
   telegramOwnerGroupTitle: '',
   imageStorage: {

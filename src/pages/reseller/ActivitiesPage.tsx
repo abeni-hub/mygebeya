@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Package, ShoppingCart } from 'lucide-react';
-import { useStore, resellerEarningsOf } from '@/lib/store';
+import { useStore, resellerEarningsOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, EmptyState } from '@/components/ui';
 import { OrderBadge, ReservationBadge, SaleStatusBadge, DeliveryStatusBadge, Badge } from '@/components/Badges';
 import { PackagingOptionsList } from '@/components/PackagingOptionsPicker';
@@ -110,10 +110,10 @@ export default function ActivitiesPage() {
                     {s.salesChannel === 'in-shop-assisted' && (
                       <Badge tone="blue">In-shop assisted sale</Badge>
                     )}
-                    <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} />
+                    <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
                   </div>
                   <div className="text-right space-y-1 shrink-0 ml-auto">
-                    <p className="text-sm font-bold text-ink">{formatETB(s.unitPrice * s.quantity)}</p>
+                    <p className="text-sm font-bold text-ink">{formatETB(saleTotalOf(s))}</p>
                     <p className="text-xs font-semibold text-accent">Commission: {formatETB(resellerEarningsOf(s))}</p>
                     <div className="flex flex-wrap gap-1 justify-end">
                       <SaleStatusBadge status={s.status} />

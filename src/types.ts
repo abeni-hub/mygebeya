@@ -94,6 +94,7 @@ export interface SelectedProductOption {
   groupName: string;
   choiceId: string;
   choiceLabel: string;
+  price?: number;
   trackedProductId?: string;
   trackedQuantityPerUnit?: number;
 }
@@ -101,6 +102,8 @@ export interface SelectedProductOption {
 export interface ProductOptionChoice {
   id: string;
   label: string;
+  price: number;
+  allowCustomPrice: boolean;
   displayOrder: number;
   active: boolean;
   trackedProductId: string | null;
@@ -169,6 +172,7 @@ export interface OrderItemDetail {
   quantity: number;
   selectedOptions: SelectedProductOption[];
   packagingNotes: string;
+  packagingFee: number;
 }
 
 export interface Order {
@@ -246,6 +250,7 @@ export interface Sale {
   pointsPerUnit?: number;
   selectedOptions?: SelectedProductOption[];
   packagingNotes?: string;
+  packagingFee?: number;
   additionalExpense?: number;
   expenseNote?: string;
   resellerEarning?: number;
@@ -389,6 +394,7 @@ export interface AppSettings {
   weeklyBonusPoints: number;
   weeklyBonusMinPoints: number;
   weeklySettlementDay: string;
+  telegramOwnerUsername: string;
   telegramOwnerGroupId: string;
   telegramOwnerGroupTitle: string;
   imageStorage: {
@@ -402,6 +408,7 @@ export interface AppSettings {
 export interface TelegramDeliveryStatus {
   botConfigured: boolean;
   botUsername: string;
+  ownerUsername: string;
   groupConfigured: boolean;
   groupTitle: string;
   ownerLinked: boolean;
@@ -420,7 +427,7 @@ export interface TelegramVerifyGroupResult {
 }
 
 export type CommissionReportStatus = 'draft' | 'ready' | 'sent' | 'failed';
-export type CommissionReportDestination = '' | 'owner-group' | 'owner-private' | 'both';
+export type CommissionReportDestination = '' | 'owner-username' | 'owner-group' | 'owner-private' | 'both';
 export type ReconciliationStatus = 'unreviewed' | 'matched' | 'discrepancy' | 'revised';
 
 export interface WeeklyCommissionReportItem {
@@ -498,8 +505,9 @@ export interface InShopCheckoutItemInput {
   unitPrice: number;
   additionalExpense?: number;
   expenseNote?: string;
-  selectedOptions?: { groupId: string; choiceId: string }[];
+  selectedOptions?: { groupId: string; choiceId: string; price?: number }[];
   packagingNotes?: string;
+  extraPackagingFee?: number;
 }
 
 export interface InShopCheckoutInput {

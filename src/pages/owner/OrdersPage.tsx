@@ -155,12 +155,18 @@ export default function OrdersPage() {
                     {o.assistedByName && <Badge tone="gray">Assisted: {o.assistedByName}</Badge>}
                   </div>
                   {items.map((it) => (
-                    <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} />
+                    <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} packagingFee={it.packagingFee} />
                   ))}
                   {o.customerReference && <p className="text-xs text-ink-muted italic">{o.customerReference}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
                     <span>{o.resellerId ? (reseller?.name ?? o.resellerName ?? 'Reseller') : 'Direct Shop'} · {o.quantity} unit(s)</span>
-                    <span className="font-bold text-sm text-ink">{formatETB(o.quantity * o.unitPrice)}</span>
+                    <span className="font-bold text-sm text-ink">
+                      {formatETB(
+                        items.length > 0
+                          ? items.reduce((s, it) => s + it.unitPrice * it.quantity + (it.packagingFee ?? 0), 0)
+                          : o.quantity * o.unitPrice,
+                      )}
+                    </span>
                   </div>
                   {(o.status === 'confirmed' || role === 'owner') && (
                     <div className="flex flex-wrap justify-end gap-2 pt-1">
@@ -210,7 +216,7 @@ export default function OrdersPage() {
                         <td className="table-td">
                           <p>{summaryName}</p>
                           {items.map((it) => (
-                            <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} />
+                            <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} packagingFee={it.packagingFee} />
                           ))}
                         </td>
                         <td className="table-td">
@@ -228,7 +234,13 @@ export default function OrdersPage() {
                           {o.customerReference && <p className="text-[11px] text-ink-muted italic">{o.customerReference}</p>}
                         </td>
                         <td className="table-td">{o.quantity} × {formatETB(o.unitPrice)}</td>
-                        <td className="table-td font-semibold">{formatETB(o.quantity * o.unitPrice)}</td>
+                        <td className="table-td font-semibold">
+                          {formatETB(
+                            items.length > 0
+                              ? items.reduce((s, it) => s + it.unitPrice * it.quantity + (it.packagingFee ?? 0), 0)
+                              : o.quantity * o.unitPrice,
+                          )}
+                        </td>
                         <td className="table-td"><OrderBadge status={o.status} /></td>
                         <td className="table-td text-right">
                           <div className="flex gap-1 justify-end">
