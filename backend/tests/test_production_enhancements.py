@@ -898,3 +898,66 @@ def test_dynamic_packaging_prices_and_owner_username_redirect(
     upd = api_client.patch('/api/v1/organizations/settings/', {'telegram_owner_username': '@NewOwner'}, format='json')
     assert upd.status_code == 200
     assert upd.data['telegram_owner_username'] == 'NewOwner'
+
+
+@pytest.mark.django_db
+def test_delivery_area_auto_fee_and_required_customer_phone(api_client, org, owner_user, reseller_one, branches):
+    from apps.delivery.models import DeliveryZone
+
+    branch = branches['main']
+    zone = DeliveryZone.objects.create(
+        organization=org,
+        name='Bole',
+        sub_city='Bole',
+        estimated_fee=Decimal('150.00'),
+    )
+    perfume, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Bleu Perfume',
+        category='Perfumes',
+        wholesale_price=Decimal('3000.00'),
+        points=2,
+        branch=branch,
+        initial_quantity=5,
+    )
+
+    api_client.force_authenticate(user=reseller_one)
+    # Delivery sale without customer_phone must be rejected
+    missing_phone = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(perfume.id),
+            'branch': str(branch.id),
+            'quantity': 1,
+            'unit_price': '4200.00',
+            'customer_name': 'Kebede Tadesse',
+            'customer_phone': '',
+            'delivery_method': 'delivery',
+            'delivery_zone': str(zone.id),
+        },
+        format='json',
+    )
+    assert missing_phone.status_code == 400
+
+    # Delivery sale omitting delivery_fee and delivery_fee_payer uses zone.estimated_fee automatically
+    ok_res = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(perfume.id),
+            'branch': str(branch.id),
+            'quantity': 1,
+            'unit_price': '4200.00',
+            'customer_name': 'Kebede Tadesse',
+            'customer_phone': '+251911223344',
+            'delivery_method': 'delivery',
+            'delivery_fee_method': 'separate',
+            'delivery_zone': str(zone.id),
+            'customer_address': 'Bole Michael near Edna Mall',
+        },
+        format='json',
+    )
+    assert ok_res.status_code == 201
+    assert Decimal(ok_res.data['delivery_fee']) == Decimal('150.00')
+    assert ok_res.data['delivery_fee_payer'] == 'customer'
+    assert Decimal(ok_res.data['reseller_earning']) == Decimal('1200.00')

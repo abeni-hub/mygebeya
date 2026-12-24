@@ -96,19 +96,38 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
   const [additionalExpense, setAdditionalExpense] = useState(0);
   const [expenseNote, setExpenseNote] = useState('');
   const [method, setMethod] = useState<'pickup' | 'delivery'>('pickup');
-  const [feeMethod, setFeeMethod] = useState<DeliveryFeeMethod>('included');
-  const [fee, setFee] = useState(0);
-  const [feePayer, setFeePayer] = useState<DeliveryFeePayer>('customer');
+  const [feeMethod, setFeeMethod] = useState<DeliveryFeeMethod>('separate');
   const [zoneId, setZoneId] = useState(zones[0]?.id ?? '');
+  const [fee, setFee] = useState<number>(() => zones[0]?.estimatedFee ?? 0);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const handleZoneChange = (nextZoneId: string) => {
+    setZoneId(nextZoneId);
+    const matched = zones.find((z) => z.id === nextZoneId);
+    if (matched) setFee(matched.estimatedFee);
+  };
+
+  const selectDeliveryMethod = (nextMethod: 'pickup' | 'delivery') => {
+    setMethod(nextMethod);
+    if (nextMethod === 'delivery') {
+      const activeZone = zones.find((z) => z.id === zoneId) ?? zones[0];
+      if (activeZone) {
+        if (!zoneId) setZoneId(activeZone.id);
+        setFee((prev) => (prev === 0 || !zoneId ? activeZone.estimatedFee : prev));
+      }
+    }
+  };
+
+  const derivedFeePayer: DeliveryFeePayer = method === 'pickup' ? 'customer' : feeMethod === 'included' ? 'reseller' : 'customer';
   const packagingTotal = computePackagingTotal(product, productOptionGroups, packaging);
   const total = unitPrice * quantity;
-  const feeOnReseller = method === 'delivery' && feePayer === 'reseller' ? fee : 0;
+  const deliveryFeeApplied = method === 'delivery' ? fee : 0;
+  const customerDeliveryCharge = method === 'delivery' && feeMethod !== 'included' ? deliveryFeeApplied : 0;
+  const feeOnReseller = method === 'delivery' && feeMethod === 'included' ? deliveryFeeApplied : 0;
   const earnings = total - product.wholesalePrice * quantity - feeOnReseller - additionalExpense - packagingTotal;
   const zone = zones.find((z) => z.id === zoneId);
 
@@ -124,6 +143,19 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
       const optErr = validatePackagingSelections(product, productOptionGroups, packaging);
       if (optErr) return setError(optErr);
     }
+    if (step === 1 && method === 'delivery') {
+      if (zones.length > 0 && !zoneId) {
+        return setError('Please select a delivery area.');
+      }
+    }
+    if (step === 2) {
+      if (!customerName.trim()) {
+        return setError('Customer name is required.');
+      }
+      if (!customerPhone.trim()) {
+        return setError('Customer phone number is required.');
+      }
+    }
     setStep((s) => Math.min(STEPS.length - 1, s + 1));
   };
 
@@ -131,6 +163,8 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
     setError('');
     const optErr = validatePackagingSelections(product, productOptionGroups, packaging);
     if (optErr) return setError(optErr);
+    if (!customerName.trim()) return setError('Customer name is required.');
+    if (!customerPhone.trim()) return setError('Customer phone number is required.');
     setSubmitting(true);
     try {
       await recordSale({
@@ -138,13 +172,13 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
         branchId: branchId || undefined,
         quantity,
         unitPrice,
-        customerName: customerName.trim() || 'Walk-in customer',
+        customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         deliveryMethod: method,
         deliveryFeeMethod: method === 'pickup' ? 'included' : feeMethod,
-        deliveryFee: method === 'pickup' ? 0 : fee,
-        deliveryFeePayer: method === 'pickup' ? 'reseller' : feePayer,
-        zoneId: method === 'delivery' ? zoneId : null,
+        deliveryFee: deliveryFeeApplied,
+        deliveryFeePayer: derivedFeePayer,
+        zoneId: method === 'delivery' ? zoneId || null : null,
         customerAddress: method === 'delivery' ? address.trim() : '',
         selectedOptions: serializePackagingSelections(product, productOptionGroups, packaging),
         packagingNotes: packaging.notes.trim(),
@@ -240,7 +274,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
           <div className="grid sm:grid-cols-2 gap-3">
             <button
               className={cn('card p-4 text-left transition', method === 'pickup' && 'border-accent ring-1 ring-accent')}
-              onClick={() => setMethod('pickup')}
+              onClick={() => selectDeliveryMethod('pickup')}
             >
               <Store size={20} className="text-accent" />
               <p className="font-semibold text-ink mt-2 text-sm">Customer pickup</p>
@@ -248,7 +282,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             </button>
             <button
               className={cn('card p-4 text-left transition', method === 'delivery' && 'border-accent ring-1 ring-accent')}
-              onClick={() => setMethod('delivery')}
+              onClick={() => selectDeliveryMethod('delivery')}
             >
               <Bike size={20} className="text-accent" />
               <p className="font-semibold text-ink mt-2 text-sm">Delivery</p>
@@ -258,41 +292,45 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
 
           {method === 'delivery' && (
             <>
-              <Field label="Delivery pricing method">
+              <Field label="Delivery area *">
                 <Select
-                  value={feeMethod}
-                  onChange={(v) => setFeeMethod(v as DeliveryFeeMethod)}
-                  options={[
-                    { value: 'included', label: 'Included in the product price' },
-                    { value: 'separate', label: 'Charged separately to the customer' },
-                    { value: 'custom', label: 'Custom arrangement' },
-                  ]}
+                  value={zoneId}
+                  onChange={handleZoneChange}
+                  options={zones.map((z) => ({ value: z.id, label: `${z.name} — ${formatETB(z.estimatedFee)}` }))}
                 />
               </Field>
               <div className="grid sm:grid-cols-2 gap-4">
-                <Field label="Delivery fee (ETB)" hint={zone ? `Estimated for ${zone.name}: ${formatETB(zone.estimatedFee)}` : undefined}>
-                  <input className="input" type="number" min={0} value={fee} onChange={(e) => setFee(Number(e.target.value))} />
+                <Field label="Delivery fee (ETB)" hint={zone ? `Auto-set from ${zone.name} (${formatETB(zone.estimatedFee)})` : undefined}>
+                  <input className="input" type="number" min={0} value={fee} onChange={(e) => setFee(Math.max(0, Number(e.target.value) || 0))} />
                 </Field>
-                <Field label="Who pays the delivery fee?">
+                <Field label="Delivery pricing method">
                   <Select
-                    value={feePayer}
-                    onChange={(v) => setFeePayer(v as DeliveryFeePayer)}
+                    value={feeMethod}
+                    onChange={(v) => setFeeMethod(v as DeliveryFeeMethod)}
                     options={[
-                      { value: 'customer', label: 'The customer' },
-                      { value: 'reseller', label: 'Me (the reseller)' },
-                      { value: 'owner', label: 'The shop' },
+                      { value: 'separate', label: 'Charged separately to customer' },
+                      { value: 'included', label: 'Included in the product price' },
+                      { value: 'custom', label: 'Custom arrangement' },
                     ]}
                   />
                 </Field>
               </div>
-              <Field label="Delivery area">
-                <Select value={zoneId} onChange={setZoneId} options={zones.map((z) => ({ value: z.id, label: `${z.name} — ${z.estimatedFee} ETB (estimated)` }))} />
-              </Field>
-              {feePayer === 'reseller' && fee > 0 && (
-                <p className="alert-warning">
-                  The {formatETB(fee)} fee will be deducted from your earnings on this sale.
-                </p>
-              )}
+              <div className="rounded-lg bg-accent-soft border border-accent-border p-3 text-sm space-y-1">
+                <div className="flex justify-between text-ink-secondary">
+                  <span>Delivery area fee{zone ? ` (${zone.name})` : ''}</span>
+                  <span className="font-semibold text-ink">{formatETB(fee)}</span>
+                </div>
+                {feeMethod === 'included' ? (
+                  <p className="text-xs text-warning">
+                    Included in product price: {formatETB(fee)} will be deducted from your earnings (net earnings: {formatETB(earnings)}).
+                  </p>
+                ) : (
+                  <div className="flex justify-between text-ink font-semibold pt-1 border-t border-accent-border">
+                    <span>Total to collect from customer</span>
+                    <span>{formatETB(total + fee)}</span>
+                  </div>
+                )}
+              </div>
             </>
           )}
         </div>
@@ -300,17 +338,21 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
 
       {step === 2 && (
         <div className="space-y-4">
-          <p className="text-sm text-ink-muted">For a quick product inquiry you can skip the details and continue.</p>
+          <p className="text-sm text-ink-muted">
+            {method === 'delivery'
+              ? 'Customer name and phone number are required to schedule delivery.'
+              : 'Enter customer name and phone number for this sale.'}
+          </p>
           <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Customer name (optional)">
-              <input className="input" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="e.g. Abebe Kebede" />
+            <Field label="Customer name *">
+              <input className="input" required value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="e.g. Abebe Kebede" />
             </Field>
-            <Field label="Customer phone (optional)">
-              <input className="input" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="+251 9.. ... ..." />
+            <Field label="Customer phone *">
+              <input className="input" required value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="+251 9.. ... ..." />
             </Field>
           </div>
           {method === 'delivery' && (
-            <Field label="Delivery address" hint="Include a landmark to help the driver.">
+            <Field label="Delivery address" hint="Include a street or landmark to help the driver.">
               <textarea className="input min-h-[80px] py-2" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Sub-city, street, building..." />
             </Field>
           )}
@@ -349,9 +391,11 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             ) : (
               <>
                 <Row label="Handover" value="Delivery" />
-                <Row label="Delivery fee" value={`${formatETB(fee)} (${feeMethod === 'included' ? 'in product price' : feeMethod === 'separate' ? 'charged to customer' : 'custom'})`} />
-                <Row label="Fee paid by" value={feePayer === 'customer' ? 'Customer' : feePayer === 'reseller' ? 'You' : 'The shop'} />
-                {zone && <Row label="Area" value={zone.name} />}
+                {zone && <Row label="Delivery area" value={`${zone.name} (${formatETB(zone.estimatedFee)})`} />}
+                <Row label="Delivery fee" value={`${formatETB(fee)} (${feeMethod === 'included' ? 'included in price — deducted from earnings' : feeMethod === 'separate' ? 'charged separately to customer' : 'custom'})`} />
+                {customerDeliveryCharge > 0 && (
+                  <Row label="Total to collect from customer" value={formatETB(total + customerDeliveryCharge)} strong />
+                )}
                 {address && <Row label="Address" value={address} />}
               </>
             )}

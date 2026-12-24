@@ -79,6 +79,10 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             else:
                 reseller = None
 
+        delivery_fee = data['delivery_fee']
+        if data['delivery_method'] == 'delivery' and zone is not None and 'delivery_fee' not in request.data:
+            delivery_fee = zone.estimated_fee
+
         sale = create_sale(
             organization=request.user.organization,
             reseller=reseller,
@@ -91,7 +95,7 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             customer_reference=data.get('customer_reference', ''),
             delivery_method=data['delivery_method'],
             delivery_fee_method=data['delivery_fee_method'],
-            delivery_fee=data['delivery_fee'],
+            delivery_fee=delivery_fee,
             delivery_fee_payer=data['delivery_fee_payer'],
             delivery_zone=zone,
             customer_address=data['customer_address'],
@@ -139,6 +143,10 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 'extra_packaging_fee': item.get('extra_packaging_fee', Decimal('0.00')),
             })
 
+        delivery_fee = data['delivery_fee']
+        if data['delivery_method'] == 'delivery' and zone is not None and 'delivery_fee' not in request.data:
+            delivery_fee = zone.estimated_fee
+
         order, created_sales = create_in_shop_checkout(
             organization=request.user.organization,
             assisted_by=request.user,
@@ -151,7 +159,7 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             customer_reference=data.get('customer_reference', ''),
             delivery_method=data['delivery_method'],
             delivery_fee_method=data['delivery_fee_method'],
-            delivery_fee=data['delivery_fee'],
+            delivery_fee=delivery_fee,
             delivery_fee_payer=data['delivery_fee_payer'],
             delivery_zone=zone,
             complete_immediately=data['complete_immediately'],

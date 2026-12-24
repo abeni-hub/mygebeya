@@ -78,7 +78,7 @@ class SaleCreateInputSerializer(serializers.Serializer):
     delivery_method = serializers.ChoiceField(choices=['pickup', 'delivery'], default='pickup')
     delivery_fee_method = serializers.ChoiceField(choices=['included', 'separate', 'custom'], default='separate')
     delivery_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), default=Decimal('0.00'))
-    delivery_fee_payer = serializers.ChoiceField(choices=['customer', 'reseller', 'owner'], default='customer')
+    delivery_fee_payer = serializers.ChoiceField(choices=['customer', 'reseller', 'owner'], required=False, default=None, allow_null=True)
     delivery_zone = serializers.UUIDField(required=False, allow_null=True)
     customer_address = serializers.CharField(required=False, allow_blank=True, default='')
     complete_immediately = serializers.BooleanField(required=False, default=False)
@@ -89,6 +89,16 @@ class SaleCreateInputSerializer(serializers.Serializer):
     extra_packaging_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
     reseller = serializers.UUIDField(required=False, allow_null=True)
     sales_channel = serializers.ChoiceField(choices=Sale.SalesChannel.values, required=False, default=Sale.SalesChannel.RESELLER_DIRECT)
+
+    def validate(self, attrs):
+        if attrs.get('delivery_method') == 'delivery':
+            if not (attrs.get('customer_name') or '').strip():
+                raise serializers.ValidationError({'customer_name': 'Customer name is required for delivery.'})
+            if not (attrs.get('customer_phone') or '').strip():
+                raise serializers.ValidationError({'customer_phone': 'Customer phone number is required for delivery.'})
+        if not attrs.get('delivery_fee_payer'):
+            attrs['delivery_fee_payer'] = 'reseller' if attrs.get('delivery_fee_method') == 'included' else 'customer'
+        return attrs
 
 
 class InShopSaleItemInputSerializer(serializers.Serializer):
@@ -116,10 +126,20 @@ class InShopCheckoutInputSerializer(serializers.Serializer):
     delivery_method = serializers.ChoiceField(choices=['pickup', 'delivery'], default='pickup')
     delivery_fee_method = serializers.ChoiceField(choices=['included', 'separate', 'custom'], default='separate')
     delivery_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), default=Decimal('0.00'))
-    delivery_fee_payer = serializers.ChoiceField(choices=['customer', 'reseller', 'owner'], default='customer')
+    delivery_fee_payer = serializers.ChoiceField(choices=['customer', 'reseller', 'owner'], required=False, default=None, allow_null=True)
     delivery_zone = serializers.UUIDField(required=False, allow_null=True)
     complete_immediately = serializers.BooleanField(required=False, default=True)
     items = InShopSaleItemInputSerializer(many=True, min_length=1)
+
+    def validate(self, attrs):
+        if attrs.get('delivery_method') == 'delivery':
+            if not (attrs.get('customer_name') or '').strip():
+                raise serializers.ValidationError({'customer_name': 'Customer name is required for delivery.'})
+            if not (attrs.get('customer_phone') or '').strip():
+                raise serializers.ValidationError({'customer_phone': 'Customer phone number is required for delivery.'})
+        if not attrs.get('delivery_fee_payer'):
+            attrs['delivery_fee_payer'] = 'reseller' if attrs.get('delivery_fee_method') == 'included' else 'customer'
+        return attrs
 
 
 class SaleDeliveryStatusInputSerializer(serializers.Serializer):

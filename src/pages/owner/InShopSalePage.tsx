@@ -76,14 +76,33 @@ export default function InShopSalePage() {
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerReference, setCustomerReference] = useState('');
   const [deliveryMethod, setDeliveryMethod] = useState<'pickup' | 'delivery'>('pickup');
-  const [deliveryFeeMethod, setDeliveryFeeMethod] = useState<DeliveryFeeMethod>('included');
-  const [deliveryFee, setDeliveryFee] = useState(0);
-  const [deliveryFeePayer, setDeliveryFeePayer] = useState<DeliveryFeePayer>('customer');
+  const [deliveryFeeMethod, setDeliveryFeeMethod] = useState<DeliveryFeeMethod>('separate');
   const [zoneId, setZoneId] = useState(() => zones[0]?.id ?? '');
+  const [deliveryFee, setDeliveryFee] = useState(() => zones[0]?.estimatedFee ?? 0);
   const [customerAddress, setCustomerAddress] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [lastReceipt, setLastReceipt] = useState<{ code: string; total: number; attributedTo: string } | null>(null);
+
+  const handleZoneChange = (nextZoneId: string) => {
+    setZoneId(nextZoneId);
+    const matched = zones.find((z) => z.id === nextZoneId);
+    if (matched) setDeliveryFee(matched.estimatedFee);
+  };
+
+  const handleDeliveryMethodChange = (nextMethod: 'pickup' | 'delivery') => {
+    setDeliveryMethod(nextMethod);
+    if (nextMethod === 'delivery') {
+      const z = zones.find((item) => item.id === zoneId) ?? zones[0];
+      if (z) {
+        if (!zoneId) setZoneId(z.id);
+        setDeliveryFee((prev) => (prev === 0 || !zoneId ? z.estimatedFee : prev));
+      }
+    }
+  };
+
+  const effectiveFeePayer: DeliveryFeePayer =
+    deliveryMethod === 'pickup' ? 'customer' : deliveryFeeMethod === 'included' ? 'reseller' : 'customer';
 
   const effectiveBranchId = branchId || activeBranches[0]?.id || '';
 
@@ -159,11 +178,13 @@ export default function InShopSalePage() {
     const packagingTotal = cart.reduce((s, l) => s + computePackagingTotal(l.product, productOptionGroups, l.packaging), 0);
     const wholesale = cart.reduce((s, l) => s + l.product.wholesalePrice * l.quantity, 0);
     const deductions = cart.reduce((s, l) => s + (l.additionalExpense || 0), 0);
-    const resellerFee = deliveryMethod === 'delivery' && deliveryFeePayer === 'reseller' ? deliveryFee : 0;
+    const feeValue = deliveryMethod === 'delivery' ? deliveryFee : 0;
+    const customerDeliveryCharge = deliveryMethod === 'delivery' && deliveryFeeMethod !== 'included' ? feeValue : 0;
+    const resellerFee = deliveryMethod === 'delivery' && deliveryFeeMethod === 'included' ? feeValue : 0;
     const commission = salesChannel === 'direct-shop' ? 0 : gross - wholesale - deductions - packagingTotal - resellerFee;
     const points = salesChannel === 'direct-shop' ? 0 : cart.reduce((s, l) => s + l.product.points * l.quantity, 0);
-    return { gross, packagingTotal, wholesale, deductions, commission, points };
-  }, [cart, productOptionGroups, deliveryMethod, deliveryFeePayer, deliveryFee, salesChannel]);
+    return { gross, packagingTotal, wholesale, deductions, feeValue, customerDeliveryCharge, commission, points };
+  }, [cart, productOptionGroups, deliveryMethod, deliveryFeeMethod, deliveryFee, salesChannel]);
 
   const selectedReseller = activeResellers.find((r) => r.id === resellerId) ?? null;
 
@@ -176,6 +197,9 @@ export default function InShopSalePage() {
     }
     if (cart.length === 0) return setError('Add at least one available product to the cart.');
     if (!customerName.trim()) return setError('Enter the customer name.');
+    if (deliveryMethod === 'delivery' && !customerPhone.trim()) {
+      return setError('Customer phone number is required for delivery.');
+    }
 
     for (const line of cart) {
       const avail = branchAvailableOf(line.product);
@@ -199,7 +223,7 @@ export default function InShopSalePage() {
         deliveryMethod,
         deliveryFeeMethod: deliveryMethod === 'pickup' ? 'included' : deliveryFeeMethod,
         deliveryFee: deliveryMethod === 'pickup' ? 0 : deliveryFee,
-        deliveryFeePayer: deliveryMethod === 'pickup' ? 'customer' : deliveryFeePayer,
+        deliveryFeePayer: effectiveFeePayer,
         zoneId: deliveryMethod === 'delivery' ? zoneId || null : null,
         completeImmediately: deliveryMethod === 'pickup',
         items: cart.map((line) => ({
@@ -568,7 +592,7 @@ export default function InShopSalePage() {
                     <Field label="Customer name *">
                       <input className="input" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Customer full name" />
                     </Field>
-                    <Field label="Customer phone">
+                    <Field label={deliveryMethod === 'delivery' ? 'Customer phone *' : 'Customer phone'}>
                       <input className="input" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="+251 9..." />
                     </Field>
                   </div>
@@ -586,7 +610,7 @@ export default function InShopSalePage() {
                     <select
                       className="input"
                       value={deliveryMethod}
-                      onChange={(e) => setDeliveryMethod(e.target.value as 'pickup' | 'delivery')}
+                      onChange={(e) => handleDeliveryMethodChange(e.target.value as 'pickup' | 'delivery')}
                     >
                       <option value="pickup">In-shop collection (Complete now)</option>
                       <option value="delivery">Schedule delivery</option>
@@ -595,29 +619,24 @@ export default function InShopSalePage() {
 
                   {deliveryMethod === 'delivery' && (
                     <div className="space-y-3 rounded-xl border border-edge bg-surface-muted p-3">
+                      <Field label="Delivery area *">
+                        <select className="input h-9 text-sm" value={zoneId} onChange={(e) => handleZoneChange(e.target.value)}>
+                          {zones.map((z) => (
+                            <option key={z.id} value={z.id}>
+                              {z.name} — {formatETB(z.estimatedFee)}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
                       <div className="grid grid-cols-2 gap-2">
                         <Field label="Delivery fee (ETB)">
                           <input className="input h-9 text-sm" type="number" min={0} value={deliveryFee} onChange={(e) => setDeliveryFee(Math.max(0, Number(e.target.value) || 0))} />
                         </Field>
-                        <Field label="Fee paid by">
-                          <select className="input h-9 text-sm" value={deliveryFeePayer} onChange={(e) => setDeliveryFeePayer(e.target.value as DeliveryFeePayer)}>
-                            <option value="customer">Customer</option>
-                            <option value="reseller">Reseller</option>
-                            <option value="owner">Shop</option>
-                          </select>
-                        </Field>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
                         <Field label="Fee arrangement">
                           <select className="input h-9 text-sm" value={deliveryFeeMethod} onChange={(e) => setDeliveryFeeMethod(e.target.value as DeliveryFeeMethod)}>
-                            <option value="included">Included</option>
-                            <option value="separate">Separate</option>
+                            <option value="separate">Charged separately</option>
+                            <option value="included">Included in price</option>
                             <option value="custom">Custom</option>
-                          </select>
-                        </Field>
-                        <Field label="Area">
-                          <select className="input h-9 text-sm" value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
-                            {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
                           </select>
                         </Field>
                       </div>
@@ -632,6 +651,18 @@ export default function InShopSalePage() {
                       <span className="text-ink-secondary font-medium">Total sale</span>
                       <span className="font-bold text-ink">{formatETB(cartTotals.gross)}</span>
                     </div>
+                    {cartTotals.feeValue > 0 && (
+                      <div className="flex justify-between text-xs text-ink-secondary">
+                        <span>Delivery fee ({deliveryFeeMethod === 'included' ? 'included in price' : 'charged to customer'})</span>
+                        <span>{deliveryFeeMethod === 'included' ? `−${formatETB(cartTotals.feeValue)}` : `+${formatETB(cartTotals.feeValue)}`}</span>
+                      </div>
+                    )}
+                    {cartTotals.customerDeliveryCharge > 0 && (
+                      <div className="flex justify-between text-xs font-semibold text-ink">
+                        <span>Total to collect from customer</span>
+                        <span>{formatETB(cartTotals.gross + cartTotals.customerDeliveryCharge)}</span>
+                      </div>
+                    )}
                     {cartTotals.packagingTotal > 0 && (
                       <div className="flex justify-between text-xs text-ink-secondary">
                         <span>Packaging &amp; box cost</span>
