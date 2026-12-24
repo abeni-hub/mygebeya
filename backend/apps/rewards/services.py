@@ -143,7 +143,7 @@ def redeem_reward(*, reseller, reward: Reward) -> RewardRedemption:
 
 @transaction.atomic
 def transition_reward_redemption(*, redemption: RewardRedemption, new_status: str, user) -> RewardRedemption:
-    redemption = RewardRedemption.objects.select_for_update().select_related('reward', 'reseller').get(id=redemption.id)
+    redemption = RewardRedemption.objects.select_for_update(of=('self',)).select_related('reward', 'reseller').get(id=redemption.id)
     allowed = {
         RewardRedemption.Status.PENDING: (RewardRedemption.Status.APPROVED, RewardRedemption.Status.REJECTED),
         RewardRedemption.Status.APPROVED: (RewardRedemption.Status.FULFILLED, RewardRedemption.Status.REJECTED),

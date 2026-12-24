@@ -743,7 +743,7 @@ def correct_sale_attribution(
 ) -> Sale:
     if sales_channel != Sale.SalesChannel.DIRECT_SHOP and new_reseller is None:
         raise DomainError('Select a referring reseller or set channel to Direct Shop Sale.')
-    sale = Sale.objects.select_for_update().select_related('product', 'reseller', 'order').get(id=sale.id)
+    sale = Sale.objects.select_for_update(of=('self',)).select_related('product', 'reseller', 'order').get(id=sale.id)
     updated = _apply_attribution_to_locked_sale(
         sale=sale,
         new_reseller=new_reseller,
@@ -776,7 +776,7 @@ def correct_order_attribution(
     target_reseller = None if sales_channel == Order.SalesChannel.DIRECT_SHOP else new_reseller
 
     locked_sales = list(
-        Sale.objects.select_for_update()
+        Sale.objects.select_for_update(of=('self',))
         .select_related('product', 'reseller')
         .filter(order=order)
         .exclude(status__in=[Sale.Status.CANCELLED, Sale.Status.RETURNED])

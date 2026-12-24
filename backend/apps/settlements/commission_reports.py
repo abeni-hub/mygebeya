@@ -17,6 +17,7 @@ from apps.integrations.telegram import (
 )
 from apps.notifications.models import Notification
 from apps.notifications.services import emit_notification
+from apps.organizations.models import OrganizationSettings
 from apps.sales.models import Sale
 from .models import WeeklyCommissionReport, WeeklyCommissionReportItem
 
@@ -197,7 +198,7 @@ def _compute_snapshot_payload(*, organization, reseller: User, period_start: dat
         period_start=period_start,
         period_end=period_end,
     )
-    org_settings = getattr(organization, 'settings', None)
+    org_settings = OrganizationSettings.objects.filter(organization=organization).first()
     cfg_bonus_points = int(org_settings.weekly_bonus_points) if org_settings else 0
     cfg_min_points = int(org_settings.weekly_bonus_min_points) if org_settings else 0
 
@@ -374,7 +375,7 @@ def get_or_generate_commission_report(
 @transaction.atomic
 def revise_commission_report(*, report: WeeklyCommissionReport, user: User, reason: str) -> WeeklyCommissionReport:
     """Create a controlled next revision while leaving submitted history untouched."""
-    report = WeeklyCommissionReport.objects.select_for_update().select_related('reseller', 'organization').get(id=report.id)
+    report = WeeklyCommissionReport.objects.select_for_update(of=('self',)).select_related('reseller', 'organization').get(id=report.id)
     if not report.is_latest:
         raise ConflictError('Only the latest revision of a report can be revised.')
     clean_reason = (reason or '').strip()
@@ -459,7 +460,7 @@ def reconcile_commission_report(
     reconciliation_status: str,
     notes: str = '',
 ) -> WeeklyCommissionReport:
-    report = WeeklyCommissionReport.objects.select_for_update().select_related('reseller', 'organization').get(id=report.id)
+    report = WeeklyCommissionReport.objects.select_for_update(of=('self',)).select_related('reseller', 'organization').get(id=report.id)
     report.reconciliation_status = reconciliation_status
     report.reconciliation_notes = notes.strip()
     report.reconciled_by = user
@@ -500,8 +501,8 @@ def submit_commission_report(
     # Phase 1: Atomically lock the report, check duplicate send, refresh unsent draft contents
     with transaction.atomic():
         locked = (
-            WeeklyCommissionReport.objects.select_for_update()
-            .select_related('organization', 'organization__settings', 'reseller')
+            WeeklyCommissionReport.objects.select_for_update(of=('self',))
+            .select_related('organization', 'reseller')
             .get(id=report.id)
         )
         if not locked.is_latest:
@@ -524,7 +525,7 @@ def submit_commission_report(
 
     # Phase 2: Execute external Telegram calls cleanly outside rollback transactions
     org = locked.organization
-    org_settings = getattr(org, 'settings', None)
+    org_settings = OrganizationSettings.objects.filter(organization=org).first()
     bot_username = getattr(django_settings, 'TELEGRAM_BOT_USERNAME', '') or ''
     header_tag = f'From: {locked.reseller.full_name} ({locked.week_key} · Rev {locked.revision_number})\n\n'
     text_to_send = header_tag + locked.rendered_message

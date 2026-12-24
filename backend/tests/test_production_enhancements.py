@@ -872,17 +872,26 @@ def test_dynamic_packaging_prices_and_owner_username_redirect(
     assert deliv.status_code == 200
     assert deliv.data['owner_username'] == 'Aben14i'
 
-    sub = api_client.post(
-        f"/api/v1/weekly-commission-reports/{gen.data['id']}/submit/",
-        {'destination': 'owner-username'},
-        format='json',
-    )
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as ctx:
+        sub = api_client.post(
+            f"/api/v1/weekly-commission-reports/{gen.data['id']}/submit/",
+            {'destination': 'owner-username'},
+            format='json',
+        )
     assert sub.status_code == 200
     assert sub.data['status'] == 'sent'
     assert sub.data['submission_destination'] == 'owner-username'
     redir = sub.data['delivery_result']['owner_username']
     assert redir['username'] == 'Aben14i'
     assert redir['redirect_url'].startswith('https://t.me/Aben14i?text=')
+    # PostgreSQL FOR UPDATE rejects LEFT OUTER JOIN on reverse OneToOne (organization__settings)
+    for q in ctx.captured_queries:
+        sql = q['sql']
+        if 'FROM "settlements_weeklycommissionreport"' in sql:
+            assert 'organizations_organizationsettings' not in sql
 
     # Owner can update target username via settings
     api_client.force_authenticate(user=owner_user)

@@ -209,7 +209,12 @@ export async function apiRequest<T = unknown>(
     try {
       data = JSON.parse(text);
     } catch {
-      data = { detail: text };
+      const isHtml = /^\s*</.test(text);
+      data = {
+        detail: isHtml
+          ? `Server error (${resp.status}). Please redeploy / run migrations or try again shortly.`
+          : text,
+      };
     }
   }
 
