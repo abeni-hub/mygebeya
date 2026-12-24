@@ -60,17 +60,17 @@ Before implementing changes, the existing backend apps and frontend workspace we
 3. **Owner-Only Audited Attribution Correction (`correct_sale_attribution` / `correct_order_attribution`):**
    - Restricted to `IsOwner` with mandatory `reason` logging to `AuditLog`, financial recalculation, and balanced `PointTransaction(kind='adjustment')` entries (respecting existing `uniq_point_tx_per_sale_kind` constraints).
 
-### C. Product Packaging, Box Sizes & Dynamic Gift-Wrapping Pricing
+### C. Product Packaging, Box Sizes & Mandatory Watch Selection
 
 1. **Configurable Option Groups, Box Sizes & Default/Variable ETB Pricing (`ProductOptionGroup`, `ProductOptionChoice`):**
    - Owners manage reusable option groups in **Products → Packaging options** (`src/components/ProductOptionsDialog.tsx`) with `single` or `multiple` selection, `is_required`, `active`, `allow_custom_note`, targeting `apply_to_all`, selected `categories` (`Watches`, `Perfumes`, `Glasses`, `Accessories`, `Other`), or specific products.
    - Each `ProductOptionChoice` supports a default `price` (ETB) and `allow_custom_price` flag so choices carry preset prices or expose an editable numeric ETB input during sale entry:
-     - **Watch Packaging defaults (`seed-defaults` & data migration):** `Small Watch Box` (`300 ETB`), `Large Watch Box` (`450 ETB`), `Without original box` (`0 ETB`), and `Box availability not confirmed` (`0 ETB`).
-     - **Variable Pricing & Other Packaging:** `Gift wrapped`, `Gift packaging`, `Additional gift bag`, and `Original case included` show a numeric ETB price input when selected, plus an **Other packaging (ETB)** numeric input for ad-hoc packaging fees.
+     - **Watch Packaging (`is_required=True` mandatory for Watches):** `Small Watch Box` (`300 ETB`), `Large Watch Box` (`450 ETB`), `Without original box` (`0 ETB`), and `Box availability not confirmed` (`0 ETB`). Sales of watch products cannot be submitted until one packaging choice (with box price or `0 ETB` no-box) is selected.
+     - **Variable Pricing & Other Packaging:** `Gift wrapped`, `Gift packaging`, `Additional gift bag`, and `Original case included` show a numeric ETB price input when selected, plus an **Other packaging (ETB)** numeric input for ad-hoc packaging costs.
    - Choices optionally link a `tracked_product` + `tracked_quantity_per_unit`; packaging stock is committed/deducted ONLY when a choice explicitly configures a tracked exact-mode inventory SKU.
-2. **Checkout Picker, Live Total Sale Calculation & Historical Snapshot Integrity:**
-   - `PackagingOptionsPicker` (`src/components/PackagingOptionsPicker.tsx`, helpers in `src/lib/packaging.ts`) renders applicable option groups in both **Owner In-Shop Sales** (`InShopSalePage`) and **Reseller Record Sale** (`RecordSale`), immediately increasing **Total Sale** (`unitPrice * quantity + packagingFee`) as box sizes, custom gift-wrap prices, or other packaging fees change.
-   - Backend validates selections (`validate_and_snapshot_options`), freezes `selected_options`, `packaging_notes`, and `packaging_fee` onto both `OrderItem` and `Sale`, adds `packaging_fee` into `owner_due` (keeping reseller profit margin exact at `(unit_price - wholesale_price) * quantity`), and includes `packaging_fee` in Weekly Commission Report totals and formatted line summaries.
+2. **Checkout Picker, Earnings Deduction & Historical Snapshot Integrity:**
+   - `PackagingOptionsPicker` (`src/components/PackagingOptionsPicker.tsx`, helpers in `src/lib/packaging.ts`) renders applicable option groups in both **Owner In-Shop Sales** (`InShopSalePage`) and **Reseller Record Sale** (`RecordSale`). **Total sale** stays `unitPrice * quantity` (the price collected from the customer), while packaging/box costs reduce **Estimated earnings** dynamically (`(unit_price - wholesale_price) * quantity - reseller_delivery - additional_expense - packaging_fee + promo_bonus`) and increase **Owner due** (`wholesale_price * quantity + packaging_fee - owner_reduction`) for reseller sales.
+   - Backend validates selections (`validate_and_snapshot_options`), freezes `selected_options`, `packaging_notes`, and `packaging_fee` onto both `OrderItem` and `Sale`, and Weekly Commission Reports include `packaging_fee` inside `deduction_total` so each sale line prints `selling - cost - deduction = commission` (e.g., `6600 - 4600 - 350 = 1650`).
    - Later edits or deletion of `ProductOptionGroup` records never alter historical sale snapshots or financial reports.
 
 ---
@@ -86,6 +86,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
 | `organizations` | `OrganizationSettings.telegram_owner_username` (default `'Aben14i'`) | `backend/apps/organizations/migrations/0003_organizationsettings_telegram_owner_username.py` |
 | `inventory` | `ProductOptionGroup`, `ProductOptionChoice` | `backend/apps/inventory/migrations/0003_productoptiongroup_productoptionchoice.py` |
 | `inventory` | `ProductOptionChoice.price`, `allow_custom_price` + safe migration adding Small/Large Watch Box (`300`/`450 ETB`) defaults | `backend/apps/inventory/migrations/0004_productoptionchoice_allow_custom_price_and_more.py` |
+| `inventory` | Enforce `is_required=True` on existing `Watch Packaging` groups | `backend/apps/inventory/migrations/0005_watch_packaging_required.py` |
 | `orders` | `Order.sales_channel`, nullable `Order.reseller`, `Order.assisted_by`, `Order.customer_reference`, `OrderItem.selected_options`, `OrderItem.packaging_notes` | `backend/apps/orders/migrations/0002_order_assisted_by_order_customer_reference_and_more.py` |
 | `orders` | `OrderItem.packaging_fee` | `backend/apps/orders/migrations/0003_orderitem_packaging_fee.py` |
 | `sales` | `Sale.order` converted to `ForeignKey`, nullable `Sale.reseller`, `sales_channel`, `assisted_by`, `customer_reference`, `additional_expense`, `expense_note`, `selected_options`, `packaging_notes` | `backend/apps/sales/migrations/0002_sale_additional_expense_sale_assisted_by_and_more.py` |
@@ -133,7 +134,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
 ## 5. Business Rules Preserved
 
 - **No Destructive Deletion of Financial History:** Sales, orders, stock movements, and submitted (`sent`) weekly commission reports remain immutable. Corrections create `AuditLog` entries, `PointTransaction(kind='adjustment')` ledger rows, or numbered report revisions (`revision_number + 1`).
-- **Existing Commission & Points Math Preserved:** `(unit_price - wholesale_price) * quantity - reseller_delivery_fee - additional_expense + reseller_promo_bonus`, and `points_per_unit * quantity` calculated at sale completion and preserved against subsequent product price/point edits.
+- **Existing Commission & Points Math Preserved:** `(unit_price - wholesale_price) * quantity - reseller_delivery_fee - additional_expense - packaging_fee + reseller_promo_bonus`, and `points_per_unit * quantity` calculated at sale completion and preserved against subsequent product price/point edits.
 - **Strict Reservation & Oversell Protection:** `BranchStock.available_quantity` (`physical - reserved - committed`) is locked atomically in deterministic `product_id` order before creating orders/sales; partial multi-item failures roll back cleanly.
 - **Settlement Null-Reseller Safety:** `generate_settlement()` filters `reseller__isnull=False` so Direct Shop Sales never enter reseller payout tables.
 
@@ -154,30 +155,31 @@ Before implementing changes, the existing backend apps and frontend workspace we
       2. Telegram group & private delivery, `/start` & group-permission failure persistence (`502` + DB `FAILED`), duplicate submission lock (`409`), live reconciliation drift detection, controlled revision `v1 -> v2`, and `verify-group` / `delivery-status` endpoints (`test_weekly_report_telegram_submissions_failures_duplicates_revisions_and_reconciliation`).
       3. Multi-product In-Shop Assisted checkout, reseller attribution & notifications, Direct Shop Sale (`reseller=None`, `0` commission/points), owner-only audited attribution reassignment with balanced `PointTransaction` adjustments, and atomic oversell/reservation stock rollback (`test_in_shop_assisted_multi_product_direct_shop_and_attribution_correction`).
       4. Category-scoped required/optional packaging options, frozen snapshots after option deletion, and optional tracked packaging SKU stock deduction + `StockMovement` (`test_packaging_options_required_optional_snapshots_and_tracked_inventory`).
-      5. Dynamic packaging box sizes (`Small Watch Box` 300 ETB / `Large Watch Box` 450 ETB) + custom numeric Gift Wrap + extra packaging fee calculation in `owner_due`, Total Sale, Weekly Commission Report totals, and `@Aben14i` (`owner-username`) direct Telegram redirect & submission persistence (`test_dynamic_packaging_prices_and_owner_username_redirect`).
+      5. Mandatory Watch Packaging (`is_required=True`, allowing `0 ETB` `"Without original box"` or priced box/gift wrap), dynamic deduction of box/wrap fees (`300`/`350`/`450` ETB) from reseller earnings (`6600 - 4600 - 350 = 1650`), Weekly Commission Report formatted breakdown, and `@Aben14i` direct Telegram redirect & submission persistence (`test_dynamic_packaging_prices_and_owner_username_redirect`).
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0` (0 errors).
   - `eslint .`: exited `0` (`0 errors, 6 warnings` — pre-existing `react-refresh/only-export-components` hook/helper warnings).
-  - `vite build`: succeeded in `4.01s` (`dist/assets/index-CAB4fdoi.js 509.21 kB`, `dist/assets/index-CqbuyaxL.css 41.72 kB`).
+  - `vite build`: succeeded in `4.15s` (`dist/assets/index-BJrDUqks.js 508.79 kB`, `dist/assets/index-CqbuyaxL.css 41.72 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
 - Viewports & Modes Verified: Desktop (`1280x820`) and Telegram Mini App Mobile Dark Mode (`390x740` and `360x740`)
 - Observed Result (`status: "ALL_PASSED"`, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
   - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays Small/Large Watch Box and Perfume/Glasses/Gift templates without horizontal overflow).
-  - `dynamicPackagingPriceTotal`: `PASSED` (selecting `Large Watch Box` `+450 ETB` + `Gift wrapped` custom numeric `200 ETB` immediately updates Total Sale to `6,275 ETB` with `+650 ETB` packaging total).
+  - `watchPackagingRequired`: `PASSED` (attempting to submit a watch sale without choosing a Watch Packaging option is rejected with `'Please select an option for "Watch Packaging".'`).
+  - `dynamicPackagingEarningsDeduction`: `PASSED` (selecting `Large Watch Box` `450 ETB` + `Gift wrapped` custom numeric `200 ETB` keeps Total Sale `5,625 ETB`, shows `−650 ETB` packaging cost, and reduces Reseller commission live from `1,125 ETB` to `475 ETB`).
   - `inShopAssistedCheckout`: `PASSED` (owner **In-Shop Sales** compares products side-by-side, selects referring reseller, picks `Large Watch Box` + `Gift wrapped`, records sale atomically with attribution confirmation, verified at `1280px` and `360px`).
   - `ownerSettingsTelegram`: `PASSED` (**Settings → Telegram Weekly Commission Delivery** shows Owner Telegram Username `Aben14i`, group config, and weekly bonus settings at `1280px`).
   - `ownerReconciliationTab`: `PASSED` (**Weekly Settlements → Commission reports** tab renders without overflow).
   - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge cleanly).
   - `resellerBankSave`: `PASSED` (Telegram Dark Mode `390px` **Profile** saves bank details via `PATCH /api/v1/auth/me/`).
   - `ownerUsernameRedirect`: `PASSED` (clicking **Send to Owner (@Aben14i)** invokes `openTelegramLink("https://t.me/Aben14i?text=...")` and marks report `Submitted via @Aben14i`).
-  - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** loads preview with exact message format and saved bank account details).
-  - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** renders category-matched `Perfume Packaging` options cleanly).
-  - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Sales** displays in-shop assisted sale, `Assisted by Kidus Haile`, `6,275 ETB`, `+3 pts`, `Large Watch Box`, and `Gift wrapped`).
+  - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** shows `5625 - 4500 - 650 = 475` in the preview alongside saved bank account details).
+  - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** enforces required Watch Packaging on watches and updates Estimated earnings dynamically from `1,350 ETB` to `1,050 ETB` when `Small Watch Box` (`300 ETB`) is chosen).
+  - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Sales** displays in-shop assisted sale, `Assisted by Kidus Haile`, `5,625 ETB`, commission `475 ETB`, `+3 pts`, `Large Watch Box`, and `Gift wrapped`).
 
 *Note:* Live delivery to real external Telegram Bot API servers / Telegram client app was verified via mocked `Telegram.WebApp` / Telegram HTTP responses in pytest and Settings integration rather than dispatching live messages to a production Telegram chat during automated runs.
 
