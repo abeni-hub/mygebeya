@@ -757,10 +757,13 @@ def test_dynamic_packaging_prices_and_owner_username_redirect(
     seed_packaging_option_templates(organization=org)
 
     watch_grp = ProductOptionGroup.objects.get(organization=org, name='Watch Packaging')
+    assert watch_grp.is_required is True
     small_box = watch_grp.choices.get(label='Small Watch Box')
     large_box = watch_grp.choices.get(label='Large Watch Box')
+    no_box = watch_grp.choices.get(label='Without original box')
     assert small_box.price == Decimal('300.00')
     assert large_box.price == Decimal('450.00')
+    assert no_box.price == Decimal('0.00')
 
     gift_grp = ProductOptionGroup.objects.get(organization=org, name='Gift Wrapping')
     gift_yes = gift_grp.choices.get(label='Gift wrapped')
@@ -771,42 +774,81 @@ def test_dynamic_packaging_prices_and_owner_username_redirect(
         user=owner_user,
         name='Chronograph Watch Dynamic',
         category='Watches',
-        wholesale_price=Decimal('4500.00'),
+        wholesale_price=Decimal('4600.00'),
         points=3,
         branch=branch,
         initial_quantity=5,
     )
 
     api_client.force_authenticate(user=reseller_one)
-    # Reseller sells 1 watch @ 6000 + Large Box (default 450) + Gift Wrapped (custom 200) + Other packaging (50)
+    # Omitting required Watch Packaging must fail validation
+    missing_watch_pkg = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(watch.id),
+            'branch': str(branch.id),
+            'quantity': 1,
+            'unit_price': '6600.00',
+            'customer_name': 'Missing Packaging Buyer',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'selected_options': [],
+        },
+        format='json',
+    )
+    assert missing_watch_pkg.status_code == 400
+    assert 'watch packaging' in missing_watch_pkg.data['detail'].lower()
+
+    # Selecting "Without original box" (0 ETB) gives full 2,000 ETB margin
+    no_box_sale = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(watch.id),
+            'branch': str(branch.id),
+            'quantity': 1,
+            'unit_price': '6600.00',
+            'customer_name': 'No Box Buyer',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'selected_options': [
+                {'group_id': str(watch_grp.id), 'choice_id': str(no_box.id)},
+            ],
+        },
+        format='json',
+    )
+    assert no_box_sale.status_code == 201
+    assert Decimal(no_box_sale.data['packaging_fee']) == Decimal('0.00')
+    assert Decimal(no_box_sale.data['reseller_earning']) == Decimal('2000.00')
+    assert Decimal(no_box_sale.data['owner_due']) == Decimal('4600.00')
+
+    # Reseller sells 1 watch @ 6600 + Small Watch Box (300) + Gift Wrapped (custom 50) -> 350 box/wrap deducted from 2000 earnings = 1650
     sale_res = api_client.post(
         '/api/v1/sales/',
         {
             'product': str(watch.id),
             'branch': str(branch.id),
             'quantity': 1,
-            'unit_price': '6000.00',
+            'unit_price': '6600.00',
             'customer_name': 'Dynamic Package Buyer',
             'delivery_method': 'pickup',
             'complete_immediately': True,
             'selected_options': [
-                {'group_id': str(watch_grp.id), 'choice_id': str(large_box.id)},
-                {'group_id': str(gift_grp.id), 'choice_id': str(gift_yes.id), 'price': '200.00'},
+                {'group_id': str(watch_grp.id), 'choice_id': str(small_box.id)},
+                {'group_id': str(gift_grp.id), 'choice_id': str(gift_yes.id), 'price': '50.00'},
             ],
-            'extra_packaging_fee': '50.00',
-            'packaging_notes': 'Special box + ribbon',
+            'packaging_notes': 'Small box + gift wrap',
         },
         format='json',
     )
     assert sale_res.status_code == 201
-    # Total packaging = 450 + 200 + 50 = 700.00 ETB
-    assert Decimal(sale_res.data['packaging_fee']) == Decimal('700.00')
-    assert Decimal(sale_res.data['owner_due']) == Decimal('5200.00')
-    assert Decimal(sale_res.data['reseller_earning']) == Decimal('1500.00')
-    assert Decimal(sale_res.data['selected_options'][0]['price']) == Decimal('450.00')
-    assert Decimal(sale_res.data['selected_options'][1]['price']) == Decimal('200.00')
+    # Total packaging deduction = 300 + 50 = 350.00 ETB; Total sale = 6600; Owner due = 4600 + 350 = 4950; Earnings = 1650
+    assert Decimal(sale_res.data['packaging_fee']) == Decimal('350.00')
+    assert Decimal(sale_res.data['owner_due']) == Decimal('4950.00')
+    assert Decimal(sale_res.data['reseller_earning']) == Decimal('1650.00')
+    assert Decimal(sale_res.data['selected_options'][0]['price']) == Decimal('300.00')
+    assert Decimal(sale_res.data['selected_options'][1]['price']) == Decimal('50.00')
 
-    # Pin sale inside an explicit Mon-Sun week and verify commission report & @Aben14i redirect submission
+    # Pin the 350-ETB packaging sale inside an explicit Mon-Sun week and verify commission report & @Aben14i redirect
     monday = date(2024, 1, 1)
     sunday = date(2024, 1, 7)
     Sale.objects.filter(id=sale_res.data['id']).update(
@@ -819,10 +861,12 @@ def test_dynamic_packaging_prices_and_owner_username_redirect(
         format='json',
     )
     assert gen.status_code == 200
-    assert Decimal(gen.data['gross_sales_total']) == Decimal('6700.00')
-    assert Decimal(gen.data['wholesale_cost_total']) == Decimal('5200.00')
-    assert Decimal(gen.data['total_commission']) == Decimal('1500.00')
-    assert 'Large Watch Box (+450 ETB)' in gen.data['items'][0]['packaging_summary']
+    assert Decimal(gen.data['gross_sales_total']) == Decimal('6600.00')
+    assert Decimal(gen.data['wholesale_cost_total']) == Decimal('4600.00')
+    assert Decimal(gen.data['deductions_total']) == Decimal('350.00')
+    assert Decimal(gen.data['total_commission']) == Decimal('1650.00')
+    assert '6600 - 4600 - 350 = 1650' in gen.data['rendered_message']
+    assert 'Small Watch Box (300 ETB)' in gen.data['items'][0]['packaging_summary']
 
     deliv = api_client.get('/api/v1/integrations/telegram/delivery-status/')
     assert deliv.status_code == 200

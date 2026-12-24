@@ -155,15 +155,14 @@ export default function InShopSalePage() {
   };
 
   const cartTotals = useMemo(() => {
-    const productSubtotal = cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
+    const gross = cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
     const packagingTotal = cart.reduce((s, l) => s + computePackagingTotal(l.product, productOptionGroups, l.packaging), 0);
-    const gross = productSubtotal + packagingTotal;
     const wholesale = cart.reduce((s, l) => s + l.product.wholesalePrice * l.quantity, 0);
     const deductions = cart.reduce((s, l) => s + (l.additionalExpense || 0), 0);
     const resellerFee = deliveryMethod === 'delivery' && deliveryFeePayer === 'reseller' ? deliveryFee : 0;
-    const commission = salesChannel === 'direct-shop' ? 0 : productSubtotal - wholesale - deductions - resellerFee;
+    const commission = salesChannel === 'direct-shop' ? 0 : gross - wholesale - deductions - packagingTotal - resellerFee;
     const points = salesChannel === 'direct-shop' ? 0 : cart.reduce((s, l) => s + l.product.points * l.quantity, 0);
-    return { productSubtotal, packagingTotal, gross, wholesale, deductions, commission, points };
+    return { gross, packagingTotal, wholesale, deductions, commission, points };
   }, [cart, productOptionGroups, deliveryMethod, deliveryFeePayer, deliveryFee, salesChannel]);
 
   const selectedReseller = activeResellers.find((r) => r.id === resellerId) ?? null;
@@ -471,10 +470,11 @@ export default function InShopSalePage() {
                 {cart.map((line) => {
                   const avail = branchAvailableOf(line.product);
                   const maxQty = line.product.stockMode === 'exact' ? Math.max(1, avail) : 99;
+                  const linePkgTotal = computePackagingTotal(line.product, productOptionGroups, line.packaging);
                   const lineProfit =
                     salesChannel === 'direct-shop'
                       ? 0
-                      : (line.unitPrice - line.product.wholesalePrice) * line.quantity - (line.additionalExpense || 0);
+                      : (line.unitPrice - line.product.wholesalePrice) * line.quantity - (line.additionalExpense || 0) - linePkgTotal;
                   return (
                     <div key={line.product.id} className="rounded-xl border border-edge bg-surface p-3 space-y-3">
                       <div className="flex items-start justify-between gap-2">
@@ -549,16 +549,10 @@ export default function InShopSalePage() {
                       />
 
                       <div className="flex flex-wrap justify-between gap-2 text-xs pt-1 border-t border-edge">
-                        {(() => {
-                          const pkgTotal = computePackagingTotal(line.product, productOptionGroups, line.packaging);
-                          const lineGross = line.unitPrice * line.quantity + pkgTotal;
-                          return (
-                            <span className="text-ink-muted">
-                              Line total: <strong className="text-ink">{formatETB(lineGross)}</strong>
-                              {pkgTotal > 0 ? ` (incl. +${formatETB(pkgTotal)} pkg)` : ''}
-                            </span>
-                          );
-                        })()}
+                        <span className="text-ink-muted">
+                          Line total: <strong className="text-ink">{formatETB(line.unitPrice * line.quantity)}</strong>
+                          {linePkgTotal > 0 ? ` (pkg −${formatETB(linePkgTotal)})` : ''}
+                        </span>
                         {salesChannel !== 'direct-shop' ? (
                           <span className="text-accent font-semibold">Commission: {formatETB(lineProfit)}</span>
                         ) : (
@@ -634,22 +628,16 @@ export default function InShopSalePage() {
                   )}
 
                   <div className="rounded-xl bg-accent-soft border border-accent-border p-3.5 text-sm space-y-1">
-                    {cartTotals.packagingTotal > 0 && (
-                      <>
-                        <div className="flex justify-between text-xs text-ink-secondary">
-                          <span>Products subtotal</span>
-                          <span>{formatETB(cartTotals.productSubtotal)}</span>
-                        </div>
-                        <div className="flex justify-between text-xs text-ink-secondary">
-                          <span>Packaging &amp; gift wrap</span>
-                          <span>+{formatETB(cartTotals.packagingTotal)}</span>
-                        </div>
-                      </>
-                    )}
                     <div className="flex justify-between">
                       <span className="text-ink-secondary font-medium">Total sale</span>
                       <span className="font-bold text-ink">{formatETB(cartTotals.gross)}</span>
                     </div>
+                    {cartTotals.packagingTotal > 0 && (
+                      <div className="flex justify-between text-xs text-ink-secondary">
+                        <span>Packaging &amp; box cost</span>
+                        <span>−{formatETB(cartTotals.packagingTotal)}</span>
+                      </div>
+                    )}
                     {salesChannel === 'direct-shop' ? (
                       <div className="flex justify-between text-ink-secondary text-xs">
                         <span>Channel</span>

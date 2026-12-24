@@ -31,10 +31,11 @@ def calculate_reseller_earning(
     delivery_fee_payer: str = 'customer',
     reseller_bonus: Decimal = Decimal('0.00'),
     additional_expense: Decimal = Decimal('0.00'),
+    packaging_fee: Decimal = Decimal('0.00'),
 ) -> Decimal:
     margin = (unit_price - wholesale_price) * quantity
     fee_cost = delivery_fee if delivery_fee_payer == 'reseller' else Decimal('0.00')
-    return margin - fee_cost - additional_expense + reseller_bonus
+    return margin - fee_cost - additional_expense - packaging_fee + reseller_bonus
 
 
 def _tracked_packaging_requirements(selected_options: list[dict] | None, sale_quantity: int) -> dict[str, tuple[Product | None, int]]:
@@ -219,6 +220,7 @@ def create_sale(
             delivery_fee_payer=delivery_fee_payer,
             reseller_bonus=reseller_bonus,
             additional_expense=additional_expense,
+            packaging_fee=total_packaging_fee,
         )
         owner_due = max(Decimal('0.00'), (product.wholesale_price * quantity) + total_packaging_fee - owner_reduction)
         points_per_unit = product.points
@@ -227,7 +229,7 @@ def create_sale(
         owner_reduction = Decimal('0.00')
         promo_snaps = []
         earning = Decimal('0.00')
-        owner_due = max(Decimal('0.00'), (unit_price * quantity) + total_packaging_fee - additional_expense)
+        owner_due = max(Decimal('0.00'), (unit_price * quantity) - additional_expense)
         points_per_unit = 0
 
     delivery_rec = DeliveryRecord.objects.create(
@@ -506,6 +508,7 @@ def create_in_shop_checkout(
                 delivery_fee_payer=delivery_fee_payer,
                 reseller_bonus=reseller_bonus,
                 additional_expense=additional_expense,
+                packaging_fee=item_packaging_fee,
             )
             owner_due = max(Decimal('0.00'), (product.wholesale_price * qty) + item_packaging_fee - owner_reduction)
             points_per_unit = product.points
@@ -514,7 +517,7 @@ def create_in_shop_checkout(
             owner_reduction = Decimal('0.00')
             promo_snaps = []
             earning = Decimal('0.00')
-            owner_due = max(Decimal('0.00'), (unit_price * qty) + item_packaging_fee - additional_expense)
+            owner_due = max(Decimal('0.00'), (unit_price * qty) - additional_expense)
             points_per_unit = 0
 
         delivery_rec = DeliveryRecord.objects.create(
@@ -650,6 +653,7 @@ def _apply_attribution_to_locked_sale(
             delivery_fee_payer=sale.delivery_fee_payer,
             reseller_bonus=reseller_bonus,
             additional_expense=sale.additional_expense,
+            packaging_fee=sale.packaging_fee,
         )
         new_owner_due = max(Decimal('0.00'), (sale.wholesale_price * sale.quantity) + sale.packaging_fee - owner_reduction)
         new_points_per_unit = sale.product.points
@@ -657,7 +661,7 @@ def _apply_attribution_to_locked_sale(
         promo_discount = reseller_bonus + owner_reduction
     else:
         new_earning = Decimal('0.00')
-        new_owner_due = max(Decimal('0.00'), (sale.unit_price * sale.quantity) + sale.packaging_fee - sale.additional_expense)
+        new_owner_due = max(Decimal('0.00'), (sale.unit_price * sale.quantity) - sale.additional_expense)
         new_points_per_unit = 0
         new_points_earned = 0
         promo_snaps = []

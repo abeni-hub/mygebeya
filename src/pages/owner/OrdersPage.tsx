@@ -163,7 +163,7 @@ export default function OrdersPage() {
                     <span className="font-bold text-sm text-ink">
                       {formatETB(
                         items.length > 0
-                          ? items.reduce((s, it) => s + it.unitPrice * it.quantity + (it.packagingFee ?? 0), 0)
+                          ? items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
                           : o.quantity * o.unitPrice,
                       )}
                     </span>
@@ -237,7 +237,7 @@ export default function OrdersPage() {
                         <td className="table-td font-semibold">
                           {formatETB(
                             items.length > 0
-                              ? items.reduce((s, it) => s + it.unitPrice * it.quantity + (it.packagingFee ?? 0), 0)
+                              ? items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
                               : o.quantity * o.unitPrice,
                           )}
                         </td>

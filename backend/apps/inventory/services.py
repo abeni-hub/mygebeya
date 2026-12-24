@@ -588,9 +588,9 @@ def seed_packaging_option_templates(*, organization) -> list[ProductOptionGroup]
     templates = [
         {
             'name': 'Watch Packaging',
-            'description': 'Box size & preference for watch orders (Small box 300 ETB, Large box 450 ETB).',
+            'description': 'Box size & preference for watch orders (Small box 300 ETB, Large box 450 ETB). Required for watch sales.',
             'categories': [Product.Category.WATCHES],
-            'is_required': False,
+            'is_required': True,
             'selection_mode': ProductOptionGroup.SelectionMode.SINGLE,
             'display_order': 1,
             'choices': [

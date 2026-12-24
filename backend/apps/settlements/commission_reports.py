@@ -91,11 +91,11 @@ def _summarize_packaging(sale: Sale) -> str:
         if raw_p is not None and Decimal(str(raw_p)) > Decimal('0.00'):
             p = Decimal(str(raw_p)).quantize(Decimal('0.01'))
             option_sum += p
-            lbl += f" (+{_fmt_num(p)} ETB)"
+            lbl += f" ({_fmt_num(p)} ETB)"
         parts.append(lbl)
     total_pkg = Decimal(sale.packaging_fee or 0).quantize(Decimal('0.01'))
     if total_pkg > option_sum:
-        parts.append(f"Other packaging (+{_fmt_num(total_pkg - option_sum)} ETB)")
+        parts.append(f"Other packaging ({_fmt_num(total_pkg - option_sum)} ETB)")
     if sale.packaging_notes:
         parts.append(sale.packaging_notes)
     return ' | '.join(parts)[:255]
@@ -218,10 +218,10 @@ def _compute_snapshot_payload(*, organization, reseller: User, period_start: dat
         completed_ts = sale.completed_at or sale.created_at
         local_dt = timezone.localtime(completed_ts)
         pkg_fee = Decimal(sale.packaging_fee or 0).quantize(Decimal('0.01'))
-        selling_total = (sale.unit_price * sale.quantity + pkg_fee).quantize(Decimal('0.01'))
-        cost_total = (sale.wholesale_price * sale.quantity + pkg_fee).quantize(Decimal('0.01'))
+        selling_total = (sale.unit_price * sale.quantity).quantize(Decimal('0.01'))
+        cost_total = (sale.wholesale_price * sale.quantity).quantize(Decimal('0.01'))
         delivery_cost = sale.delivery_fee if sale.delivery_fee_payer == 'reseller' else Decimal('0.00')
-        deduction_total = (sale.additional_expense + delivery_cost).quantize(Decimal('0.01'))
+        deduction_total = (sale.additional_expense + delivery_cost + pkg_fee).quantize(Decimal('0.01'))
         promo_bonus = _reseller_promo_bonus(sale)
         commission_amount = Decimal(sale.reseller_earning).quantize(Decimal('0.01'))
         pts = int(sale.points_earned or 0)

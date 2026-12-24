@@ -291,11 +291,11 @@ export function resellerEarningsOf(sale: Sale): number {
   if (typeof sale.resellerEarning === 'number') return sale.resellerEarning;
   const margin = (sale.unitPrice - sale.wholesalePrice) * sale.quantity;
   const feeCost = sale.deliveryFeePayer === 'reseller' ? sale.deliveryFee : 0;
-  return margin - feeCost - (sale.additionalExpense ?? 0);
+  return margin - feeCost - (sale.additionalExpense ?? 0) - (sale.packagingFee ?? 0);
 }
 
-export function saleTotalOf(sale: Pick<Sale, 'unitPrice' | 'quantity' | 'packagingFee'>): number {
-  return sale.unitPrice * sale.quantity + (sale.packagingFee ?? 0);
+export function saleTotalOf(sale: Pick<Sale, 'unitPrice' | 'quantity'>): number {
+  return sale.unitPrice * sale.quantity;
 }
 
 export function ownerDueOf(sale: Sale): number {

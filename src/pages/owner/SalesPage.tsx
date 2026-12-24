@@ -310,7 +310,7 @@ export default function SalesPage() {
               <Info label="Phone" value={detail.customerPhone} />
               <Info label="Selling price" value={formatETB(detail.unitPrice)} />
               <Info label="Wholesale price" value={formatETB(detail.wholesalePrice)} />
-              {(detail.packagingFee ?? 0) > 0 && <Info label="Packaging / box fee" value={`+${formatETB(detail.packagingFee ?? 0)}`} />}
+              {(detail.packagingFee ?? 0) > 0 && <Info label="Packaging / box deduction" value={`−${formatETB(detail.packagingFee ?? 0)}`} />}
               {(detail.additionalExpense ?? 0) > 0 && (
                 <Info label="Additional deduction" value={`${formatETB(detail.additionalExpense ?? 0)}${detail.expenseNote ? ` (${detail.expenseNote})` : ''}`} />
               )}

@@ -107,10 +107,9 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
   const [submitting, setSubmitting] = useState(false);
 
   const packagingTotal = computePackagingTotal(product, productOptionGroups, packaging);
-  const productSubtotal = unitPrice * quantity;
-  const total = productSubtotal + packagingTotal;
+  const total = unitPrice * quantity;
   const feeOnReseller = method === 'delivery' && feePayer === 'reseller' ? fee : 0;
-  const earnings = (unitPrice - product.wholesalePrice) * quantity - feeOnReseller - additionalExpense;
+  const earnings = total - product.wholesalePrice * quantity - feeOnReseller - additionalExpense - packagingTotal;
   const zone = zones.find((z) => z.id === zoneId);
 
   const branchAvailable = product.branchStock.find((b) => b.branchId === branchId)?.quantity;
@@ -225,12 +224,11 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             )}
           </div>
           <div className="rounded-lg bg-accent-soft border border-accent-border p-3.5 text-sm space-y-1">
-            <div className="flex justify-between text-ink-secondary"><span>Product subtotal</span><span>{formatETB(productSubtotal)}</span></div>
-            {packagingTotal > 0 && (
-              <div className="flex justify-between text-ink-secondary"><span>Packaging &amp; gift wrap</span><span>+{formatETB(packagingTotal)}</span></div>
-            )}
             <div className="flex justify-between text-ink font-semibold"><span>Total sale</span><span>{formatETB(total)}</span></div>
             <div className="flex justify-between text-ink-secondary"><span>Your product cost</span><span>{formatETB(product.wholesalePrice * quantity)}</span></div>
+            {packagingTotal > 0 && (
+              <div className="flex justify-between text-ink-secondary"><span>Packaging &amp; box cost</span><span>−{formatETB(packagingTotal)}</span></div>
+            )}
             {additionalExpense > 0 && <div className="flex justify-between text-ink-secondary"><span>Deduction{expenseNote ? ` (${expenseNote})` : ''}</span><span>−{formatETB(additionalExpense)}</span></div>}
             <div className="flex justify-between mt-1 pt-1 border-t border-accent-border text-accent font-bold"><span>Estimated earnings</span><span>{formatETB(earnings)}</span></div>
           </div>
@@ -325,10 +323,10 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             <Row label="Product" value={`${productTitle(product)} ×${quantity}`} />
             <Row label="Product code" value={product.code} />
             <Row label="Customer price" value={`${formatETB(unitPrice)} / unit`} />
-            {packagingTotal > 0 && <Row label="Packaging & gift wrap" value={`+${formatETB(packagingTotal)}`} />}
             <Row label="Total sale" value={formatETB(total)} strong />
             <Row label="Your cost" value={formatETB(product.wholesalePrice * quantity)} />
-            {additionalExpense > 0 && <Row label="Deduction" value={`-${formatETB(additionalExpense)}${expenseNote ? ` (${expenseNote})` : ''}`} />}
+            {packagingTotal > 0 && <Row label="Packaging & box deduction" value={`−${formatETB(packagingTotal)}`} />}
+            {additionalExpense > 0 && <Row label="Deduction" value={`−${formatETB(additionalExpense)}${expenseNote ? ` (${expenseNote})` : ''}`} />}
             {Object.values(packaging.choices).some((arr) => arr.length > 0) && (
               <Row
                 label="Packaging options"
@@ -338,7 +336,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
                     const c = g?.choices.find((x) => x.id === sel.choiceId);
                     if (!g || !c) return '';
                     return sel.price && sel.price > 0
-                      ? `${g.name}: ${c.label} (+${formatETB(sel.price)})`
+                      ? `${g.name}: ${c.label} (${formatETB(sel.price)})`
                       : `${g.name}: ${c.label}`;
                   })
                   .filter(Boolean)

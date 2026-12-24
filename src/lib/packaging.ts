@@ -81,7 +81,7 @@ export function computePackagingTotal(
 
 export function formatPackagingSummary(selectedOptions?: SelectedProductOption[], notes?: string): string {
   const parts = (selectedOptions ?? []).map((o) =>
-    o.price && o.price > 0 ? `${o.groupName}: ${o.choiceLabel} (+${o.price} ETB)` : `${o.groupName}: ${o.choiceLabel}`,
+    o.price && o.price > 0 ? `${o.groupName}: ${o.choiceLabel} (${o.price} ETB)` : `${o.groupName}: ${o.choiceLabel}`,
   );
   if (notes && notes.trim()) parts.push(notes.trim());
   return parts.join(' · ');

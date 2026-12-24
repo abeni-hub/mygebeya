@@ -30,10 +30,10 @@ export function PackagingOptionsList({
           {items.map((opt) => (
             <Badge key={`${opt.groupId}-${opt.choiceId}`} tone="blue">
               {opt.groupName}: {opt.choiceLabel}
-              {opt.price && opt.price > 0 ? ` (+${formatETB(opt.price)})` : ''}
+              {opt.price && opt.price > 0 ? ` (−${formatETB(opt.price)})` : ''}
             </Badge>
           ))}
-          {extraOnly > 0 && <Badge tone="blue">Other packaging (+{formatETB(extraOnly)})</Badge>}
+          {extraOnly > 0 && <Badge tone="blue">Other packaging (−{formatETB(extraOnly)})</Badge>}
         </div>
       )}
       {hasNotes && <p className="text-xs text-ink-secondary italic break-words">Note: “{notes}”</p>}
@@ -98,7 +98,7 @@ export function PackagingOptionsPicker({
           Packaging &amp; gift options
         </span>
         {packagingTotal > 0 ? (
-          <span className="text-xs font-bold text-accent">+{formatETB(packagingTotal)}</span>
+          <span className="text-xs font-bold text-warning">−{formatETB(packagingTotal)} (deducted from earnings)</span>
         ) : applicable.length === 0 ? (
           <span className="text-xs text-ink-muted">Custom packaging</span>
         ) : null}
@@ -140,8 +140,8 @@ export function PackagingOptionsPicker({
                   >
                     <span>{ch.label}</span>
                     {ch.price > 0 && (
-                      <span className={cn('ml-1.5 text-[11px] font-semibold', selected ? 'text-primary-fg/90' : 'text-accent')}>
-                        +{formatETB(ch.price)}
+                      <span className={cn('ml-1.5 text-[11px] font-semibold', selected ? 'text-primary-fg/90' : 'text-ink-muted')}>
+                        {formatETB(ch.price)}
                       </span>
                     )}
                   </button>
