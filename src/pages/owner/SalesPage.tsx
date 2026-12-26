@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Pencil, Truck } from 'lucide-react';
-import { useStore, resellerEarningsOf, ownerDueOf, saleTotalOf } from '@/lib/store';
+import { useStore, resellerEarningsOf, ownerDueOf, ownerProfitOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge, DeliveryStatusBadge } from '@/components/Badges';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
@@ -64,10 +64,13 @@ export default function SalesPage() {
   const todaySales = sales.filter((s) => s.createdAt.slice(0, 10) === todayIso);
   const revenue = todaySales.reduce((s, x) => s + saleTotalOf(x), 0);
   const ownerDue = filtered.reduce((s, x) => s + ownerDueOf(x), 0);
+  const totalOwnerProfit = filtered
+    .filter((s) => s.deliveryStatus !== 'returned')
+    .reduce((s, x) => s + ownerProfitOf(x), 0);
   const failedDeliveries = sales.filter((s) => s.deliveryStatus === 'failed' || s.deliveryStatus === 'returned');
 
   const exportCsv = () => {
-    const header = 'Sale,Date,Channel,Product,Reseller,Assisted By,Customer,Qty,Unit price,Packaging,Total,Earnings\n';
+    const header = 'Sale,Date,Channel,Product,Reseller,Assisted By,Customer,Qty,Buying Price,Selling Price,Owner Profit,Unit Price,Packaging,Total,Reseller Earnings\n';
     const rows = filtered
       .map((s) => {
         const p = products.find((x) => x.id === s.productId)?.name ?? s.productName ?? '';
@@ -81,6 +84,9 @@ export default function SalesPage() {
           s.assistedByName ?? '',
           s.customerName,
           s.quantity,
+          s.buyingPrice ?? 0,
+          s.sellingPrice ?? s.wholesalePrice,
+          ownerProfitOf(s),
           s.unitPrice,
           s.packagingFee ?? 0,
           saleTotalOf(s),
@@ -125,9 +131,9 @@ export default function SalesPage() {
 
       <StatGrid>
         <StatCard label="Sales today" value={todaySales.length} sub={formatETB(revenue)} />
-        <StatCard label="Wholesale value" value={formatETB(ownerDue)} sub="Filtered sales" />
-        <StatCard label="In transit" value={sales.filter((s) => s.deliveryStatus === 'in-transit').length} sub="On the road" />
-        <StatCard label="Failed / returned" value={failedDeliveries.length} sub="Need follow-up" tone="bad" />
+        <StatCard label="Owner profit" value={formatETB(totalOwnerProfit)} sub="Selling − Buying (excl. reseller)" tone="good" />
+        <StatCard label="Wholesale due" value={formatETB(ownerDue)} sub="Filtered sales" />
+        <StatCard label="Failed / returned" value={failedDeliveries.length} sub={`${sales.filter((s) => s.deliveryStatus === 'in-transit').length} in transit`} tone="bad" />
       </StatGrid>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-4">
@@ -190,9 +196,10 @@ export default function SalesPage() {
                     </div>
                     <DeliveryStatusBadge status={s.deliveryStatus} />
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-sm text-ink">{formatETB(saleTotalOf(s))}</span>
-                    <span className="text-ink-muted">Earns {formatETB(resellerEarningsOf(s))}</span>
+                    <span className="text-accent font-semibold">Owner profit {formatETB(ownerProfitOf(s))}</span>
+                    <span className="text-ink-muted">Reseller {formatETB(resellerEarningsOf(s))}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <button className="btn-secondary btn-action" onClick={() => setDetail(s)}>Details</button>
@@ -218,7 +225,7 @@ export default function SalesPage() {
           {/* Desktop table */}
           <div className="hidden md:block">
             <ResponsiveTable>
-              <table className="w-full min-w-[860px]">
+              <table className="w-full min-w-[940px]">
                 <thead>
                   <tr>
                     <th className="table-th">Sale</th>
@@ -226,6 +233,7 @@ export default function SalesPage() {
                     <th className="table-th">Reseller</th>
                     <th className="table-th">Customer</th>
                     <th className="table-th">Total</th>
+                    <th className="table-th">Owner profit</th>
                     <th className="table-th">Reseller earns</th>
                     <th className="table-th">Delivery</th>
                     <th className="table-th text-right">Update</th>
@@ -256,6 +264,7 @@ export default function SalesPage() {
                         </td>
                         <td className="table-td">{s.customerName}</td>
                         <td className="table-td font-semibold">{formatETB(saleTotalOf(s))}</td>
+                        <td className="table-td font-semibold text-accent tabular-nums">{formatETB(ownerProfitOf(s))}</td>
                         <td className="table-td">{formatETB(resellerEarningsOf(s))}</td>
                         <td className="table-td"><DeliveryStatusBadge status={s.deliveryStatus} /></td>
                         <td className="table-td text-right">
@@ -308,8 +317,9 @@ export default function SalesPage() {
               {detail.assistedByName && <Info label="Assisted by" value={detail.assistedByName} />}
               <Info label="Customer" value={detail.customerName} />
               <Info label="Phone" value={detail.customerPhone} />
-              <Info label="Selling price" value={formatETB(detail.unitPrice)} />
-              <Info label="Wholesale price" value={formatETB(detail.wholesalePrice)} />
+              <Info label="Customer selling price" value={formatETB(detail.unitPrice)} />
+              <Info label="Owner buying price" value={formatETB(detail.buyingPrice ?? 0)} />
+              <Info label="Owner selling price" value={formatETB(detail.sellingPrice ?? detail.wholesalePrice)} />
               {(detail.packagingFee ?? 0) > 0 && <Info label="Packaging / box deduction" value={`−${formatETB(detail.packagingFee ?? 0)}`} />}
               {(detail.additionalExpense ?? 0) > 0 && (
                 <Info label="Additional deduction" value={`${formatETB(detail.additionalExpense ?? 0)}${detail.expenseNote ? ` (${detail.expenseNote})` : ''}`} />
@@ -331,10 +341,17 @@ export default function SalesPage() {
               </div>
             )}
             <PackagingOptionsList options={detail.selectedOptions} notes={detail.packagingNotes} packagingFee={detail.packagingFee} />
-            <div className="rounded-lg bg-accent-soft border border-accent-border p-3">
-              <p className="text-xs text-accent font-medium">Reseller earnings from this sale</p>
-              <p className="text-lg font-bold text-ink">{formatETB(resellerEarningsOf(detail))}</p>
-              <p className="text-xs text-ink-secondary">Owner receives {formatETB(ownerDueOf(detail))}.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-lg bg-accent-soft border border-accent-border p-3">
+                <p className="text-xs text-accent font-medium">Owner Profit (Selling − Buying)</p>
+                <p className="text-lg font-bold text-ink">{formatETB(ownerProfitOf(detail))}</p>
+                <p className="text-xs text-ink-secondary">Excludes any reseller share or payout.</p>
+              </div>
+              <div className="rounded-lg bg-surface-muted border border-edge p-3">
+                <p className="text-xs text-ink-muted font-medium">Reseller earnings</p>
+                <p className="text-lg font-bold text-ink">{formatETB(resellerEarningsOf(detail))}</p>
+                <p className="text-xs text-ink-secondary">Owner receives {formatETB(ownerDueOf(detail))}.</p>
+              </div>
             </div>
           </div>
         )}

@@ -73,6 +73,20 @@ Before implementing changes, the existing backend apps and frontend workspace we
    - Backend validates selections (`validate_and_snapshot_options`), freezes `selected_options`, `packaging_notes`, and `packaging_fee` onto both `OrderItem` and `Sale`, and Weekly Commission Reports include `packaging_fee` inside `deduction_total` so each sale line prints `selling - cost - deduction = commission` (e.g., `6600 - 4600 - 350 = 1650`).
    - Later edits or deletion of `ProductOptionGroup` records never alter historical sale snapshots or financial reports.
 
+### D. Phase 1: Upgrade Inventory, Pricing & Product History
+
+1. **Pricing & Strict Owner Profit (`Product` & `Sale`):**
+   - Added `buying_price` and `selling_price` fields on `Product` and historical snapshots `buying_price`, `selling_price`, `owner_profit` on `Sale`.
+   - `Product.selling_price` stays synchronized with legacy `wholesale_price` when only one is supplied (backfilled via `F('wholesale_price')` in migration `0006`), keeping all existing reseller commission, promotion, order, and settlement math intact.
+   - Owner Profit is calculated strictly as `(selling_price - buying_price)` per unit (`* quantity` on completed/active sales), excluding any reseller markup, share, packaging, or payout.
+   - Displayed in owner **Products**, **Inventory** (including total in-stock potential profit), **Sales**, **Overview**, and **Quick Register** forms/cards/tables/CSV exports, while hidden (`403` / redacted in serializers) from `reseller` users.
+2. **Stock-In Logs & Per-Unit Sales History (`StockMovement`, `SaleUnit`, `GET /api/v1/products/{id}/history/`):**
+   - Added the `SaleUnit` model tracking piece-level sales (`SL-XXXX-01`..`N`, sold timestamp, buyer name/phone, reseller/channel, branch, unit selling/buying price, per-unit Owner Profit, and unit status including partial returns).
+   - `ProductDetailDialog` (`Products → View & History` and `Inventory → History`) shows 6 KPI summary tiles (`Buying price`, `Selling price`, `Owner profit / unit`, `Total stock in`, `Units sold`, `Available stock`), an inline **Log stock-in** quick form, the **Stock-In History** table, and the **Unit Sales History** table.
+3. **Reseller-Specific Item Assignment & Exclusivity (`assigned_resellers`, `is_reseller_exclusive`):**
+   - Owners can assign one or more resellers to a product in either **Primary management** (tagged to selected, still visible to all resellers) or **Exclusive access** (`is_reseller_exclusive=True`, restricting viewing, reservation, In-Shop attribution, and direct selling strictly to assigned resellers across backend querysets/services and frontend catalogs).
+   - Added `Reseller scope` & `Reseller` filters across Owner **Products** and **Inventory**, plus an **Assigned to me** filter and badges in Reseller **Find Products** and **Record Sale**.
+
 ---
 
 ## 3. Database & API Changes
@@ -87,10 +101,12 @@ Before implementing changes, the existing backend apps and frontend workspace we
 | `inventory` | `ProductOptionGroup`, `ProductOptionChoice` | `backend/apps/inventory/migrations/0003_productoptiongroup_productoptionchoice.py` |
 | `inventory` | `ProductOptionChoice.price`, `allow_custom_price` + safe migration adding Small/Large Watch Box (`300`/`450 ETB`) defaults | `backend/apps/inventory/migrations/0004_productoptionchoice_allow_custom_price_and_more.py` |
 | `inventory` | Enforce `is_required=True` on existing `Watch Packaging` groups | `backend/apps/inventory/migrations/0005_watch_packaging_required.py` |
+| `inventory` | `Product.buying_price`, `selling_price`, `assigned_resellers`, `is_reseller_exclusive` + `selling_price` backfill | `backend/apps/inventory/migrations/0006_product_assigned_resellers_product_buying_price_and_more.py` |
 | `orders` | `Order.sales_channel`, nullable `Order.reseller`, `Order.assisted_by`, `Order.customer_reference`, `OrderItem.selected_options`, `OrderItem.packaging_notes` | `backend/apps/orders/migrations/0002_order_assisted_by_order_customer_reference_and_more.py` |
 | `orders` | `OrderItem.packaging_fee` | `backend/apps/orders/migrations/0003_orderitem_packaging_fee.py` |
 | `sales` | `Sale.order` converted to `ForeignKey`, nullable `Sale.reseller`, `sales_channel`, `assisted_by`, `customer_reference`, `additional_expense`, `expense_note`, `selected_options`, `packaging_notes` | `backend/apps/sales/migrations/0002_sale_additional_expense_sale_assisted_by_and_more.py` |
 | `sales` | `Sale.packaging_fee` | `backend/apps/sales/migrations/0003_sale_packaging_fee.py` |
+| `sales` | `Sale.buying_price`, `selling_price`, `owner_profit` + `SaleUnit` model & backfill | `backend/apps/sales/migrations/0004_sale_buying_price_sale_owner_profit_and_more.py` |
 | `settlements` | `WeeklyCommissionReport`, `WeeklyCommissionReportItem` with `uniq_commission_report_revision` & `uniq_latest_commission_report` | `backend/apps/settlements/migrations/0002_weeklycommissionreport_weeklycommissionreportitem_and_more.py` |
 | `settlements` | `WeeklyCommissionReport.Destination.OWNER_USERNAME` (`'owner-username'`) | `backend/apps/settlements/migrations/0003_alter_weeklycommissionreport_submission_destination.py` |
 
@@ -148,34 +164,38 @@ Before implementing changes, the existing backend apps and frontend workspace we
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final edit:
   - `No changes detected` (0 pending model migrations).
-  - **`36 passed, 36 warnings in 5.78s`** (`0 failed`, `0 skipped`) across all 9 test modules:
+  - **`37 passed, 37 warnings in 6.25s`** (`0 failed`, `0 skipped`) across all 9 test modules:
     - Existing suites (`test_implementation_fixes.py`, `test_phase1_auth_branches.py`, `test_phase2_3_inventory.py`, `test_phase4_reservations_orders.py`, `test_phase5_6_sales_delivery_rewards.py`, `test_phase7_8_settlements_security_telegram.py`, `test_qa_security_and_workflows.py`, `test_telegram_mini_app.py`): **30 passed**.
-    - New integration suite (`backend/tests/test_production_enhancements.py`): **6 passed**, covering:
+    - New integration suite (`backend/tests/test_production_enhancements.py`): **7 passed**, covering:
       1. Monday–Sunday cutoff excluding `Monday 00:05 AM` local time sales, exact Telegram message formatting, deductions, weekly bonus rules, graceful empty weeks, historical price immutability, and reseller bank privacy (`test_weekly_commission_report_cutoff_exact_format_and_bonus_rules`).
       2. Telegram group & private delivery, `/start` & group-permission failure persistence (`502` + DB `FAILED`), duplicate submission lock (`409`), live reconciliation drift detection, controlled revision `v1 -> v2`, and `verify-group` / `delivery-status` endpoints (`test_weekly_report_telegram_submissions_failures_duplicates_revisions_and_reconciliation`).
       3. Multi-product In-Shop Assisted checkout, reseller attribution & notifications, Direct Shop Sale (`reseller=None`, `0` commission/points), owner-only audited attribution reassignment with balanced `PointTransaction` adjustments, and atomic oversell/reservation stock rollback (`test_in_shop_assisted_multi_product_direct_shop_and_attribution_correction`).
       4. Category-scoped required/optional packaging options, frozen snapshots after option deletion, and optional tracked packaging SKU stock deduction + `StockMovement` (`test_packaging_options_required_optional_snapshots_and_tracked_inventory`).
       5. Mandatory Watch Packaging (`is_required=True`, allowing `0 ETB` `"Without original box"` or priced box/gift wrap), dynamic deduction of box/wrap fees (`300`/`350`/`450` ETB) from reseller earnings (`6600 - 4600 - 350 = 1650`), Weekly Commission Report formatted breakdown, and `@Aben14i` direct Telegram redirect & submission persistence (`test_dynamic_packaging_prices_and_owner_username_redirect`).
       6. Delivery area auto-detected fee (`zone.estimated_fee`), simplified payer derivation, and required customer name + phone number validation on delivery (`test_delivery_area_auto_fee_and_required_customer_phone`).
+      7. Phase 1 buying/selling pricing & strict Owner Profit (`selling_price - buying_price`), stock-in logs, `SaleUnit` piece-level sales history, reseller exclusivity & redaction, and `GET /api/v1/products/{id}/history/` access control (`test_phase1_pricing_owner_profit_stock_in_unit_sales_and_reseller_items`).
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final edit:
-  - `tsc --noEmit -p tsconfig.app.json`: exited `0` (0 errors).
-  - `eslint .`: exited `0` (`0 errors, 6 warnings` — pre-existing `react-refresh/only-export-components` hook/helper warnings).
-  - `vite build`: succeeded in `3.65s` (`dist/assets/index-Bg7x3_FT.js 510.64 kB`, `dist/assets/index-CqbuyaxL.css 41.72 kB`).
+  - `tsc --noEmit -p tsconfig.app.json`: exited `0`.
+  - `eslint .`: exited `0` (`0 errors, 6 warnings` — pre-existing `react-refresh/only-export-components` store hook/helper warnings).
+  - `vite build`: exited `0`.
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
 - Viewports & Modes Verified: Desktop (`1280x820`) and Telegram Mini App Mobile Dark Mode (`390x740` and `360x740`)
 - Observed Result (`status: "ALL_PASSED"`, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
   - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays Small/Large Watch Box and Perfume/Glasses/Gift templates without horizontal overflow).
+  - `productPricingAndResellerTag`: `PASSED` (editing **Fossil Grant Chronograph** displays live `Owner profit` `1,500 ETB` when setting `buying_price = 3,000 ETB` and tags `Primary: Selam Bekele`).
+  - `productStockInHistory`: `PASSED` (opening `View & History`, logging `+2 pcs` stock-in increments total stock-in from `8 pcs` to `10 pcs` with zero overflow at `1280px`).
   - `watchPackagingRequired`: `PASSED` (attempting to submit a watch sale without choosing a Watch Packaging option is rejected with `'Please select an option for "Watch Packaging".'`).
   - `dynamicPackagingEarningsDeduction`: `PASSED` (selecting `Large Watch Box` `450 ETB` + `Gift wrapped` custom numeric `200 ETB` keeps Total Sale `5,625 ETB`, shows `−650 ETB` packaging cost, and reduces Reseller commission live from `1,125 ETB` to `475 ETB`).
   - `inShopAssistedCheckout`: `PASSED` (owner **In-Shop Sales** compares products side-by-side, selects referring reseller, picks `Large Watch Box` + `Gift wrapped`, records sale atomically with attribution confirmation, verified at `1280px` and `360px`).
   - `ownerSettingsTelegram`: `PASSED` (**Settings → Telegram Weekly Commission Delivery** shows Owner Telegram Username `Aben14i`, group config, and weekly bonus settings at `1280px`).
   - `ownerReconciliationTab`: `PASSED` (**Weekly Settlements → Commission reports** tab renders without overflow).
-  - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge cleanly).
+  - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge, `OWNER PROFIT`, and `1,500 ETB` cleanly).
+  - `ownerInventoryProfitAndUnitHistory`: `PASSED` (**Inventory** shows `OWNER PROFIT` & `1,500 ETB`, and clicking `History` opens **Unit Sales History (1 piece)** with `Walkin Test Customer`, `Selam Bekele`, and `Realized Owner Profit: 1,500 ETB`, verified at `1280px` and `360px`).
   - `resellerBankSave`: `PASSED` (Telegram Dark Mode `390px` **Profile** saves bank details via `PATCH /api/v1/auth/me/`).
   - `ownerUsernameRedirect`: `PASSED` (clicking **Send to Owner (@Aben14i)** invokes `openTelegramLink("https://t.me/Aben14i?text=...")` and marks report `Submitted via @Aben14i`).
   - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** shows `5625 - 4500 - 650 = 475` in the preview alongside saved bank account details).

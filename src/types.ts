@@ -24,6 +24,12 @@ export interface BranchStock {
   quantity: number;
 }
 
+export interface AssignedResellerSummary {
+  id: string;
+  name: string;
+  phone?: string;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -35,13 +41,73 @@ export interface Product {
   description: string;
   category?: ProductCategory;
   photos: ProductPhoto[];
+  buyingPrice?: number; // ETB, owner cost per unit (private to owner/staff)
+  sellingPrice?: number; // ETB, owner selling price per unit
   wholesalePrice: number; // ETB, what the reseller pays the owner
+  ownerProfit?: number; // ETB, strictly (sellingPrice - buyingPrice) per unit
   points: number; // reward points earned per unit sold
   quantity: number | null; // total across branches; null when stock mode is availability-only
   branchStock: BranchStock[]; // per-branch balances
   stockMode: StockMode;
   status: AvailabilityStatus;
+  assignedResellerIds?: string[];
+  assignedResellerDetails?: AssignedResellerSummary[];
+  isResellerExclusive?: boolean;
+  assignedToMe?: boolean;
   createdAt: string; // ISO date
+}
+
+export interface ProductStockInLog {
+  id: string;
+  kind: string;
+  kindLabel: string;
+  quantity: number;
+  previousBalance: number;
+  newBalance: number;
+  branchId: string | null;
+  branchName: string;
+  unitPriceAtArrival: number | null;
+  recordedByName: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface ProductUnitSaleLog {
+  id: string;
+  saleId: string;
+  saleCode: string;
+  unitNumber: number;
+  pieceCode: string;
+  status: 'sold' | 'pending' | 'returned' | 'cancelled';
+  soldAt: string | null;
+  createdAt: string;
+  branchId: string | null;
+  branchName: string;
+  buyerName: string;
+  buyerPhone: string;
+  resellerId: string | null;
+  resellerName: string;
+  salesChannel: SalesChannel;
+  buyingPrice: number;
+  sellingPrice: number;
+  customerUnitPrice: number;
+  ownerProfit: number;
+}
+
+export interface ProductHistoryData {
+  summary: {
+    buyingPrice: number;
+    sellingPrice: number;
+    ownerProfitPerUnit: number;
+    totalStockIn: number;
+    totalUnitsSold: number;
+    totalPendingUnits: number;
+    totalReturnedUnits: number;
+    totalAvailable: number | null;
+    realizedOwnerProfit: number;
+  };
+  stockInHistory: ProductStockInLog[];
+  unitSalesHistory: ProductUnitSaleLog[];
 }
 
 export interface Branch {
@@ -245,6 +311,8 @@ export interface Sale {
   customerPhone: string;
   customerReference?: string;
   quantity: number;
+  buyingPrice?: number;
+  sellingPrice?: number;
   unitPrice: number; // customer selling price per unit
   wholesalePrice: number; // snapshot of owner's price at sale time
   pointsPerUnit?: number;
@@ -255,6 +323,7 @@ export interface Sale {
   expenseNote?: string;
   resellerEarning?: number;
   ownerDue?: number;
+  ownerProfit?: number;
   deliveryMethod: DeliveryMethod;
   deliveryFeeMethod: DeliveryFeeMethod;
   deliveryFee: number;

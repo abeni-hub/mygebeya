@@ -40,10 +40,18 @@ class Product(TimeStampedUUIDModel):
     manufacturer_model_number = models.CharField(max_length=100, blank=True, default='')
     description = models.TextField(blank=True, default='')
     category = models.CharField(max_length=32, choices=Category.choices, blank=True, default='', db_index=True)
+    buying_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    selling_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     wholesale_price = models.DecimalField(max_digits=12, decimal_places=2)
     points = models.PositiveIntegerField(default=0)
     stock_mode = models.CharField(max_length=24, choices=StockMode.choices, default=StockMode.EXACT)
     status = models.CharField(max_length=32, choices=Status.choices, default=Status.ACTIVE, db_index=True)
+    assigned_resellers = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name='assigned_products',
+    )
+    is_reseller_exclusive = models.BooleanField(default=False, db_index=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -64,15 +72,33 @@ class Product(TimeStampedUUIDModel):
         constraints = [
             models.UniqueConstraint(fields=['organization', 'code'], name='uniq_product_code_per_org'),
             models.CheckConstraint(condition=Q(wholesale_price__gte=Decimal('0.00')), name='chk_product_price_nonneg'),
+            models.CheckConstraint(condition=Q(buying_price__gte=Decimal('0.00')), name='chk_product_buying_price_nonneg'),
+            models.CheckConstraint(condition=Q(selling_price__gte=Decimal('0.00')), name='chk_product_selling_price_nonneg'),
         ]
         indexes = [
             models.Index(fields=['organization', 'status', 'category']),
             models.Index(fields=['organization', 'brand']),
         ]
 
+    @property
+    def effective_selling_price(self) -> Decimal:
+        sp = Decimal(self.selling_price or 0)
+        if sp > Decimal('0.00'):
+            return sp.quantize(Decimal('0.01'))
+        return Decimal(self.wholesale_price or 0).quantize(Decimal('0.01'))
+
+    @property
+    def owner_profit(self) -> Decimal:
+        """Strict Owner Profit per unit: (selling_price - buying_price), excluding any reseller share."""
+        return (self.effective_selling_price - Decimal(self.buying_price or 0)).quantize(Decimal('0.01'))
+
     def save(self, *args, **kwargs):
         if not self.code:
             self.code = generate_code('PRD', self.name or self.brand)
+        if (self.selling_price is None or self.selling_price == Decimal('0.00')) and self.wholesale_price:
+            self.selling_price = self.wholesale_price
+        elif (self.wholesale_price is None or self.wholesale_price == Decimal('0.00')) and self.selling_price:
+            self.wholesale_price = self.selling_price
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:

@@ -16,7 +16,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { useStore, resellerEarningsOf, saleTotalOf } from '@/lib/store';
+import { useStore, ownerProfitOf, resellerEarningsOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, StatCard, StatGrid, SectionCard, LoadingCards } from '@/components/ui';
 import { Badge, ReservationBadge, DeliveryStatusBadge } from '@/components/Badges';
 import { cardThumbUrl } from '@/lib/product';
@@ -230,7 +230,8 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-semibold text-ink">{formatETB(saleTotalOf(s))}</p>
-                    <p className="text-xs text-ink-muted">earn {formatETB(resellerEarningsOf(s))}</p>
+                    <p className="text-xs text-accent">owner {formatETB(ownerProfitOf(s))}</p>
+                    <p className="text-xs text-ink-muted">reseller {formatETB(resellerEarningsOf(s))}</p>
                   </div>
                 </li>
               );

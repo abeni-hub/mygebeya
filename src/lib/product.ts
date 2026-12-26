@@ -30,7 +30,50 @@ export function cardThumbUrl(p: Pick<Product, 'photos'>): string | undefined {
 export function matchesProductQuery(p: Product, rawQuery: string): boolean {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return true;
-  return [p.name, p.description, p.code, p.brand, p.model, p.variant, p.category, p.barcode]
+  const resellerNames = (p.assignedResellerDetails ?? []).map((r) => r.name);
+  return [p.name, p.description, p.code, p.brand, p.model, p.variant, p.category, p.barcode, ...resellerNames]
     .filter(Boolean)
     .some((field) => field!.toLowerCase().includes(q));
 }
+
+export function productSellingPriceOf(p: Pick<Product, 'sellingPrice' | 'wholesalePrice'>): number {
+  return p.sellingPrice !== undefined && p.sellingPrice > 0 ? p.sellingPrice : p.wholesalePrice;
+}
+
+export function productBuyingPriceOf(p: Pick<Product, 'buyingPrice'>): number {
+  return p.buyingPrice ?? 0;
+}
+
+export function productOwnerProfitOf(p: Pick<Product, 'buyingPrice' | 'sellingPrice' | 'wholesalePrice' | 'ownerProfit'>): number {
+  if (typeof p.ownerProfit === 'number') return p.ownerProfit;
+  return Math.round((productSellingPriceOf(p) - productBuyingPriceOf(p)) * 100) / 100;
+}
+
+export function matchesResellerFilter(p: Product, filterValue: string): boolean {
+  if (filterValue === 'all' || !filterValue) return true;
+  const ids = p.assignedResellerIds ?? [];
+  if (filterValue === 'general') return ids.length === 0 && !p.isResellerExclusive;
+  if (filterValue === 'tagged') return ids.length > 0;
+  if (filterValue === 'exclusive') return Boolean(p.isResellerExclusive);
+  return ids.includes(filterValue);
+}
+
+export const SAMPLE_PHOTOS = [
+  { url: 'https://images.pexels.com/photos/8839887/pexels-photo-8839887.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Black wristwatch' },
+  { url: 'https://images.pexels.com/photos/9561297/pexels-photo-9561297.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Rose gold watch' },
+  { url: 'https://images.pexels.com/photos/14312717/pexels-photo-14312717.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Roman numeral watch' },
+  { url: 'https://images.pexels.com/photos/9261531/pexels-photo-9261531.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Watch and jewelry' },
+  { url: 'https://images.pexels.com/photos/28977357/pexels-photo-28977357.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Chronograph on black' },
+  { url: 'https://images.pexels.com/photos/11638635/pexels-photo-11638635.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Silver chronograph' },
+  { url: 'https://images.pexels.com/photos/13273980/pexels-photo-13273980.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Chronograph brown strap' },
+  { url: 'https://images.pexels.com/photos/13273982/pexels-photo-13273982.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Watch on stone' },
+  { url: 'https://images.pexels.com/photos/12835319/pexels-photo-12835319.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Gold automatic watch' },
+  { url: 'https://images.pexels.com/photos/36339051/pexels-photo-36339051.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Black perfume bottle' },
+  { url: 'https://images.pexels.com/photos/22589350/pexels-photo-22589350.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Rose perfume' },
+  { url: 'https://images.pexels.com/photos/12456259/pexels-photo-12456259.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Golden perfume' },
+  { url: 'https://images.pexels.com/photos/32677205/pexels-photo-32677205.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Aviator sunglasses' },
+  { url: 'https://images.pexels.com/photos/10237074/pexels-photo-10237074.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Cat-eye sunglasses' },
+  { url: 'https://images.pexels.com/photos/27046143/pexels-photo-27046143.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Leather handbags' },
+  { url: 'https://images.pexels.com/photos/27174573/pexels-photo-27174573.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Brown handbag' },
+  { url: 'https://images.pexels.com/photos/27204287/pexels-photo-27204287.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Crossbody bag' },
+];

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Bike, CheckCircle2, ChevronLeft, ChevronRight, Store } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { Dialog, Field } from '@/components/Dialog';
-import { AvailabilityBadge } from '@/components/Badges';
+import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { PageHeader, SearchInput, Select } from '@/components/ui';
 import { PackagingOptionsPicker } from '@/components/PackagingOptionsPicker';
 import {
@@ -44,15 +44,35 @@ export function ProductSaleDialog({ product, open, onClose }: { product: Product
 function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
   const { products } = useStore();
   const [query, setQuery] = useState('');
-  const list = products.filter((p) => p.status === 'available' && matchesProductQuery(p, query));
+  const [scope, setScope] = useState<'all' | 'assigned'>('all');
+  const hasAssigned = products.some((p) => p.status === 'available' && p.assignedToMe);
+  const list = products.filter(
+    (p) =>
+      p.status === 'available' &&
+      matchesProductQuery(p, query) &&
+      (scope === 'all' || Boolean(p.assignedToMe)),
+  );
   return (
     <div>
-      <SearchInput
-        value={query}
-        onChange={setQuery}
-        placeholder="Search by product name or code..."
-        className="mb-4 max-w-md"
-      />
+      <div className="flex flex-col sm:flex-row gap-2 mb-4 max-w-2xl">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search by product name or code..."
+          className="flex-1"
+        />
+        {hasAssigned && (
+          <Select
+            value={scope}
+            onChange={(v) => setScope(v as 'all' | 'assigned')}
+            ariaLabel="Filter assigned items"
+            options={[
+              { value: 'all', label: 'All catalog items' },
+              { value: 'assigned', label: 'Assigned to me' },
+            ]}
+          />
+        )}
+      </div>
       <p className="type-caption mb-3">Select a product below to record a sale.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
         {list.map((p) => {
@@ -68,6 +88,11 @@ function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
                 <p className="text-sm font-semibold text-ink truncate">{productTitle(p)}</p>
                 <p className="text-[11px] text-ink-muted font-mono">{p.code}</p>
                 <p className="type-caption">Wholesale {formatETB(p.wholesalePrice)} · {p.points} pts</p>
+                {p.assignedToMe && (
+                  <Badge tone={p.isResellerExclusive ? 'violet' : 'blue'} className="mt-1">
+                    {p.isResellerExclusive ? 'Exclusive to you' : 'Assigned to you'}
+                  </Badge>
+                )}
               </div>
             </button>
           );

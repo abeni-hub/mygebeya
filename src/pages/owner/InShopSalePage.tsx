@@ -29,6 +29,7 @@ import {
   type PackagingSelectionState,
 } from '@/lib/packaging';
 import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
+import { ResellerAssignmentBadges } from './ProductsPage';
 import { cn, formatETB } from '@/lib/format';
 import {
   PRODUCT_CATEGORIES,
@@ -117,6 +118,13 @@ export default function InShopSalePage() {
       .filter((p) => (categoryFilter === 'all' ? true : p.category === categoryFilter))
       .filter((p) => matchesProductQuery(p, query));
   }, [products, categoryFilter, query]);
+
+  const isExclusiveMismatch = (p: Product) => {
+    if (!p.isResellerExclusive) return false;
+    if (salesChannel === 'direct-shop') return false;
+    if (!resellerId) return false;
+    return !(p.assignedResellerIds ?? []).includes(resellerId);
+  };
 
   const comparedProducts = useMemo(
     () => compareIds.map((id) => products.find((p) => p.id === id)).filter((p): p is Product => Boolean(p)),
@@ -409,6 +417,7 @@ export default function InShopSalePage() {
                 const thumb = cardThumbUrl(p);
                 const inCompare = compareIds.includes(p.id);
                 const inCart = cart.find((c) => c.product.id === p.id);
+                const blockedForReseller = isExclusiveMismatch(p);
                 return (
                   <div key={p.id} className="card p-3.5 flex flex-col gap-3">
                     <div className="flex gap-3">
@@ -422,6 +431,7 @@ export default function InShopSalePage() {
                         <div className="flex flex-wrap gap-1 mt-1">
                           <AvailabilityBadge status={isAvailable ? 'available' : 'sold-out'} />
                           {p.category && <Badge tone="gray">{p.category}</Badge>}
+                          <ResellerAssignmentBadges p={p} />
                         </div>
                         <p className="text-xs text-ink-muted mt-1 font-mono">{p.code}</p>
                       </div>
@@ -464,10 +474,11 @@ export default function InShopSalePage() {
                       <button
                         type="button"
                         className="btn-primary btn-action w-full"
-                        disabled={!isAvailable}
+                        disabled={!isAvailable || blockedForReseller}
+                        title={blockedForReseller ? 'Exclusive to assigned reseller(s)' : undefined}
                         onClick={() => addToCart(p)}
                       >
-                        <Plus size={14} /> {inCart ? `In cart (${inCart.quantity})` : 'Add'}
+                        <Plus size={14} /> {blockedForReseller ? 'Exclusive' : inCart ? `In cart (${inCart.quantity})` : 'Add'}
                       </button>
                     </div>
                   </div>

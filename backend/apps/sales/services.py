@@ -19,7 +19,46 @@ from apps.rewards.services import (
     award_points_for_sale,
     reverse_points_for_sale,
 )
-from .models import Sale, SaleReturn
+from .models import Sale, SaleReturn, SaleUnit
+
+
+def calculate_owner_profit(*, buying_price: Decimal, selling_price: Decimal, quantity: int = 1) -> Decimal:
+    """Owner Profit strictly equals (selling_price - buying_price) * quantity, excluding any reseller share or payout."""
+    per_unit = Decimal(selling_price or 0) - Decimal(buying_price or 0)
+    return (per_unit * quantity).quantize(Decimal('0.01'))
+
+
+def _create_sale_units(sale: Sale) -> list[SaleUnit]:
+    """Create piece-level (per-unit) tracking records for every unit sold in a Sale."""
+    per_unit_profit = calculate_owner_profit(
+        buying_price=sale.buying_price,
+        selling_price=sale.selling_price,
+        quantity=1,
+    )
+    unit_status = SaleUnit.Status.SOLD if sale.status == Sale.Status.COMPLETED else SaleUnit.Status.PENDING
+    sold_ts = sale.completed_at or sale.created_at
+    units = [
+        SaleUnit(
+            organization=sale.organization,
+            sale=sale,
+            product=sale.product,
+            branch=sale.branch,
+            reseller=sale.reseller,
+            unit_number=idx,
+            piece_code=f'{sale.code}-{idx:02d}',
+            buyer_name=sale.customer_name,
+            buyer_phone=sale.customer_phone,
+            sales_channel=sale.sales_channel,
+            buying_price=sale.buying_price,
+            selling_price=sale.selling_price,
+            customer_unit_price=sale.unit_price,
+            owner_profit=per_unit_profit,
+            status=unit_status,
+            sold_at=sold_ts,
+        )
+        for idx in range(1, sale.quantity + 1)
+    ]
+    return SaleUnit.objects.bulk_create(units)
 
 
 def calculate_reseller_earning(
@@ -186,6 +225,9 @@ def create_sale(
     elif reseller is None:
         raise DomainError('A referring reseller is required for this sales channel.')
 
+    if product.is_reseller_exclusive and reseller is not None and not product.assigned_resellers.filter(id=reseller.id).exists():
+        raise DomainError(f'"{product.name}" is exclusively managed by assigned resellers.')
+
     option_snaps, tracked_allocations, option_fee = validate_and_snapshot_options(
         organization=organization,
         product=product,
@@ -212,8 +254,9 @@ def create_sale(
             quantity=quantity,
             reseller=reseller,
         )
+        eff_selling = product.effective_selling_price
         earning = calculate_reseller_earning(
-            wholesale_price=product.wholesale_price,
+            wholesale_price=eff_selling,
             unit_price=unit_price,
             quantity=quantity,
             delivery_fee=delivery_fee,
@@ -222,15 +265,19 @@ def create_sale(
             additional_expense=additional_expense,
             packaging_fee=total_packaging_fee,
         )
-        owner_due = max(Decimal('0.00'), (product.wholesale_price * quantity) + total_packaging_fee - owner_reduction)
+        owner_due = max(Decimal('0.00'), (eff_selling * quantity) + total_packaging_fee - owner_reduction)
         points_per_unit = product.points
     else:
+        eff_selling = product.effective_selling_price
         reseller_bonus = Decimal('0.00')
         owner_reduction = Decimal('0.00')
         promo_snaps = []
         earning = Decimal('0.00')
         owner_due = max(Decimal('0.00'), (unit_price * quantity) - additional_expense)
         points_per_unit = 0
+
+    eff_buying = Decimal(product.buying_price or 0).quantize(Decimal('0.01'))
+    owner_profit = calculate_owner_profit(buying_price=eff_buying, selling_price=eff_selling, quantity=quantity)
 
     delivery_rec = DeliveryRecord.objects.create(
         organization=organization,
@@ -260,7 +307,9 @@ def create_sale(
         quantity=quantity,
         product_name_snapshot=product.name,
         product_code_snapshot=product.code,
-        wholesale_price=product.wholesale_price,
+        buying_price=eff_buying,
+        selling_price=eff_selling,
+        wholesale_price=eff_selling,
         unit_price=unit_price,
         points_per_unit=points_per_unit,
         selected_options=option_snaps,
@@ -276,11 +325,13 @@ def create_sale(
         expense_note=expense_note,
         reseller_earning=earning,
         owner_due=owner_due,
+        owner_profit=owner_profit,
         promotion_discount=reseller_bonus + owner_reduction,
         promotion_snapshot=promo_snaps,
         status=Sale.Status.PENDING_APPROVAL,
         week_key=week_key_of(),
     )
+    _create_sale_units(sale)
 
     actor = assisted_by or reseller
     if complete_immediately and delivery_method == 'pickup':
@@ -329,6 +380,10 @@ def _complete_sale_locked(*, sale: Sale, user, emit_alerts: bool = True) -> Sale
     sale.points_earned = (sale.points_per_unit * sale.quantity) if sale.reseller_id else 0
     sale.completed_at = timezone.now()
     sale.save(update_fields=['status', 'delivery_status', 'points_earned', 'completed_at', 'updated_at'])
+    SaleUnit.objects.filter(sale=sale).exclude(status=SaleUnit.Status.RETURNED).update(
+        status=SaleUnit.Status.SOLD,
+        sold_at=sale.completed_at,
+    )
 
     if sale.promotion_snapshot and sale.reseller_id:
         record_promotion_applications(sale=sale, snapshots=sale.promotion_snapshot)
@@ -415,6 +470,8 @@ def create_in_shop_checkout(
             raise DomainError(f'Archived product "{product.name}" cannot be sold.')
         if product.status == Product.Status.TEMPORARILY_UNAVAILABLE:
             raise DomainError(f'Product "{product.name}" is temporarily unavailable.')
+        if product.is_reseller_exclusive and reseller is not None and not product.assigned_resellers.filter(id=reseller.id).exists():
+            raise DomainError(f'"{product.name}" is exclusively managed by assigned resellers.')
         if qty <= 0:
             raise DomainError('Quantity must be at least 1.')
 
@@ -493,6 +550,10 @@ def create_in_shop_checkout(
             packaging_fee=item_packaging_fee,
         )
 
+        eff_selling = product.effective_selling_price
+        eff_buying = Decimal(product.buying_price or 0).quantize(Decimal('0.01'))
+        item_owner_profit = calculate_owner_profit(buying_price=eff_buying, selling_price=eff_selling, quantity=qty)
+
         if reseller is not None:
             reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
                 organization=organization,
@@ -501,7 +562,7 @@ def create_in_shop_checkout(
                 reseller=reseller,
             )
             earning = calculate_reseller_earning(
-                wholesale_price=product.wholesale_price,
+                wholesale_price=eff_selling,
                 unit_price=unit_price,
                 quantity=qty,
                 delivery_fee=item_delivery_fee,
@@ -510,7 +571,7 @@ def create_in_shop_checkout(
                 additional_expense=additional_expense,
                 packaging_fee=item_packaging_fee,
             )
-            owner_due = max(Decimal('0.00'), (product.wholesale_price * qty) + item_packaging_fee - owner_reduction)
+            owner_due = max(Decimal('0.00'), (eff_selling * qty) + item_packaging_fee - owner_reduction)
             points_per_unit = product.points
         else:
             reseller_bonus = Decimal('0.00')
@@ -548,7 +609,9 @@ def create_in_shop_checkout(
             quantity=qty,
             product_name_snapshot=product.name,
             product_code_snapshot=product.code,
-            wholesale_price=product.wholesale_price,
+            buying_price=eff_buying,
+            selling_price=eff_selling,
+            wholesale_price=eff_selling,
             unit_price=unit_price,
             points_per_unit=points_per_unit,
             selected_options=item['option_snaps'],
@@ -564,11 +627,13 @@ def create_in_shop_checkout(
             expense_note=item['expense_note'],
             reseller_earning=earning,
             owner_due=owner_due,
+            owner_profit=item_owner_profit,
             promotion_discount=reseller_bonus + owner_reduction,
             promotion_snapshot=promo_snaps,
             status=Sale.Status.PENDING_APPROVAL,
             week_key=week_key_of(),
         )
+        _create_sale_units(sale)
         if is_pickup_completed:
             sale = _complete_sale_locked(sale=sale, user=assisted_by, emit_alerts=False)
         else:
@@ -688,6 +753,7 @@ def _apply_attribution_to_locked_sale(
             'updated_at',
         ]
     )
+    SaleUnit.objects.filter(sale=sale).update(reseller=new_reseller, sales_channel=sales_channel)
 
     adjust_points_on_attribution_change(
         sale=sale,
@@ -909,6 +975,14 @@ def record_product_return(
         sale.delivery_status = DeliveryRecord.Status.RETURNED
         sale.status = Sale.Status.RETURNED
         sale.save(update_fields=['status', 'delivery_status', 'updated_at'])
+        returned_unit_ids = list(
+            SaleUnit.objects.filter(sale=sale)
+            .exclude(status=SaleUnit.Status.RETURNED)
+            .order_by('-unit_number')
+            .values_list('id', flat=True)[:quantity]
+        )
+        if returned_unit_ids:
+            SaleUnit.objects.filter(id__in=returned_unit_ids).update(status=SaleUnit.Status.RETURNED)
         sync_product_status(sale.product)
 
         if was_completed:

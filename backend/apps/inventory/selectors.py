@@ -1,16 +1,39 @@
-from django.db.models import Case, IntegerField, Prefetch, Value, When
+from django.db.models import Case, IntegerField, Prefetch, Q, Value, When
 from .models import BranchStock, Product, ProductImage
 
 
-def get_products_queryset(organization, *, include_sold_out: bool = True, branch_id=None, status_filter: str = ''):
+def get_products_queryset(
+    organization,
+    *,
+    user=None,
+    include_sold_out: bool = True,
+    branch_id=None,
+    status_filter: str = '',
+    assigned_reseller_id=None,
+    reseller_scope: str = '',
+):
     qs = (
         Product.objects.filter(organization=organization)
         .exclude(status=Product.Status.ARCHIVED)
         .prefetch_related(
             Prefetch('images', queryset=ProductImage.objects.filter(upload_status=ProductImage.UploadStatus.CONFIRMED)),
             Prefetch('branch_stocks', queryset=BranchStock.objects.select_related('branch')),
+            'assigned_resellers',
         )
     )
+
+    if user is not None and getattr(user, 'role', '') == 'reseller':
+        qs = qs.filter(Q(is_reseller_exclusive=False) | Q(assigned_resellers=user))
+
+    if assigned_reseller_id:
+        qs = qs.filter(assigned_resellers__id=assigned_reseller_id)
+
+    if reseller_scope == 'tagged':
+        qs = qs.filter(assigned_resellers__isnull=False)
+    elif reseller_scope == 'exclusive':
+        qs = qs.filter(is_reseller_exclusive=True)
+    elif reseller_scope == 'general':
+        qs = qs.filter(assigned_resellers__isnull=True, is_reseller_exclusive=False)
 
     if branch_id:
         qs = qs.filter(branch_stocks__branch_id=branch_id)

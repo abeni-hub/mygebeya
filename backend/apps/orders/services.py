@@ -87,6 +87,8 @@ def request_reservation(
 ) -> Reservation:
     if product.organization_id != organization.id or branch.organization_id != organization.id:
         raise DomainError('Product and branch must belong to your organization.')
+    if product.is_reseller_exclusive and not product.assigned_resellers.filter(id=reseller.id).exists():
+        raise DomainError(f'"{product.name}" is exclusively managed by assigned resellers.')
     if quantity <= 0:
         raise DomainError('Reservation quantity must be positive.')
 

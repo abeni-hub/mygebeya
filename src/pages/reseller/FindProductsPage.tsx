@@ -100,11 +100,15 @@ export default function FindProductsPage() {
   const [detail, setDetail] = useState<Product | null>(null);
   const [saleProduct, setSaleProduct] = useState<Product | null>(null);
   const [reserving, setReserving] = useState<Product | null>(null);
+  const hasAssignedItems = products.some((p) => p.assignedToMe);
 
   const filtered = useMemo(() => {
     let list = products
       .filter((p) => matchesProductQuery(p, query))
-      .filter((p) => availability === 'all' || p.status === availability);
+      .filter((p) => {
+        if (availability === 'assigned') return Boolean(p.assignedToMe);
+        return availability === 'all' || p.status === availability;
+      });
     if (sort === 'recent') list = list.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (sort === 'price-asc') list = list.slice().sort((a, b) => a.wholesalePrice - b.wholesalePrice);
     if (sort === 'price-desc') list = list.slice().sort((a, b) => b.wholesalePrice - a.wholesalePrice);
@@ -124,7 +128,17 @@ export default function FindProductsPage() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-5">
         <SearchInput value={query} onChange={setQuery} placeholder="Search by product name or code..." className="sm:col-span-2 lg:flex-1" />
-        <Select value={availability} onChange={setAvailability} ariaLabel="Filter by availability" options={[{ value: 'all', label: 'All availability' }, { value: 'available', label: 'Available' }, { value: 'sold-out', label: 'Sold out' }]} />
+        <Select
+          value={availability}
+          onChange={setAvailability}
+          ariaLabel="Filter by availability"
+          options={[
+            { value: 'all', label: 'All availability' },
+            ...(hasAssignedItems ? [{ value: 'assigned', label: 'Assigned to me' }] : []),
+            { value: 'available', label: 'Available' },
+            { value: 'sold-out', label: 'Sold out' },
+          ]}
+        />
         <Select value={sort} onChange={setSort} ariaLabel="Sort" options={[{ value: 'recent', label: 'Recently added' }, { value: 'price-asc', label: 'Price: low to high' }, { value: 'price-desc', label: 'Price: high to low' }, { value: 'points', label: 'Most points' }]} />
       </div>
 
@@ -225,6 +239,11 @@ export function ProductCard({
         )}
         <div className="absolute top-3 left-3 flex flex-col gap-1.5 items-start">
           {p.status === 'available' ? <Badge tone="green"><PackageCheck size={12} /> Available</Badge> : <Badge tone="red">Sold out</Badge>}
+          {p.assignedToMe && (
+            <Badge tone={p.isResellerExclusive ? 'violet' : 'blue'}>
+              {p.isResellerExclusive ? 'Exclusive to you' : 'Assigned to you'}
+            </Badge>
+          )}
           {lastPiece && <Badge tone="dark"><Sparkles size={12} /> Last piece</Badge>}
           {p.stockMode === 'exact' && p.quantity !== null && p.quantity > 1 && (
             <Badge tone="dark">{p.quantity} in stock</Badge>

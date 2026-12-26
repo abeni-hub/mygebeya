@@ -49,6 +49,7 @@ from .services import (
     create_product,
     dispatch_stock_transfer,
     get_applicable_option_groups,
+    get_product_history_data,
     receive_stock,
     receive_stock_transfer,
     request_stock_transfer,
@@ -67,12 +68,14 @@ def _check_branch_access(user, branch: Branch) -> bool:
 
 class ProductViewSet(viewsets.ModelViewSet):
     search_fields = ['name', 'brand', 'model', 'variant', 'category', 'description', 'code', 'barcode']
-    filterset_fields = ['category', 'status', 'stock_mode', 'brand']
-    ordering_fields = ['created_at', 'wholesale_price', 'name']
+    filterset_fields = ['category', 'status', 'stock_mode', 'brand', 'is_reseller_exclusive']
+    ordering_fields = ['created_at', 'wholesale_price', 'selling_price', 'buying_price', 'name']
 
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy'):
             return [IsStockOperatorOrOwner()]
+        if self.action == 'history':
+            return [IsBranchStaffOrAbove()]
         return [HasOrganization()]
 
     def get_queryset(self):
@@ -81,11 +84,16 @@ class ProductViewSet(viewsets.ModelViewSet):
             include_sold_out = True
         branch_id = self.request.query_params.get('branch')
         status_filter = self.request.query_params.get('availability', '')
+        assigned_reseller_id = self.request.query_params.get('assigned_reseller')
+        reseller_scope = self.request.query_params.get('reseller_scope', '')
         return get_products_queryset(
             self.request.user.organization,
+            user=self.request.user,
             include_sold_out=include_sold_out,
             branch_id=branch_id,
             status_filter=status_filter,
+            assigned_reseller_id=assigned_reseller_id,
+            reseller_scope=reseller_scope,
         )
 
     def get_serializer_class(self):
@@ -108,7 +116,9 @@ class ProductViewSet(viewsets.ModelViewSet):
             user=request.user,
             name=data['name'],
             category=data['category'],
-            wholesale_price=data['wholesale_price'],
+            buying_price=data.get('buying_price', Decimal('0.00')),
+            selling_price=data.get('selling_price'),
+            wholesale_price=data.get('wholesale_price'),
             points=data['points'],
             brand=data['brand'],
             model=data['model'],
@@ -120,8 +130,10 @@ class ProductViewSet(viewsets.ModelViewSet):
             branch=branch,
             initial_quantity=data['initial_quantity'],
             note=data['note'],
+            assigned_resellers=data.get('assigned_resellers', []),
+            is_reseller_exclusive=data.get('is_reseller_exclusive', False),
         )
-        out = ProductSerializer(product).data
+        out = ProductSerializer(product, context={'request': request}).data
         out['similar_products_warning'] = [
             {'id': str(p.id), 'code': p.code, 'name': p.name, 'wholesale_price': str(p.wholesale_price)}
             for p in similar
@@ -135,6 +147,11 @@ class ProductViewSet(viewsets.ModelViewSet):
         instance.status = Product.Status.ARCHIVED
         instance.updated_by = self.request.user
         instance.save(update_fields=['status', 'updated_by', 'updated_at'])
+
+    @action(detail=True, methods=['get'], url_path='history', permission_classes=[IsBranchStaffOrAbove])
+    def history(self, request, pk=None):
+        product = self.get_object()
+        return Response(get_product_history_data(product=product))
 
 
 class ProductImageViewSet(viewsets.ModelViewSet):

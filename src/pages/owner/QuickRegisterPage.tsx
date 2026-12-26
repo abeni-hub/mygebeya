@@ -1,63 +1,84 @@
 import { useState } from 'react';
-import { CheckCircle2, Package, Plus, RotateCcw, Save } from 'lucide-react';
+import { CheckCircle2, Lock, Package, Plus, RotateCcw, Save, Users } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, SectionCard } from '@/components/ui';
 import { Field } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
-import { formatETB, uid } from '@/lib/format';
-import { generateProductCode } from '@/lib/product';
-import { SAMPLE_PHOTOS } from './ProductForm';
+import { cn, formatETB, uid } from '@/lib/format';
+import { generateProductCode, SAMPLE_PHOTOS } from '@/lib/product';
 import type { Product, ProductPhoto } from '@/types';
 
 const BLANK = {
   name: '',
   description: '',
-  price: 0,
+  buyingPrice: 0,
+  sellingPrice: 0,
   points: 0,
   quantity: 1,
 };
 
 export default function QuickRegisterPage() {
-  const { branches, currentBranchId, role, settings, saveProduct, pushToast } = useStore();
+  const { branches, resellers, currentBranchId, role, settings, saveProduct, pushToast } = useStore();
 
   const [form, setForm] = useState({ ...BLANK });
   const [photos, setPhotos] = useState<ProductPhoto[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
+  const [assignedResellerIds, setAssignedResellerIds] = useState<string[]>([]);
+  const [isResellerExclusive, setIsResellerExclusive] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Product | null>(null);
   const [saving, setSaving] = useState(false);
 
   const branchId = selectedBranchId || currentBranchId || branches.find((b) => b.active)?.id || '';
+  const activeResellers = resellers.filter((r) => r.status === 'active');
 
   const set = <K extends keyof typeof BLANK>(key: K, value: (typeof BLANK)[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  const toggleReseller = (id: string) => {
+    setAssignedResellerIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      if (next.length === 0) setIsResellerExclusive(false);
+      return next;
+    });
+  };
 
   const reset = () => {
     setForm({ ...BLANK });
     setPhotos([]);
+    setAssignedResellerIds([]);
+    setIsResellerExclusive(false);
     setError('');
   };
 
   const save = async () => {
     if (saving) return;
     if (!form.name.trim()) return setError('Give the product a name — even a short one works.');
-    if (form.price <= 0) return setError('Enter the selling price (must be greater than zero).');
+    if (form.buyingPrice < 0) return setError('Buying price cannot be negative.');
+    if (form.sellingPrice <= 0) return setError('Enter the selling price (must be greater than zero).');
     if (photos.length === 0) return setError('Add at least one photo — take or pick a picture of the item.');
     if (!branchId) return setError('Choose the branch where this stock is located.');
     if (form.quantity < 0) return setError('Quantity cannot be negative.');
 
     const quantity = Math.max(0, Number(form.quantity));
+    const buyingPrice = Math.max(0, Number(form.buyingPrice) || 0);
+    const sellingPrice = Number(form.sellingPrice);
     const product: Product = {
       id: uid('PRD').toUpperCase(),
       name: form.name.trim(),
       code: generateProductCode(form.name.trim()),
       description: form.description.trim() || 'Registered quickly at the branch.',
       photos,
-      wholesalePrice: Number(form.price),
+      buyingPrice,
+      sellingPrice,
+      wholesalePrice: sellingPrice,
+      ownerProfit: Math.round((sellingPrice - buyingPrice) * 100) / 100,
       points: Number(form.points) || 0,
       quantity,
       branchStock: [{ branchId, quantity }],
       stockMode: 'exact',
       status: quantity > 0 ? 'available' : 'sold-out',
+      assignedResellerIds,
+      isResellerExclusive: assignedResellerIds.length > 0 ? isResellerExclusive : false,
       createdAt: new Date().toISOString(),
     };
     setError('');
@@ -74,6 +95,7 @@ export default function QuickRegisterPage() {
   };
 
   const branch = branches.find((b) => b.id === branchId);
+  const liveProfit = form.sellingPrice > 0 ? Math.round((form.sellingPrice - Math.max(0, form.buyingPrice)) * 100) / 100 : null;
 
   if (saved) {
     return (
@@ -86,16 +108,20 @@ export default function QuickRegisterPage() {
           <p className="text-sm text-ink-secondary mt-1 break-words">
             {saved.name} · <span className="font-mono">{saved.code}</span>
           </p>
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
-            <div className="rounded-lg bg-surface-muted border border-edge py-2.5">
-              <p className="font-semibold text-ink">{formatETB(saved.wholesalePrice)}</p>
-              <p className="text-[11px] text-ink-muted">price</p>
+          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+            <div className="rounded-lg bg-surface-muted border border-edge py-2.5 px-2">
+              <p className="font-semibold text-ink">{formatETB(saved.sellingPrice ?? saved.wholesalePrice)}</p>
+              <p className="text-[11px] text-ink-muted">selling price</p>
             </div>
-            <div className="rounded-lg bg-surface-muted border border-edge py-2.5">
+            <div className="rounded-lg bg-surface-muted border border-edge py-2.5 px-2">
+              <p className="font-semibold text-accent">{formatETB(saved.ownerProfit ?? 0)}</p>
+              <p className="text-[11px] text-ink-muted">owner profit</p>
+            </div>
+            <div className="rounded-lg bg-surface-muted border border-edge py-2.5 px-2">
               <p className="font-semibold text-ink">{saved.quantity}</p>
               <p className="text-[11px] text-ink-muted">units at {branch?.name ?? 'branch'}</p>
             </div>
-            <div className="rounded-lg bg-surface-muted border border-edge py-2.5">
+            <div className="rounded-lg bg-surface-muted border border-edge py-2.5 px-2">
               <p className="font-semibold text-ink">{saved.photos.length}</p>
               <p className="text-[11px] text-ink-muted">photos</p>
             </div>
@@ -147,10 +173,13 @@ export default function QuickRegisterPage() {
           />
         </SectionCard>
 
-        <SectionCard title="Price & stock" description="Where is this stock, and how many units came in?">
+        <SectionCard title="Price & stock" description="Set buying cost, selling price, branch, and opening quantity.">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Selling price (ETB)" hint="What resellers pay per unit.">
-              <input className="input" type="number" min={0} value={form.price || ''} onChange={(e) => set('price', Number(e.target.value))} placeholder="e.g. 4500" />
+            <Field label="Buying price (ETB)" hint="Owner cost per unit.">
+              <input className="input tabular-nums" type="number" min={0} value={form.buyingPrice || ''} onChange={(e) => set('buyingPrice', Math.max(0, Number(e.target.value) || 0))} placeholder="e.g. 3200" />
+            </Field>
+            <Field label="Selling price (ETB) *" hint="Owner selling price per unit.">
+              <input className="input tabular-nums" type="number" min={0} value={form.sellingPrice || ''} onChange={(e) => set('sellingPrice', Math.max(0, Number(e.target.value) || 0))} placeholder="e.g. 4500" />
             </Field>
             <Field label="Points per unit" hint="Reward points for resellers.">
               <input className="input" type="number" min={0} value={form.points || ''} onChange={(e) => set('points', Number(e.target.value))} placeholder="e.g. 3" />
@@ -166,7 +195,51 @@ export default function QuickRegisterPage() {
               </select>
             </Field>
           </div>
+          {liveProfit !== null && (
+            <div className="mt-3 rounded-lg bg-accent-soft border border-accent-border px-3 py-2 flex items-center justify-between text-xs sm:text-sm">
+              <span className="text-ink-secondary">Owner profit / unit (Selling − Buying)</span>
+              <span className={cn('font-bold tabular-nums', liveProfit < 0 ? 'text-danger' : 'text-accent')}>{formatETB(liveProfit)}</span>
+            </div>
+          )}
         </SectionCard>
+
+        {activeResellers.length > 0 && (
+          <SectionCard title="Reseller assignment (optional)" description="Tag resellers who primarily or exclusively manage this item.">
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                {activeResellers.map((r) => {
+                  const selected = assignedResellerIds.includes(r.id);
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => toggleReseller(r.id)}
+                      className={cn(
+                        'min-h-[36px] px-3 py-1 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1',
+                        selected
+                          ? 'bg-primary text-primary-fg border-primary'
+                          : 'bg-surface text-ink-secondary border-edge hover:border-edge-strong hover:text-ink',
+                      )}
+                    >
+                      <Users size={12} /> {r.name}
+                    </button>
+                  );
+                })}
+              </div>
+              {assignedResellerIds.length > 0 && (
+                <label className="flex items-center gap-2 text-xs sm:text-sm text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isResellerExclusive}
+                    onChange={(e) => setIsResellerExclusive(e.target.checked)}
+                  />
+                  <Lock size={14} className="text-accent shrink-0" />
+                  <span>Exclusive access (only selected resellers can view &amp; sell)</span>
+                </label>
+              )}
+            </div>
+          </SectionCard>
+        )}
 
         {error && <p className="alert-error" role="alert">{error}</p>}
       </div>
@@ -182,7 +255,7 @@ export default function QuickRegisterPage() {
             )}
             <p className="text-xs text-ink-muted flex items-center gap-1">
               <Package size={12} /> {photos.length} photo{photos.length === 1 ? '' : 's'}
-              {form.price > 0 ? ` · ${formatETB(form.price)}` : ''}
+              {form.sellingPrice > 0 ? ` · ${formatETB(form.sellingPrice)}` : ''}
               {branch ? ` · ${branch.name}` : ''}
             </p>
           </div>

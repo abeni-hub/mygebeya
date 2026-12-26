@@ -10,6 +10,7 @@ import type {
   PointsLedgerEntry,
   Product,
   ProductCategory,
+  ProductHistoryData,
   ProductOptionGroup,
   ProductPhoto,
   Promotion,
@@ -486,12 +487,28 @@ export function adaptProduct(p: any): Product {
       sizeKb: img.file_size_bytes ? Math.round(img.file_size_bytes / 1024) : undefined,
     })),
     wholesalePrice: Number(p.wholesale_price),
+    buyingPrice: p.buying_price !== undefined ? Number(p.buying_price) : 0,
+    sellingPrice: p.selling_price !== undefined ? Number(p.selling_price) : Number(p.wholesale_price),
+    ownerProfit: p.owner_profit !== undefined
+      ? Number(p.owner_profit)
+      : Number(p.selling_price ?? p.wholesale_price) - Number(p.buying_price ?? 0),
     points: Number(p.points ?? 0),
     quantity: p.stock_mode === 'availability-only' ? null : (p.quantity ?? 0),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     branchStock: Array.isArray(p.branch_stock) ? p.branch_stock.map((bs: any) => ({ branchId: bs.branch_id, quantity: Number(bs.available_quantity ?? 0) })) : [],
     stockMode: p.stock_mode,
     status: p.status === 'active' ? 'available' : 'sold-out',
+    assignedResellerIds: Array.isArray(p.assigned_resellers) ? p.assigned_resellers.map(String) : [],
+    assignedResellerDetails: Array.isArray(p.assigned_reseller_details)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ? p.assigned_reseller_details.map((d: any) => ({
+          id: String(d.id),
+          name: String(d.name ?? ''),
+          phone: d.phone ? String(d.phone) : undefined,
+        }))
+      : [],
+    isResellerExclusive: Boolean(p.is_reseller_exclusive),
+    assignedToMe: Boolean(p.assigned_to_me),
     createdAt: p.created_at,
   };
 }
@@ -618,6 +635,8 @@ export function adaptSale(s: any): Sale {
     customerPhone: s.customer_phone || '',
     customerReference: s.customer_reference || '',
     quantity: Number(s.quantity),
+    buyingPrice: s.buying_price !== undefined ? Number(s.buying_price) : 0,
+    sellingPrice: s.selling_price !== undefined ? Number(s.selling_price) : Number(s.wholesale_price),
     unitPrice: Number(s.unit_price),
     wholesalePrice: Number(s.wholesale_price),
     pointsPerUnit: Number(s.points_per_unit ?? 0),
@@ -628,6 +647,7 @@ export function adaptSale(s: any): Sale {
     expenseNote: s.expense_note || '',
     resellerEarning: s.reseller_earning !== undefined ? Number(s.reseller_earning) : undefined,
     ownerDue: s.owner_due !== undefined ? Number(s.owner_due) : undefined,
+    ownerProfit: s.owner_profit !== undefined ? Number(s.owner_profit) : undefined,
     deliveryMethod: s.delivery_method,
     deliveryFeeMethod: s.delivery_fee_method,
     deliveryFee: Number(s.delivery_fee),
@@ -975,4 +995,68 @@ export function adaptRewardRedemption(r: any): RewardRedemption {
     status: r.status,
     createdAt: r.created_at,
   };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptProductHistory(raw: any): ProductHistoryData {
+  const s = raw?.summary ?? {};
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const stockIn = Array.isArray(raw?.stock_in_history) ? raw.stock_in_history.map((m: any) => ({
+    id: String(m.id),
+    kind: String(m.kind ?? ''),
+    kindLabel: String(m.kind_label ?? m.kind ?? ''),
+    quantity: Number(m.quantity ?? 0),
+    previousBalance: Number(m.previous_balance ?? 0),
+    newBalance: Number(m.new_balance ?? 0),
+    branchId: m.branch_id ? String(m.branch_id) : null,
+    branchName: String(m.branch_name ?? ''),
+    unitPriceAtArrival: m.unit_price_at_arrival !== null && m.unit_price_at_arrival !== undefined ? Number(m.unit_price_at_arrival) : null,
+    recordedByName: String(m.recorded_by_name ?? 'System'),
+    note: String(m.note ?? ''),
+    createdAt: String(m.created_at ?? ''),
+  })) : [];
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const unitSales = Array.isArray(raw?.unit_sales_history) ? raw.unit_sales_history.map((u: any) => ({
+    id: String(u.id),
+    saleId: String(u.sale_id),
+    saleCode: String(u.sale_code ?? ''),
+    unitNumber: Number(u.unit_number ?? 1),
+    pieceCode: String(u.piece_code ?? ''),
+    status: u.status,
+    soldAt: u.sold_at ? String(u.sold_at) : null,
+    createdAt: String(u.created_at ?? ''),
+    branchId: u.branch_id ? String(u.branch_id) : null,
+    branchName: String(u.branch_name ?? ''),
+    buyerName: String(u.buyer_name ?? ''),
+    buyerPhone: String(u.buyer_phone ?? ''),
+    resellerId: u.reseller_id ? String(u.reseller_id) : null,
+    resellerName: String(u.reseller_name ?? ''),
+    salesChannel: (u.sales_channel || 'reseller-direct') as SalesChannel,
+    buyingPrice: Number(u.buying_price ?? 0),
+    sellingPrice: Number(u.selling_price ?? 0),
+    customerUnitPrice: Number(u.customer_unit_price ?? 0),
+    ownerProfit: Number(u.owner_profit ?? 0),
+  })) : [];
+
+  return {
+    summary: {
+      buyingPrice: Number(s.buying_price ?? 0),
+      sellingPrice: Number(s.selling_price ?? 0),
+      ownerProfitPerUnit: Number(s.owner_profit_per_unit ?? 0),
+      totalStockIn: Number(s.total_stock_in ?? 0),
+      totalUnitsSold: Number(s.total_units_sold ?? 0),
+      totalPendingUnits: Number(s.total_pending_units ?? 0),
+      totalReturnedUnits: Number(s.total_returned_units ?? 0),
+      totalAvailable: s.total_available !== null && s.total_available !== undefined ? Number(s.total_available) : null,
+      realizedOwnerProfit: Number(s.realized_owner_profit ?? 0),
+    },
+    stockInHistory: stockIn,
+    unitSalesHistory: unitSales,
+  };
+}
+
+export async function fetchProductHistory(productId: string): Promise<ProductHistoryData> {
+  const raw = await apiRequest(`/products/${productId}/history/`);
+  return adaptProductHistory(raw);
 }

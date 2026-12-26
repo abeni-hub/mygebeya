@@ -109,7 +109,7 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             sales_channel=sales_channel,
             assisted_by=assisted_by,
         )
-        return Response(SaleSerializer(sale).data, status=status.HTTP_201_CREATED)
+        return Response(SaleSerializer(sale, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=['post'], url_path='in-shop-checkout', permission_classes=[IsBranchStaffOrAbove])
     def in_shop_checkout(self, request):
@@ -168,7 +168,7 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         return Response(
             {
                 'order': OrderSerializer(order).data,
-                'sales': SaleSerializer(created_sales, many=True).data,
+                'sales': SaleSerializer(created_sales, many=True, context={'request': request}).data,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -193,12 +193,12 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             user=request.user,
             reason=data['reason'],
         )
-        return Response(SaleSerializer(sale).data)
+        return Response(SaleSerializer(sale, context={'request': request}).data)
 
     @action(detail=True, methods=['post'], permission_classes=[IsBranchStaffOrAbove])
     def complete(self, request, pk=None):
         sale = complete_sale(sale=self.get_object(), user=request.user)
-        return Response(SaleSerializer(sale).data)
+        return Response(SaleSerializer(sale, context={'request': request}).data)
 
     @action(detail=True, methods=['post'], url_path='delivery-status', permission_classes=[IsBranchStaffOrAbove])
     def delivery_status(self, request, pk=None):
@@ -209,7 +209,7 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             user=request.user,
             **serializer.validated_data,
         )
-        return Response(SaleSerializer(sale).data)
+        return Response(SaleSerializer(sale, context={'request': request}).data)
 
     @action(detail=True, methods=['post'], url_path='fail-delivery', permission_classes=[IsBranchStaffOrAbove])
     def fail_delivery(self, request, pk=None):
@@ -227,7 +227,7 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             reason=request.data.get('reason', 'Customer unreachable'),
             actual_fee=actual_fee,
         )
-        return Response(SaleSerializer(sale).data)
+        return Response(SaleSerializer(sale, context={'request': request}).data)
 
     @action(detail=True, methods=['post'], url_path='return', permission_classes=[IsOwner])
     def record_return(self, request, pk=None):

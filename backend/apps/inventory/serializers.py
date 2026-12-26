@@ -1,5 +1,6 @@
 from decimal import Decimal
 from rest_framework import serializers
+from apps.accounts.models import User
 from .models import (
     BranchStock,
     Product,
@@ -81,6 +82,17 @@ class ProductSerializer(serializers.ModelSerializer):
     branch_stock = BranchStockSerializer(source='branch_stocks', many=True, read_only=True)
     quantity = serializers.SerializerMethodField()
     last_piece = serializers.SerializerMethodField()
+    selling_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), required=False)
+    buying_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False)
+    wholesale_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), required=False)
+    owner_profit = serializers.SerializerMethodField()
+    assigned_resellers = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=User.objects.filter(role=User.Role.RESELLER),
+        required=False,
+    )
+    assigned_reseller_details = serializers.SerializerMethodField()
+    assigned_to_me = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -95,12 +107,19 @@ class ProductSerializer(serializers.ModelSerializer):
             'manufacturer_model_number',
             'description',
             'category',
+            'buying_price',
+            'selling_price',
             'wholesale_price',
+            'owner_profit',
             'points',
             'stock_mode',
             'status',
             'quantity',
             'last_piece',
+            'assigned_resellers',
+            'assigned_reseller_details',
+            'is_reseller_exclusive',
+            'assigned_to_me',
             'images',
             'branch_stock',
             'created_at',
@@ -118,6 +137,70 @@ class ProductSerializer(serializers.ModelSerializer):
             return False
         return self.get_quantity(obj) == 1
 
+    def get_owner_profit(self, obj: Product) -> str:
+        return f'{obj.owner_profit:.2f}'
+
+    def get_assigned_reseller_details(self, obj: Product) -> list[dict]:
+        request = self.context.get('request')
+        if request and request.user.is_authenticated and request.user.role == 'reseller':
+            return []
+        return [
+            {
+                'id': str(u.id),
+                'name': u.full_name,
+                'phone': u.phone,
+            }
+            for u in obj.assigned_resellers.all()
+        ]
+
+    def get_assigned_to_me(self, obj: Product) -> bool:
+        request = self.context.get('request')
+        if not (request and request.user.is_authenticated):
+            return False
+        return any(u.id == request.user.id for u in obj.assigned_resellers.all())
+
+    def validate(self, attrs):
+        request = self.context.get('request')
+        if 'assigned_resellers' in attrs and request and request.user.is_authenticated:
+            bad = [u for u in attrs['assigned_resellers'] if u.organization_id != request.user.organization_id]
+            if bad:
+                raise serializers.ValidationError({'assigned_resellers': 'All assigned resellers must belong to your organization.'})
+
+        final_exclusive = attrs.get(
+            'is_reseller_exclusive',
+            getattr(self.instance, 'is_reseller_exclusive', False),
+        )
+        if 'assigned_resellers' in attrs:
+            final_resellers = attrs['assigned_resellers']
+        elif self.instance is not None:
+            final_resellers = list(self.instance.assigned_resellers.all())
+        else:
+            final_resellers = []
+
+        if final_exclusive and not final_resellers:
+            raise serializers.ValidationError({
+                'assigned_resellers': 'Assign at least one reseller when exclusive mode is enabled.'
+            })
+
+        if 'selling_price' in attrs and 'wholesale_price' not in attrs:
+            attrs['wholesale_price'] = attrs['selling_price']
+        elif 'wholesale_price' in attrs and 'selling_price' not in attrs:
+            attrs['selling_price'] = attrs['wholesale_price']
+        return attrs
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if request and request.user.is_authenticated and request.user.role == 'reseller':
+            # Supplier buying cost & owner profit are private to owner/staff
+            data.pop('buying_price', None)
+            data.pop('owner_profit', None)
+            uid = str(request.user.id)
+            assigned_ids = {str(x) for x in (data.get('assigned_resellers') or [])}
+            data['assigned_resellers'] = [uid] if uid in assigned_ids else []
+            data['assigned_reseller_details'] = []
+        return data
+
 
 class ProductListSerializer(ProductSerializer):
     primary_image = serializers.SerializerMethodField()
@@ -133,12 +216,19 @@ class ProductListSerializer(ProductSerializer):
             'barcode',
             'description',
             'category',
+            'buying_price',
+            'selling_price',
             'wholesale_price',
+            'owner_profit',
             'points',
             'stock_mode',
             'status',
             'quantity',
             'last_piece',
+            'assigned_resellers',
+            'assigned_reseller_details',
+            'is_reseller_exclusive',
+            'assigned_to_me',
             'primary_image',
             'images',
             'branch_stock',
@@ -162,7 +252,9 @@ class ProductListSerializer(ProductSerializer):
 class ProductCreateInputSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     category = serializers.ChoiceField(choices=Product.Category.choices, required=False, allow_blank=True, default='')
-    wholesale_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    buying_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
+    selling_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), required=False)
+    wholesale_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), required=False)
     points = serializers.IntegerField(min_value=0, default=0)
     brand = serializers.CharField(required=False, allow_blank=True, default='')
     model = serializers.CharField(required=False, allow_blank=True, default='')
@@ -174,6 +266,15 @@ class ProductCreateInputSerializer(serializers.Serializer):
     branch_id = serializers.UUIDField(required=False, allow_null=True)
     initial_quantity = serializers.IntegerField(min_value=0, default=0)
     note = serializers.CharField(required=False, allow_blank=True, default='Initial stock')
+    assigned_resellers = serializers.ListField(child=serializers.UUIDField(), required=False, default=list)
+    is_reseller_exclusive = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if attrs.get('selling_price') is None and attrs.get('wholesale_price') is None:
+            raise serializers.ValidationError({'selling_price': 'Selling price is required.'})
+        if attrs.get('is_reseller_exclusive') and not attrs.get('assigned_resellers'):
+            raise serializers.ValidationError({'assigned_resellers': 'Assign at least one reseller when exclusive mode is enabled.'})
+        return attrs
 
 
 class StockBatchSerializer(serializers.ModelSerializer):

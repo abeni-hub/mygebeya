@@ -4,6 +4,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.audit.services import log_audit
 from apps.branches.models import Branch
 from apps.common.exceptions import ConflictError, DomainError, InsufficientStockError
@@ -59,13 +60,29 @@ def sync_product_status(product: Product) -> None:
         product.save(update_fields=['status', 'updated_at'])
 
 
+def _resolve_assigned_resellers(organization, raw_reseller_ids) -> list[User]:
+    if not raw_reseller_ids:
+        return []
+    str_ids = [str(rid) for rid in raw_reseller_ids if rid]
+    if not str_ids:
+        return []
+    users = list(
+        User.objects.filter(id__in=str_ids, organization=organization, role=User.Role.RESELLER)
+    )
+    if len(users) != len(set(str_ids)):
+        raise DomainError('One or more assigned resellers do not belong to your organization.')
+    return users
+
+
 @transaction.atomic
 def create_product(
     *,
     organization,
     user,
     name: str,
-    wholesale_price: Decimal,
+    wholesale_price: Decimal | None = None,
+    selling_price: Decimal | None = None,
+    buying_price: Decimal = Decimal('0.00'),
     category: str = '',
     points: int = 0,
     brand: str = '',
@@ -78,7 +95,21 @@ def create_product(
     branch: Branch | None = None,
     initial_quantity: int = 0,
     note: str = 'Initial stock',
+    assigned_resellers=None,
+    is_reseller_exclusive: bool = False,
 ):
+    eff_selling = selling_price if selling_price is not None else wholesale_price
+    eff_wholesale = wholesale_price if wholesale_price is not None else eff_selling
+    if eff_selling is None or eff_wholesale is None:
+        raise DomainError('Selling price is required.')
+    eff_buying = Decimal(str(buying_price or '0.00')).quantize(Decimal('0.01'))
+    eff_selling = Decimal(str(eff_selling)).quantize(Decimal('0.01'))
+    eff_wholesale = Decimal(str(eff_wholesale)).quantize(Decimal('0.01'))
+
+    reseller_objs = _resolve_assigned_resellers(organization, assigned_resellers)
+    if is_reseller_exclusive and not reseller_objs:
+        raise DomainError('Select at least one assigned reseller when marking a product as reseller-exclusive.')
+
     similar = find_similar_products(organization, brand=brand, model=model, variant=variant)
     product = Product.objects.create(
         organization=organization,
@@ -90,13 +121,20 @@ def create_product(
         manufacturer_model_number=manufacturer_model_number,
         description=description,
         category=category,
-        wholesale_price=wholesale_price,
+        buying_price=eff_buying,
+        selling_price=eff_selling,
+        wholesale_price=eff_wholesale,
         points=points,
         stock_mode=stock_mode,
+        is_reseller_exclusive=bool(is_reseller_exclusive),
         status=Product.Status.ACTIVE if (stock_mode == Product.StockMode.AVAILABILITY_ONLY or initial_quantity > 0) else Product.Status.SOLD_OUT,
         created_by=user,
         updated_by=user,
     )
+    if reseller_objs:
+        product.assigned_resellers.set(reseller_objs)
+
+    arrival_unit_cost = eff_buying if eff_buying > Decimal('0.00') else eff_selling
     if branch is not None:
         if branch.organization_id != organization.id:
             raise DomainError('Branch does not belong to your organization.')
@@ -105,7 +143,7 @@ def create_product(
                 product=product,
                 branch=branch,
                 quantity=initial_quantity,
-                unit_price=wholesale_price,
+                unit_price=arrival_unit_cost,
                 user=user,
                 note=note,
                 kind=StockMovement.Kind.OPENING,
@@ -123,7 +161,13 @@ def create_product(
         action='product.created',
         entity_type='Product',
         entity_id=str(product.id),
-        after_data={'code': product.code, 'name': product.name, 'initial_quantity': initial_quantity},
+        after_data={
+            'code': product.code,
+            'name': product.name,
+            'buying_price': str(eff_buying),
+            'selling_price': str(eff_selling),
+            'initial_quantity': initial_quantity,
+        },
     )
     return product, similar
 
@@ -144,7 +188,8 @@ def receive_stock(
     if branch.organization_id != product.organization_id:
         raise DomainError('Branch and product must belong to the same organization.')
 
-    price = unit_price if unit_price is not None else product.wholesale_price
+    default_cost = product.buying_price if Decimal(product.buying_price or 0) > Decimal('0.00') else product.effective_selling_price
+    price = unit_price if unit_price is not None else default_cost
     bs, _ = BranchStock.objects.select_for_update().get_or_create(
         product=product,
         branch=branch,
@@ -661,3 +706,123 @@ def seed_packaging_option_templates(*, organization) -> list[ProductOptionGroup]
             )
         created.append(grp)
     return created
+
+
+def get_product_history_data(*, product: Product) -> dict:
+    """Return chronological Stock-In logs and Per-Unit (piece-level) Sales History for a product."""
+    from django.db.models.functions import Coalesce
+    from apps.sales.models import SaleUnit
+
+    kind_labels = dict(StockMovement.Kind.choices)
+    # Physical additions to inventory (exclude reservation releases & transfer-cancel source restorations)
+    movements = (
+        StockMovement.objects.filter(
+            product=product,
+            quantity__gt=0,
+            kind__in=[
+                StockMovement.Kind.OPENING,
+                StockMovement.Kind.ARRIVAL,
+                StockMovement.Kind.RESTOCK,
+                StockMovement.Kind.ADJUSTMENT,
+                StockMovement.Kind.TRANSFER_IN,
+                StockMovement.Kind.RETURN,
+            ],
+        )
+        .exclude(kind=StockMovement.Kind.ADJUSTMENT, reference_type='StockTransfer')
+        .select_related('branch', 'recorded_by')
+        .order_by('-created_at')
+    )
+
+    stock_in_history = []
+    total_stock_in = 0
+    for mv in movements:
+        if mv.kind in (
+            StockMovement.Kind.OPENING,
+            StockMovement.Kind.ARRIVAL,
+            StockMovement.Kind.RESTOCK,
+            StockMovement.Kind.ADJUSTMENT,
+        ):
+            total_stock_in += mv.quantity
+        stock_in_history.append({
+            'id': str(mv.id),
+            'kind': mv.kind,
+            'kind_label': kind_labels.get(mv.kind, mv.kind.replace('-', ' ').title()),
+            'quantity': mv.quantity,
+            'previous_balance': mv.previous_balance,
+            'new_balance': mv.new_balance,
+            'branch_id': str(mv.branch_id) if mv.branch_id else None,
+            'branch_name': mv.branch.name if mv.branch_id else 'Unassigned branch',
+            'unit_price_at_arrival': (
+                f'{Decimal(mv.unit_price_at_arrival):.2f}' if mv.unit_price_at_arrival is not None else None
+            ),
+            'recorded_by_name': mv.recorded_by.full_name if mv.recorded_by_id else 'System',
+            'note': mv.note or '',
+            'created_at': mv.created_at.isoformat(),
+        })
+
+    units = (
+        SaleUnit.objects.filter(product=product)
+        .exclude(status=SaleUnit.Status.CANCELLED)
+        .annotate(effective_sold_at=Coalesce('sold_at', 'created_at'))
+        .select_related('sale', 'branch', 'reseller')
+        .order_by('-effective_sold_at', 'unit_number')
+    )
+
+    unit_sales_history = []
+    total_units_sold = 0
+    total_pending_units = 0
+    total_returned_units = 0
+    realized_owner_profit = Decimal('0.00')
+
+    for u in units:
+        if u.status == SaleUnit.Status.SOLD:
+            total_units_sold += 1
+            realized_owner_profit += Decimal(u.owner_profit or 0)
+        elif u.status == SaleUnit.Status.PENDING:
+            total_pending_units += 1
+        elif u.status == SaleUnit.Status.RETURNED:
+            total_returned_units += 1
+
+        unit_sales_history.append({
+            'id': str(u.id),
+            'sale_id': str(u.sale_id),
+            'sale_code': u.sale.code if u.sale_id else '',
+            'unit_number': u.unit_number,
+            'piece_code': u.piece_code,
+            'status': u.status,
+            'sold_at': u.sold_at.isoformat() if u.sold_at else None,
+            'created_at': u.created_at.isoformat(),
+            'branch_id': str(u.branch_id) if u.branch_id else None,
+            'branch_name': u.branch.name if u.branch_id else '',
+            'buyer_name': u.buyer_name,
+            'buyer_phone': u.buyer_phone,
+            'reseller_id': str(u.reseller_id) if u.reseller_id else None,
+            'reseller_name': u.reseller.full_name if u.reseller_id else ('Direct Shop' if u.sales_channel == 'direct-shop' else ''),
+            'sales_channel': u.sales_channel,
+            'buying_price': f'{Decimal(u.buying_price):.2f}',
+            'selling_price': f'{Decimal(u.selling_price):.2f}',
+            'customer_unit_price': f'{Decimal(u.customer_unit_price):.2f}',
+            'owner_profit': f'{Decimal(u.owner_profit):.2f}',
+        })
+
+    total_available = (
+        sum(bs.available_quantity for bs in product.branch_stocks.all())
+        if product.stock_mode == Product.StockMode.EXACT
+        else None
+    )
+
+    return {
+        'summary': {
+            'buying_price': f'{Decimal(product.buying_price or 0):.2f}',
+            'selling_price': f'{product.effective_selling_price:.2f}',
+            'owner_profit_per_unit': f'{product.owner_profit:.2f}',
+            'total_stock_in': total_stock_in,
+            'total_units_sold': total_units_sold,
+            'total_pending_units': total_pending_units,
+            'total_returned_units': total_returned_units,
+            'total_available': total_available,
+            'realized_owner_profit': f'{realized_owner_profit.quantize(Decimal("0.01")):.2f}',
+        },
+        'stock_in_history': stock_in_history,
+        'unit_sales_history': unit_sales_history,
+    }

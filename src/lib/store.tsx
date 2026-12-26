@@ -18,6 +18,7 @@ import type {
   Order,
   PointsLedgerEntry,
   Product,
+  ProductHistoryData,
   ProductOptionGroup,
   Promotion,
   Reservation,
@@ -60,6 +61,7 @@ import {
   apiRequest,
   clearTokens,
   fetchAllPages,
+  fetchProductHistory,
   getAccessToken,
   getRefreshToken,
   loginWithPassword,
@@ -171,6 +173,7 @@ interface StoreValue {
   // product actions
   saveProduct: (p: Product) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
+  loadProductHistory: (productId: string) => Promise<ProductHistoryData>;
   updateStock: (id: string, mode: Product['stockMode'], quantity: number | null, status: Product['status'], branchId?: string) => Promise<void>;
   saveOptionGroup: (input: {
     id?: string;
@@ -301,6 +304,13 @@ export function saleTotalOf(sale: Pick<Sale, 'unitPrice' | 'quantity'>): number 
 export function ownerDueOf(sale: Sale): number {
   if (typeof sale.ownerDue === 'number') return sale.ownerDue;
   return sale.wholesalePrice * sale.quantity + (sale.packagingFee ?? 0);
+}
+
+export function ownerProfitOf(sale: Pick<Sale, 'buyingPrice' | 'sellingPrice' | 'wholesalePrice' | 'quantity' | 'ownerProfit'>): number {
+  if (typeof sale.ownerProfit === 'number') return sale.ownerProfit;
+  const sp = sale.sellingPrice !== undefined && sale.sellingPrice > 0 ? sale.sellingPrice : sale.wholesalePrice;
+  const bp = sale.buyingPrice ?? 0;
+  return Math.round((sp - bp) * sale.quantity * 100) / 100;
 }
 
 function isUuid(id: string | undefined | null): boolean {
@@ -545,14 +555,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       if (isExisting) {
         const existing = products.find((x) => x.id === p.id);
+        const effSelling = p.sellingPrice !== undefined && p.sellingPrice > 0 ? p.sellingPrice : p.wholesalePrice;
+        const effBuying = p.buyingPrice !== undefined ? Math.max(0, p.buyingPrice) : 0;
         await apiRequest(`/products/${p.id}/`, {
           method: 'PATCH',
           body: JSON.stringify({
             name: p.name,
             description: p.description,
             category: p.category || '',
-            wholesale_price: p.wholesalePrice.toFixed(2),
+            buying_price: effBuying.toFixed(2),
+            selling_price: effSelling.toFixed(2),
+            wholesale_price: effSelling.toFixed(2),
             points: p.points,
+            assigned_resellers: p.assignedResellerIds ?? [],
+            is_reseller_exclusive: Boolean(p.isResellerExclusive),
           }),
         });
 
@@ -607,6 +623,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       } else {
         const initQty = p.stockMode === 'exact' ? (p.quantity ?? 0) : 0;
+        const effSelling = p.sellingPrice !== undefined && p.sellingPrice > 0 ? p.sellingPrice : p.wholesalePrice;
+        const effBuying = p.buyingPrice !== undefined ? Math.max(0, p.buyingPrice) : 0;
         const primaryBranchId =
           p.branchStock[0]?.branchId || (initQty > 0 ? currentBranchId || branches[0]?.id || null : null);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -616,12 +634,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             name: p.name,
             description: p.description,
             category: p.category || '',
-            wholesale_price: p.wholesalePrice.toFixed(2),
+            buying_price: effBuying.toFixed(2),
+            selling_price: effSelling.toFixed(2),
+            wholesale_price: effSelling.toFixed(2),
             points: p.points,
             stock_mode: p.stockMode || 'exact',
             branch_id: primaryBranchId,
             initial_quantity: initQty,
             note: 'Initial stock',
+            assigned_resellers: p.assignedResellerIds ?? [],
+            is_reseller_exclusive: Boolean(p.isResellerExclusive),
           }),
         });
         targetProductId = created.id;
@@ -657,6 +679,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setProducts((prev) => prev.filter((x) => x.id !== id));
     }, 'Product removed.');
   }, [runMutation]);
+
+  const loadProductHistory = useCallback(async (productId: string): Promise<ProductHistoryData> => {
+    return fetchProductHistory(productId);
+  }, []);
 
   const setBranchQuantity = useCallback(async (productId: string, branchId: string, quantity: number) => {
     const product = products.find((p) => p.id === productId);
@@ -1528,6 +1554,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       saveProduct,
       deleteProduct,
+      loadProductHistory,
       updateStock,
       saveOptionGroup,
       deleteOptionGroup,
@@ -1583,7 +1610,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       deliveryRecords, promotions, notifications, settings, branches, movements, transfers,
       productOptionGroups, weeklyReports, telegramDeliveryStatus, initialLoading,
       role, currentResellerId, currentBranchId, setRole,
-      toasts, pushToast, dismissToast, saveProduct, deleteProduct, updateStock,
+      toasts, pushToast, dismissToast, saveProduct, deleteProduct, loadProductHistory, updateStock,
       saveOptionGroup, deleteOptionGroup, seedDefaultOptionGroups,
       requestReservation,
       setReservationStatus, recordSale, recordInShopCheckout, correctSaleAttribution, correctOrderAttribution,

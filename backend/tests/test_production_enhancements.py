@@ -961,3 +961,184 @@ def test_delivery_area_auto_fee_and_required_customer_phone(api_client, org, own
     assert Decimal(ok_res.data['delivery_fee']) == Decimal('150.00')
     assert ok_res.data['delivery_fee_payer'] == 'customer'
     assert Decimal(ok_res.data['reseller_earning']) == Decimal('1200.00')
+
+
+@pytest.mark.django_db
+def test_phase1_pricing_owner_profit_stock_in_unit_sales_and_reseller_items(
+    api_client, org, owner_user, reseller_one, reseller_two, branches
+):
+    branch = branches['main']
+    api_client.force_authenticate(user=owner_user)
+
+    # 1. Create product with buying_price, selling_price, initial stock, and primary reseller assignment
+    prod_res = api_client.post(
+        '/api/v1/products/',
+        {
+            'name': 'Omega Seamaster Gold',
+            'category': 'Watches',
+            'buying_price': '3200.00',
+            'selling_price': '4600.00',
+            'points': 4,
+            'branch_id': str(branch.id),
+            'initial_quantity': 3,
+            'assigned_resellers': [str(reseller_one.id)],
+            'is_reseller_exclusive': False,
+        },
+        format='json',
+    )
+    assert prod_res.status_code == 201
+    prod_id = prod_res.data['id']
+    assert Decimal(prod_res.data['buying_price']) == Decimal('3200.00')
+    assert Decimal(prod_res.data['selling_price']) == Decimal('4600.00')
+    assert Decimal(prod_res.data['wholesale_price']) == Decimal('4600.00')
+    assert Decimal(prod_res.data['owner_profit']) == Decimal('1400.00')
+    assert [str(x) for x in prod_res.data['assigned_resellers']] == [str(reseller_one.id)]
+    assert prod_res.data['is_reseller_exclusive'] is False
+
+    # Create exclusive product assigned only to reseller_one
+    excl_res = api_client.post(
+        '/api/v1/products/',
+        {
+            'name': 'Exclusive Rolex Daytona',
+            'category': 'Watches',
+            'buying_price': '5000.00',
+            'selling_price': '7000.00',
+            'points': 6,
+            'branch_id': str(branch.id),
+            'initial_quantity': 2,
+            'assigned_resellers': [str(reseller_one.id)],
+            'is_reseller_exclusive': True,
+        },
+        format='json',
+    )
+    assert excl_res.status_code == 201
+    excl_id = excl_res.data['id']
+
+    # Invalid: exclusive product with no assigned_resellers must be rejected
+    bad_excl = api_client.post(
+        '/api/v1/products/',
+        {
+            'name': 'Invalid Exclusive',
+            'selling_price': '5000.00',
+            'is_reseller_exclusive': True,
+            'assigned_resellers': [],
+        },
+        format='json',
+    )
+    assert bad_excl.status_code == 400
+
+    # Log additional Stock-In batch (+2 units -> total 5 stocked)
+    restock = api_client.post(
+        '/api/v1/stock-batches/receive/',
+        {
+            'product': prod_id,
+            'branch': str(branch.id),
+            'quantity': 2,
+            'unit_price': '3200.00',
+            'note': 'Batch #2 replenishment',
+        },
+        format='json',
+    )
+    assert restock.status_code == 201
+
+    # Owner filtering by assigned_reseller & reseller_scope
+    tagged_list = api_client.get(f'/api/v1/products/?assigned_reseller={reseller_one.id}').data['results']
+    assert {p['id'] for p in tagged_list} == {prod_id, excl_id}
+    excl_only = api_client.get('/api/v1/products/?reseller_scope=exclusive').data['results']
+    assert [p['id'] for p in excl_only] == [excl_id]
+
+    # 2. Reseller privacy & exclusive access checks
+    api_client.force_authenticate(user=reseller_two)
+    r2_catalog = api_client.get('/api/v1/products/').data['results']
+    assert any(p['id'] == prod_id for p in r2_catalog)
+    assert all(p['id'] != excl_id for p in r2_catalog)
+    # Reseller cannot see buying_price or owner_profit or other reseller details
+    prod_for_r2 = next(p for p in r2_catalog if p['id'] == prod_id)
+    assert 'buying_price' not in prod_for_r2
+    assert 'owner_profit' not in prod_for_r2
+    assert prod_for_r2['assigned_to_me'] is False
+    # Reseller cannot access history endpoint
+    assert api_client.get(f'/api/v1/products/{prod_id}/history/').status_code == 403
+    # Reseller_two cannot reserve or sell reseller_one's exclusive item
+    assert api_client.post(
+        '/api/v1/reservations/',
+        {'product': excl_id, 'branch': str(branch.id), 'quantity': 1, 'customer_name': 'X'},
+        format='json',
+    ).status_code == 400
+    assert api_client.post(
+        '/api/v1/sales/',
+        {'product': excl_id, 'branch': str(branch.id), 'quantity': 1, 'unit_price': '8000.00', 'customer_name': 'Y'},
+        format='json',
+    ).status_code == 400
+
+    # 3. Assigned reseller (reseller_one) CAN view & sell 2 units of Omega Seamaster Gold
+    api_client.force_authenticate(user=reseller_one)
+    r1_catalog = api_client.get('/api/v1/products/').data['results']
+    omega_r1 = next(p for p in r1_catalog if p['id'] == prod_id)
+    excl_r1 = next(p for p in r1_catalog if p['id'] == excl_id)
+    assert omega_r1['assigned_to_me'] is True
+    assert excl_r1['assigned_to_me'] is True
+
+    sale_res = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': prod_id,
+            'branch': str(branch.id),
+            'quantity': 2,
+            'unit_price': '6800.00',
+            'customer_name': 'Samuel Tesfaye',
+            'customer_phone': '+251911777999',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'additional_expense': '350.00',
+            'expense_note': 'Packaging box',
+        },
+        format='json',
+    )
+    assert sale_res.status_code == 201
+    # Reseller view hides buying_price & owner_profit even on sales endpoint
+    assert 'buying_price' not in sale_res.data
+    assert 'owner_profit' not in sale_res.data
+    assert Decimal(sale_res.data['reseller_earning']) == Decimal('4050.00')  # 2*(6800-4600) - 350
+
+    # 4. Owner verifies strict Owner Profit on Sale AND full Stock-In + Piece-Level Unit Sales History
+    api_client.force_authenticate(user=owner_user)
+    sale_owner = api_client.get(f"/api/v1/sales/{sale_res.data['id']}/").data
+    assert Decimal(sale_owner['buying_price']) == Decimal('3200.00')
+    assert Decimal(sale_owner['selling_price']) == Decimal('4600.00')
+    # Strictly (4600 - 3200) * 2 = 2800.00, excluding any reseller margin/payout
+    assert Decimal(sale_owner['owner_profit']) == Decimal('2800.00')
+
+    hist = api_client.get(f'/api/v1/products/{prod_id}/history/').data
+    assert Decimal(hist['summary']['buying_price']) == Decimal('3200.00')
+    assert Decimal(hist['summary']['selling_price']) == Decimal('4600.00')
+    assert Decimal(hist['summary']['owner_profit_per_unit']) == Decimal('1400.00')
+    assert hist['summary']['total_stock_in'] == 5
+    assert hist['summary']['total_units_sold'] == 2
+    assert hist['summary']['total_available'] == 3
+    assert Decimal(hist['summary']['realized_owner_profit']) == Decimal('2800.00')
+
+    assert len(hist['stock_in_history']) == 2
+    assert {s['quantity'] for s in hist['stock_in_history']} == {3, 2}
+
+    assert len(hist['unit_sales_history']) == 2
+    assert [u['unit_number'] for u in hist['unit_sales_history']] == [1, 2]
+    for unit_row in hist['unit_sales_history']:
+        assert unit_row['buyer_name'] == 'Samuel Tesfaye'
+        assert unit_row['buyer_phone'] == '+251911777999'
+        assert unit_row['reseller_name'] == 'Selam Bekele'
+        assert unit_row['status'] == 'sold'
+        assert Decimal(unit_row['owner_profit']) == Decimal('1400.00')
+
+    # Partial return (1 of 2 pieces) marks 1 unit returned and updates realized_owner_profit cleanly
+    ret = api_client.post(
+        f"/api/v1/sales/{sale_res.data['id']}/return/",
+        {'quantity': 1, 'reason': 'One piece returned', 'physical_returned': True},
+        format='json',
+    )
+    assert ret.status_code == 201
+    hist_after_ret = api_client.get(f'/api/v1/products/{prod_id}/history/').data
+    statuses = [u['status'] for u in hist_after_ret['unit_sales_history']]
+    assert statuses.count('sold') == 1
+    assert statuses.count('returned') == 1
+    assert Decimal(hist_after_ret['summary']['realized_owner_profit']) == Decimal('1400.00')

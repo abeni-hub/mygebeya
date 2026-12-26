@@ -1,29 +1,16 @@
 import React, { useEffect, useState } from 'react';
+import { Lock, Users } from 'lucide-react';
 import { PRODUCT_CATEGORIES, type Product, type ProductCategory } from '@/types';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
-import { uid } from '@/lib/format';
-import { generateProductCode } from '@/lib/product';
-
-export const SAMPLE_PHOTOS = [
-  { url: 'https://images.pexels.com/photos/8839887/pexels-photo-8839887.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Black wristwatch' },
-  { url: 'https://images.pexels.com/photos/9561297/pexels-photo-9561297.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Rose gold watch' },
-  { url: 'https://images.pexels.com/photos/14312717/pexels-photo-14312717.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Roman numeral watch' },
-  { url: 'https://images.pexels.com/photos/9261531/pexels-photo-9261531.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Watch and jewelry' },
-  { url: 'https://images.pexels.com/photos/28977357/pexels-photo-28977357.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Chronograph on black' },
-  { url: 'https://images.pexels.com/photos/11638635/pexels-photo-11638635.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Silver chronograph' },
-  { url: 'https://images.pexels.com/photos/13273980/pexels-photo-13273980.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Chronograph brown strap' },
-  { url: 'https://images.pexels.com/photos/13273982/pexels-photo-13273982.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Watch on stone' },
-  { url: 'https://images.pexels.com/photos/12835319/pexels-photo-12835319.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Gold automatic watch' },
-  { url: 'https://images.pexels.com/photos/36339051/pexels-photo-36339051.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Black perfume bottle' },
-  { url: 'https://images.pexels.com/photos/22589350/pexels-photo-22589350.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Rose perfume' },
-  { url: 'https://images.pexels.com/photos/12456259/pexels-photo-12456259.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Golden perfume' },
-  { url: 'https://images.pexels.com/photos/32677205/pexels-photo-32677205.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Aviator sunglasses' },
-  { url: 'https://images.pexels.com/photos/10237074/pexels-photo-10237074.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Cat-eye sunglasses' },
-  { url: 'https://images.pexels.com/photos/27046143/pexels-photo-27046143.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Leather handbags' },
-  { url: 'https://images.pexels.com/photos/27174573/pexels-photo-27174573.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Brown handbag' },
-  { url: 'https://images.pexels.com/photos/27204287/pexels-photo-27204287.jpeg?auto=compress&cs=tinysrgb&h=650&w=940', alt: 'Crossbody bag' },
-];
+import { useStore } from '@/lib/store';
+import { cn, formatETB, uid } from '@/lib/format';
+import {
+  generateProductCode,
+  productBuyingPriceOf,
+  productSellingPriceOf,
+  SAMPLE_PHOTOS,
+} from '@/lib/product';
 
 export function ProductFormDialog({
   open,
@@ -36,14 +23,22 @@ export function ProductFormDialog({
   initial: Product | null;
   onSave: (p: Product) => Promise<void> | void;
 }) {
+  const { resellers } = useStore();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<string>('');
-  const [priceInput, setPriceInput] = useState('');
+  const [buyingPriceInput, setBuyingPriceInput] = useState('0');
+  const [sellingPriceInput, setSellingPriceInput] = useState('');
   const [pointsInput, setPointsInput] = useState('0');
   const [photos, setPhotos] = useState<Product['photos']>([]);
+  const [assignedResellerIds, setAssignedResellerIds] = useState<string[]>([]);
+  const [isResellerExclusive, setIsResellerExclusive] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const selectableResellers = resellers.filter(
+    (r) => r.status === 'active' || assignedResellerIds.includes(r.id),
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -52,33 +47,59 @@ export function ProductFormDialog({
       setName(initial.name);
       setDescription(initial.description ?? '');
       setCategory(initial.category ?? '');
-      setPriceInput(initial.wholesalePrice > 0 ? String(initial.wholesalePrice) : '');
+      const bp = productBuyingPriceOf(initial);
+      const sp = productSellingPriceOf(initial);
+      setBuyingPriceInput(String(bp));
+      setSellingPriceInput(sp > 0 ? String(sp) : '');
       setPointsInput(String(initial.points ?? 0));
       setPhotos(initial.photos.map((ph) => ({ ...ph })));
+      setAssignedResellerIds(initial.assignedResellerIds ?? []);
+      setIsResellerExclusive(Boolean(initial.isResellerExclusive));
     } else {
       setName('');
       setDescription('');
       setCategory('');
-      setPriceInput('');
+      setBuyingPriceInput('0');
+      setSellingPriceInput('');
       setPointsInput('0');
       setPhotos([]);
+      setAssignedResellerIds([]);
+      setIsResellerExclusive(false);
     }
   }, [open, initial]);
+
+  const parsedBuying = buyingPriceInput.trim() === '' ? 0 : Number(buyingPriceInput);
+  const parsedSelling = Number(sellingPriceInput);
+  const hasValidPrices = Number.isFinite(parsedBuying) && parsedBuying >= 0 && Number.isFinite(parsedSelling) && sellingPriceInput.trim() !== '';
+  const liveOwnerProfit = hasValidPrices ? Math.round((parsedSelling - parsedBuying) * 100) / 100 : null;
+
+  const toggleReseller = (id: string) => {
+    setAssignedResellerIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      if (next.length === 0) setIsResellerExclusive(false);
+      return next;
+    });
+  };
 
   const submit = async () => {
     if (saving) return;
     const trimmedName = name.trim();
-    const parsedPrice = Number(priceInput);
     const trimmedPoints = pointsInput.trim();
     const parsedPoints = Number(trimmedPoints);
 
     if (photos.length === 0) return setError('Please add at least one product photo.');
     if (!trimmedName) return setError('Product name is required.');
-    if (!priceInput.trim() || !Number.isFinite(parsedPrice) || parsedPrice <= 0) {
-      return setError('Price must be a positive number in ETB.');
+    if (!Number.isFinite(parsedBuying) || parsedBuying < 0) {
+      return setError('Buying price must be 0 or greater in ETB.');
+    }
+    if (!sellingPriceInput.trim() || !Number.isFinite(parsedSelling) || parsedSelling <= 0) {
+      return setError('Selling price must be a positive number in ETB.');
     }
     if (trimmedPoints === '' || !Number.isInteger(parsedPoints) || parsedPoints < 0) {
       return setError('Points must be a whole number (0 or more).');
+    }
+    if (isResellerExclusive && assignedResellerIds.length === 0) {
+      return setError('Select at least one assigned reseller for an exclusive item.');
     }
 
     const normalizedPhotos = photos.map((ph, idx) => ({
@@ -93,12 +114,17 @@ export function ProductFormDialog({
       description: description.trim(),
       category: (category || undefined) as ProductCategory | undefined,
       photos: normalizedPhotos,
-      wholesalePrice: parsedPrice,
+      buyingPrice: parsedBuying,
+      sellingPrice: parsedSelling,
+      wholesalePrice: parsedSelling,
+      ownerProfit: Math.round((parsedSelling - parsedBuying) * 100) / 100,
       points: parsedPoints,
       quantity: initial ? initial.quantity : 0,
       branchStock: initial ? initial.branchStock : [],
       stockMode: initial ? initial.stockMode : 'exact',
       status: initial ? initial.status : 'sold-out',
+      assignedResellerIds,
+      isResellerExclusive: assignedResellerIds.length > 0 ? isResellerExclusive : false,
       createdAt: initial?.createdAt || new Date().toISOString(),
     };
 
@@ -120,7 +146,7 @@ export function ProductFormDialog({
       onClose={() => !saving && onClose()}
       closeDisabled={saving}
       title={initial ? 'Edit product' : 'Add product'}
-      description="Add photos, product details, owner price, and reward points."
+      description="Set product photos, buying & selling prices, reward points, and optional reseller assignment."
       wide
       footer={
         <FormActions>
@@ -172,29 +198,137 @@ export function ProductFormDialog({
         </Field>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Price (ETB) *" hint="Owner price per unit.">
+          <Field label="Buying price (ETB)" hint="What the owner paid per unit (hidden from resellers).">
             <input
-              className="input"
+              id="product-buying-price"
+              className="input tabular-nums"
+              type="number"
+              min={0}
+              step="any"
+              value={buyingPriceInput}
+              onChange={(e) => setBuyingPriceInput(e.target.value)}
+              placeholder="e.g. 3200"
+            />
+          </Field>
+          <Field label="Selling price (ETB) *" hint="Owner selling price per unit (base price for resellers).">
+            <input
+              id="product-selling-price"
+              className="input tabular-nums"
               type="number"
               min={0.01}
               step="any"
-              value={priceInput}
-              onChange={(e) => setPriceInput(e.target.value)}
+              value={sellingPriceInput}
+              onChange={(e) => setSellingPriceInput(e.target.value)}
               placeholder="e.g. 4500"
             />
           </Field>
-          <Field label="Points *" hint="Whole number earned per unit sold (0 or more).">
-            <input
-              className="input"
-              type="number"
-              min={0}
-              step={1}
-              value={pointsInput}
-              onChange={(e) => setPointsInput(e.target.value)}
-              placeholder="e.g. 3"
-            />
-          </Field>
         </div>
+
+        <div className="rounded-xl border border-accent-border bg-accent-soft px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div>
+            <p className="font-medium text-ink">Owner profit per unit</p>
+            <p className="text-xs text-ink-muted">Strictly Selling price − Buying price (excludes any reseller share).</p>
+          </div>
+          <span
+            className={cn(
+              'font-bold text-base tabular-nums',
+              liveOwnerProfit !== null && liveOwnerProfit < 0 ? 'text-danger' : 'text-accent',
+            )}
+          >
+            {liveOwnerProfit !== null ? formatETB(liveOwnerProfit) : '—'}
+          </span>
+        </div>
+
+        <Field label="Points *" hint="Whole number earned per unit sold (0 or more).">
+          <input
+            className="input"
+            type="number"
+            min={0}
+            step={1}
+            value={pointsInput}
+            onChange={(e) => setPointsInput(e.target.value)}
+            placeholder="e.g. 3"
+          />
+        </Field>
+
+        {selectableResellers.length > 0 && (
+          <div className="rounded-xl border border-edge bg-surface-muted/60 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                <Users size={15} className="text-accent shrink-0" />
+                Reseller assignment (optional)
+              </div>
+              {assignedResellerIds.length > 0 && (
+                <button
+                  type="button"
+                  className="text-xs font-medium text-ink-muted hover:text-ink"
+                  onClick={() => {
+                    setAssignedResellerIds([]);
+                    setIsResellerExclusive(false);
+                  }}
+                >
+                  Clear ({assignedResellerIds.length})
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-ink-muted">
+              Tag this item as primarily or exclusively managed by specific resellers for fast filtering and stock control.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {selectableResellers.map((r) => {
+                const selected = assignedResellerIds.includes(r.id);
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => toggleReseller(r.id)}
+                    className={cn(
+                      'min-h-[36px] px-3 py-1 rounded-lg border text-xs font-medium transition-colors',
+                      selected
+                        ? 'bg-primary text-primary-fg border-primary'
+                        : 'bg-surface text-ink-secondary border-edge hover:border-edge-strong hover:text-ink',
+                    )}
+                  >
+                    {r.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            {assignedResellerIds.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsResellerExclusive(false)}
+                  className={cn(
+                    'rounded-lg border p-2.5 text-left transition-colors',
+                    !isResellerExclusive
+                      ? 'border-accent bg-surface ring-1 ring-accent'
+                      : 'border-edge bg-surface/60 text-ink-muted',
+                  )}
+                >
+                  <p className="text-xs font-semibold text-ink">Primary management</p>
+                  <p className="text-[11px] text-ink-muted mt-0.5">Tagged to selected resellers; visible to all resellers.</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsResellerExclusive(true)}
+                  className={cn(
+                    'rounded-lg border p-2.5 text-left transition-colors',
+                    isResellerExclusive
+                      ? 'border-accent bg-surface ring-1 ring-accent'
+                      : 'border-edge bg-surface/60 text-ink-muted',
+                  )}
+                >
+                  <p className="text-xs font-semibold text-ink flex items-center gap-1">
+                    <Lock size={12} className="text-accent" /> Exclusive access
+                  </p>
+                  <p className="text-[11px] text-ink-muted mt-0.5">Only selected resellers can see, reserve &amp; sell this item.</p>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {error && (
           <p className="alert-error" role="alert">{error}</p>

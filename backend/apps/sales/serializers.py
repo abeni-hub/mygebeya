@@ -30,6 +30,8 @@ class SaleSerializer(serializers.ModelSerializer):
             'customer_phone',
             'customer_reference',
             'quantity',
+            'buying_price',
+            'selling_price',
             'wholesale_price',
             'unit_price',
             'points_per_unit',
@@ -46,6 +48,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'expense_note',
             'reseller_earning',
             'owner_due',
+            'owner_profit',
             'promotion_discount',
             'promotion_snapshot',
             'points_earned',
@@ -55,6 +58,14 @@ class SaleSerializer(serializers.ModelSerializer):
             'created_at',
         ]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if request and request.user.is_authenticated and request.user.role == 'reseller':
+            data.pop('buying_price', None)
+            data.pop('owner_profit', None)
+        return data
 
     def get_reseller_name(self, obj) -> str:
         return obj.reseller.full_name if obj.reseller_id else ''
