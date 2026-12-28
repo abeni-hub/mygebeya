@@ -18,6 +18,8 @@ export const SETTINGS: AppSettings = {
   telegramOwnerUsername: 'Aben14i',
   telegramOwnerGroupId: '',
   telegramOwnerGroupTitle: '',
+  telegramPostingChannelId: '',
+  telegramPostingChannelTitle: '',
   imageStorage: {
     provider: 'Cloudflare R2 (planned)',
     optimizeImages: true,

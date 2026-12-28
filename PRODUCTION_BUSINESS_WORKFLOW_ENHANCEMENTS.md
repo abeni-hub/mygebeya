@@ -97,6 +97,19 @@ Before implementing changes, the existing backend apps and frontend workspace we
    - Added `send_telegram_photo_detailed()` (`backend/apps/integrations/telegram.py`) converting `.webp` uploads to JPEG and sending multipart image files from `default_storage` (or public image URLs) directly to Telegram Bot API `sendPhoto`, exposed via `TelegramSendPhotoView` with org scoping, reseller exclusivity guards, and `AuditLog` tracking (`telegram.photo_sent`).
    - Added [SendPhotoDialog.tsx](src/components/SendPhotoDialog.tsx) (`Share photo` via `navigator.share({ files })` + JPEG/PNG clipboard/download helpers + `Open Telegram DM` customer phone link + `Send via Telegram bot` to My Telegram, Owner Group, or `@username` / chat ID) accessible directly from **Products**, **Find Products**, **In-Shop Sales**, **Confirmed Orders**, **Sales**, and post-sale creation cards.
 
+### F. Phase 3: Telegram Posting & Post Scheduling
+
+1. **Immediate Posting & Scheduled Queue Model (`ScheduledTelegramPost` & `posting.py`):**
+   - Added `ScheduledTelegramPost` (`backend/apps/integrations/models.py`, indexed via `idx_tg_post_org_status_sched`) supporting destinations `channel`, `owner-group`, and `my-telegram`, modes `now` and `scheduled`, and lifecycle statuses `pending`, `processing`, `sent`, `failed`, and `cancelled`.
+   - Added `telegram_posting_channel_id`, `telegram_posting_channel_title`, and `telegram_channel_configured` on `OrganizationSettings`, and updated `inspect_telegram_chat_permissions()` (`backend/apps/integrations/telegram.py`) to inspect channel administrator `can_post_messages` rights.
+   - Implemented atomic due-post claiming and execution in [posting.py](backend/apps/integrations/posting.py) (`PENDING`/`FAILED` -> `PROCESSING` row claim -> external Bot API `sendPhoto` call outside DB locks -> `SENT`/`FAILED` persistence + `AuditLog` + owner `Notification`), preserving historical snapshots and ensuring scheduled captions use public selling price only (`buying_price` / `owner_profit` are never included).
+2. **Multi-Trigger Background Scheduler & Catch-Up Execution:**
+   - Added a 30-second daemon worker in [scheduler.py](backend/apps/integrations/scheduler.py) started from [apps.py](backend/apps/integrations/apps.py) (`IntegrationsConfig.ready()`) inside web server processes (automatically skipped during `pytest`, migrations, and management commands), plus catch-up `process_due_scheduled_posts()` on `GET /api/v1/integrations/telegram/scheduled-posts/` and a standalone CLI command (`python manage.py process_scheduled_telegram_posts` with optional `--loop`).
+3. **Product Upload, Quick Register, Settings & Scheduled Queue UI:**
+   - Added [TelegramPostSection.tsx](src/components/TelegramPostSection.tsx) inside both **Add / Edit Product** ([ProductForm.tsx](src/pages/owner/ProductForm.tsx)) and **Quick Register** ([QuickRegisterPage.tsx](src/pages/owner/QuickRegisterPage.tsx)): toggle **"Also post to Telegram"**, pick destination (`Telegram channel`, `Owner Telegram group`, or `My Telegram chat`), choose **"Post Now"** vs **"Schedule for Later"** (with `datetime-local` picker and quick presets such as **Tomorrow 9:00 AM** / **Tomorrow 2:00 PM** / **In 1 hour**), and review or edit the auto-generated public caption.
+   - Added [ScheduledPostsDialog.tsx](src/components/ScheduledPostsDialog.tsx) and a **Scheduled posts** queue button + live queue banner on [ProductsPage.tsx](src/pages/owner/ProductsPage.tsx) (`Queued`, `Sent`, `Failed`, `All` tabs) allowing owners/staff to **Edit** (photo selection, destination/channel, date/time, caption), **Post now** / **Retry now**, **Cancel** pending/failed posts before they go live, and trigger **Check due & refresh**.
+   - Added **Default Product Posting Channel** (`@username` / `-100...`), **Channel name**, and **Check bot channel permissions** in [SettingsPage.tsx](src/pages/owner/SettingsPage.tsx).
+
 ---
 
 ## 3. Database & API Changes
@@ -108,6 +121,8 @@ Before implementing changes, the existing backend apps and frontend workspace we
 | `accounts` | `ResellerProfile.bank_name`, `bank_account_number`, `bank_account_name` | `backend/apps/accounts/migrations/0004_resellerprofile_bank_account_name_and_more.py` |
 | `organizations` | `OrganizationSettings.weekly_bonus_points`, `weekly_bonus_min_points`, `telegram_owner_group_id`, `telegram_owner_group_title` | `backend/apps/organizations/migrations/0002_organizationsettings_telegram_owner_group_id_and_more.py` |
 | `organizations` | `OrganizationSettings.telegram_owner_username` (default `'Aben14i'`) | `backend/apps/organizations/migrations/0003_organizationsettings_telegram_owner_username.py` |
+| `organizations` | `OrganizationSettings.telegram_posting_channel_id`, `telegram_posting_channel_title` | `backend/apps/organizations/migrations/0004_organizationsettings_telegram_posting_channel_id_and_more.py` |
+| `integrations` | `ScheduledTelegramPost` (`idx_tg_post_org_status_sched`) | `backend/apps/integrations/migrations/0003_scheduledtelegrampost.py` |
 | `inventory` | `ProductOptionGroup`, `ProductOptionChoice` | `backend/apps/inventory/migrations/0003_productoptiongroup_productoptionchoice.py` |
 | `inventory` | `ProductOptionChoice.price`, `allow_custom_price` + safe migration adding Small/Large Watch Box (`300`/`450 ETB`) defaults | `backend/apps/inventory/migrations/0004_productoptionchoice_allow_custom_price_and_more.py` |
 | `inventory` | Enforce `is_required=True` on existing `Watch Packaging` groups | `backend/apps/inventory/migrations/0005_watch_packaging_required.py` |
@@ -138,9 +153,14 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `POST /api/v1/weekly-commission-reports/{id}/revise/` — creates `revision_number + 1` while archiving prior snapshot history.
   - `POST /api/v1/weekly-commission-reports/{id}/reconcile/` (`IsOwner`) — marks `matched` or `discrepancy` with audit notes.
 - **Telegram Delivery Config & Checks (`/api/v1/integrations/telegram/`):**
-  - `GET /api/v1/integrations/telegram/delivery-status/` — reports bot configuration, group config, and owner private `/start` readiness without exposing tokens.
-  - `POST /api/v1/integrations/telegram/verify-group/` (`IsOwner`) — verifies `getChat` and `getChatMember` message-sending rights.
+  - `GET /api/v1/integrations/telegram/delivery-status/` — reports bot configuration, group config, channel config (`channel_configured`, `channel_id`, `channel_title`), and owner private `/start` readiness without exposing tokens.
+  - `POST /api/v1/integrations/telegram/verify-group/` (`IsOwner`) — verifies `getChat` and `getChatMember` message-sending rights (`target='group'`, or `target='channel'` checking `can_post_messages`).
   - Webhook `/chatid` command inside Telegram groups — replies with the group chat ID for easy setup in Settings.
+- **Scheduled Telegram Product Posts (`/api/v1/integrations/telegram/scheduled-posts/`):**
+  - `GET / POST / PATCH` (`IsBranchStaffOrAbove`, resellers blocked with `403`) — lists queue (including catch-up execution of due pending posts), creates immediate (`mode='now'`) or future (`mode='scheduled'`) Telegram product posts, and edits pending/failed posts (`409 Conflict` if already sent).
+  - `POST /api/v1/integrations/telegram/scheduled-posts/{id}/send-now/` — immediately publishes or retries a pending/failed post.
+  - `POST /api/v1/integrations/telegram/scheduled-posts/{id}/cancel/` — cancels a pending/failed post cleanly without altering the product.
+  - `POST /api/v1/integrations/telegram/scheduled-posts/process-due/` — processes all currently due pending scheduled posts on demand.
 - **User & Profile Updates:**
   - `PATCH /api/v1/auth/me/` accepts `bank_name`, `bank_account_number`, `bank_account_name`.
   - `GET /api/v1/users/?role=reseller` allows `IsBranchStaffOrAbove` read-only lookup for referring resellers while `ResellerProfileSerializer` hides bank details from non-owners.
@@ -156,6 +176,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
 2. **Owner Setup Checklist in App (`Settings → Telegram Weekly Commission Delivery`):**
    - **Private Chat Delivery:** The owner must open the bot in Telegram, send `/start` in private chat, and open/sign in to the Mini App once so `TelegramIdentity` stores their `telegram_user_id` and private `chat_id` (bots cannot initiate Telegram DMs otherwise).
    - **Owner Group Delivery:** Add the bot as a member/administrator with permission to send messages in the owner Telegram group, run `/chatid` in that group (or copy the negative `-100...` group ID), paste it into **Settings → Owner Telegram Group Chat ID**, save Settings, and click **Check bot group permissions**.
+   - **Channel Product Posting & Scheduling:** Add the bot as an **Administrator** of the target Telegram channel with **Post Messages** permission, enter `@channel_username` or the channel `-100...` chat ID under **Settings → Default Product Posting Channel**, save Settings, and click **Check bot channel permissions**.
 
 ---
 
@@ -174,31 +195,21 @@ Before implementing changes, the existing backend apps and frontend workspace we
 - Command:
   `python manage.py makemigrations --check --dry-run --no-color --settings=config.settings.test`
   `python -m pytest tests -q --ds=config.settings.test`
-- Observed Result after final edit:
+- Observed Result after final backend edit:
   - `No changes detected` (0 pending model migrations).
-  - **`38 passed, 38 warnings in 18.29s`** (`0 failed`, `0 skipped`) across all 9 test modules:
-    - Existing suites (`test_implementation_fixes.py`, `test_phase1_auth_branches.py`, `test_phase2_3_inventory.py`, `test_phase4_reservations_orders.py`, `test_phase5_6_sales_delivery_rewards.py`, `test_phase7_8_settlements_security_telegram.py`, `test_qa_security_and_workflows.py`, `test_telegram_mini_app.py`): **30 passed**.
-    - New integration suite (`backend/tests/test_production_enhancements.py`): **8 passed**, covering:
-      1. Monday–Sunday cutoff excluding `Monday 00:05 AM` local time sales, exact Telegram message formatting, deductions, weekly bonus rules, graceful empty weeks, historical price immutability, and reseller bank privacy (`test_weekly_commission_report_cutoff_exact_format_and_bonus_rules`).
-      2. Telegram group & private delivery, `/start` & group-permission failure persistence (`502` + DB `FAILED`), duplicate submission lock (`409`), live reconciliation drift detection, controlled revision `v1 -> v2`, and `verify-group` / `delivery-status` endpoints (`test_weekly_report_telegram_submissions_failures_duplicates_revisions_and_reconciliation`).
-      3. Multi-product In-Shop Assisted checkout, reseller attribution & notifications, Direct Shop Sale (`reseller=None`, `0` commission/points), owner-only audited attribution reassignment with balanced `PointTransaction` adjustments, and atomic oversell/reservation stock rollback (`test_in_shop_assisted_multi_product_direct_shop_and_attribution_correction`).
-      4. Category-scoped required/optional packaging options, frozen snapshots after option deletion, and optional tracked packaging SKU stock deduction + `StockMovement` (`test_packaging_options_required_optional_snapshots_and_tracked_inventory`).
-      5. Mandatory Watch Packaging (`is_required=True`, allowing `0 ETB` `"Without original box"` or priced box/gift wrap), dynamic deduction of box/wrap fees (`300`/`350`/`450` ETB) from reseller earnings (`6600 - 4600 - 350 = 1650`), Weekly Commission Report formatted breakdown, and `@Aben14i` direct Telegram redirect & submission persistence (`test_dynamic_packaging_prices_and_owner_username_redirect`).
-      6. Delivery area auto-detected fee (`zone.estimated_fee`), simplified payer derivation, and required customer name + phone number validation on delivery (`test_delivery_area_auto_fee_and_required_customer_phone`).
-      7. Phase 1 buying/selling pricing & strict Owner Profit (`selling_price - buying_price`), stock-in logs, `SaleUnit` piece-level sales history, reseller exclusivity & redaction, and `GET /api/v1/products/{id}/history/` access control (`test_phase1_pricing_owner_profit_stock_in_unit_sales_and_reseller_items`).
-      8. Phase 2 auto-linked `Order` creation from standalone sales, `item_photo_url` / `customer_phone` / `customer_address` / `standard_caption` alignment across `Order` and `Sale` endpoints, Telegram `sendPhoto` multipart delivery & access/error checks, and stock restoration when cancelling an order (`test_phase2_standardized_order_caption_photo_sharing_and_bot_send`).
+  - **`39 passed, 39 warnings in 404.99s`** (`0 failed`, `0 skipped`) across all 9 test modules (existing suites + `backend/tests/test_production_enhancements.py`), including `test_phase3_telegram_posting_and_scheduling_workflows` covering channel Settings + verification, `403` reseller guard, immediate send, `409` sent-post immutability on edit/cancel, past-time `400` validation, future scheduling, edit/reschedule, due execution idempotency + notification, cancel, failed post persistence, and `send-now` retry.
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
-- Observed Result after final edit:
+- Observed Result after final frontend edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0`.
-  - `eslint .`: exited `0` (`0 errors, 6 warnings` — pre-existing `react-refresh/only-export-components` store hook/helper warnings).
-  - `vite build`: built in `6.43s` (`dist/assets/index-DFTwiGrC.js 573.78 kB`, `dist/assets/index-CW_RInJt.css 42.39 kB`).
+  - `eslint .`: exited `0` (`0 errors, 11 warnings` — pre-existing `react-refresh/only-export-components` helper/hook warnings).
+  - `vite build`: built in `24.95s` (`dist/assets/index-DTmSSPSM.js 597.57 kB`, `dist/assets/index-D2VsVMpN.css 42.50 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
 - Viewports & Modes Verified: Desktop (`1280x820`) and Telegram Mini App Mobile Dark Mode (`390x740` and `360x740`)
-- Observed Result (`status: "ALL_PASSED"` across all 21 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
+- Observed Result (`status: "ALL_PASSED"` across all 22 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
   - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays Small/Large Watch Box and Perfume/Glasses/Gift templates without horizontal overflow).
   - `productPricingAndResellerTag`: `PASSED` (editing **Fossil Grant Chronograph** displays live `Owner profit` `1,500 ETB` when setting `buying_price = 3,000 ETB` and tags `Primary: Selam Bekele`).
   - `productStockInHistory`: `PASSED` (opening `View & History`, logging `+2 pcs` stock-in increments total stock-in from `8 pcs` to `10 pcs` with zero overflow at `1280px`).
@@ -207,7 +218,8 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `dynamicPackagingEarningsDeduction`: `PASSED` (selecting `Large Watch Box` `450 ETB` + `Gift wrapped` custom numeric `200 ETB` keeps Total Sale `5,625 ETB`, shows `−650 ETB` packaging cost, and reduces Reseller commission live from `1,125 ETB` to `475 ETB`).
   - `inShopAssistedCheckout`: `PASSED` (owner **In-Shop Sales** compares products side-by-side, selects referring reseller, picks `Large Watch Box` + `Gift wrapped`, records sale atomically with attribution confirmation, verified at `1280px` and `360px`).
   - `inShopStandardOrderCard`: `PASSED` (post-checkout confirmation renders standardized `StandardOrderCard` with item photo, phone, pickup/delivery address, **Copy Order Caption**, and **Send photo** actions).
-  - `ownerSettingsTelegram`: `PASSED` (**Settings → Telegram Weekly Commission Delivery** shows Owner Telegram Username `Aben14i`, group config, and weekly bonus settings at `1280px`).
+  - `ownerSettingsTelegram`: `PASSED` (**Settings → Telegram Weekly Commission Delivery** saves `Default Product Posting Channel` `@mygebeya_test`, enables **Check bot channel permissions**, and verifies `owner-settings-1280` overflow-free).
+  - `telegramPostScheduling`: `PASSED` (editing **Fossil Grant Chronograph** toggles **Also post to Telegram** with prefilled `@mygebeya_test`, selects **Schedule for Later → Tomorrow 9:00 AM**, verifies `Scheduled posts (1)` banner/queue modal, edits caption cleanly, cancels post into **All (1) / Cancelled**, and verifies **Quick Register** Telegram scheduler with zero overflow at `1280px` and `360px`).
   - `ownerReconciliationTab`: `PASSED` (**Weekly Settlements → Commission reports** tab renders without overflow).
   - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge, `OWNER PROFIT`, and `1,500 ETB` cleanly).
   - `ownerConfirmedOrdersStandardized`: `PASSED` (**Orders & Reservations → Confirmed orders** displays item photo, customer phone, pickup/delivery address, Copy, and Photo actions without overflow at `1280px` and `360px`).
@@ -237,4 +249,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
 3. **Configure Telegram Group & Bonus Rules:**
    - Open **Settings → Business rules** to set desired `Weekly bonus points` and `Min weekly points for bonus` (defaults to `0`).
    - Add the Telegram bot to the owner group, run `/chatid` in the group, paste the chat ID into **Settings → Owner Telegram Group Chat ID**, save, and click **Check bot group permissions**.
+   - Add the Telegram bot as an Administrator with **Post Messages** rights in your product channel, enter `@channel_username` or `-100...` into **Settings → Default Product Posting Channel**, save, and click **Check bot channel permissions**.
    - Ensure the owner has sent `/start` once to the bot in private chat so private report delivery is ready.
+4. **Scheduled Post Execution in Production:**
+   - Due scheduled Telegram posts run automatically every 30 seconds via the web server background scheduler (`IntegrationsConfig.ready()`) and on catch-up when opening **Scheduled posts**. If needed as an external cron/one-off sweep, run `python manage.py process_scheduled_telegram_posts`.
