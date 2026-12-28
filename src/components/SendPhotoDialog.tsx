@@ -24,7 +24,7 @@ import {
   prepareProductImageFile,
   sendPhotoToTelegramViaBot,
 } from '@/lib/share';
-import { cn, formatETB } from '@/lib/format';
+import { cn } from '@/lib/format';
 import { orderedPhotos, productTitle } from '@/lib/product';
 import type { Product, ProductPhoto } from '@/types';
 
@@ -252,11 +252,6 @@ export function SendPhotoDialog({
                 alt={productLabel}
                 className="w-full max-h-72 object-contain"
               />
-              {target.product && (
-                <span className="absolute bottom-2.5 right-2.5 rounded-full bg-surface-raised/95 border border-edge px-2.5 py-1 text-xs font-bold text-ink shadow-card">
-                  {formatETB(target.product.sellingPrice ?? target.product.wholesalePrice)}
-                </span>
-              )}
             </div>
           ) : (
             <div className="h-44 grid place-items-center text-ink-muted">

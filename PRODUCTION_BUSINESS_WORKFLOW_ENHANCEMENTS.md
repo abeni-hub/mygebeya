@@ -87,6 +87,16 @@ Before implementing changes, the existing backend apps and frontend workspace we
    - Owners can assign one or more resellers to a product in either **Primary management** (tagged to selected, still visible to all resellers) or **Exclusive access** (`is_reseller_exclusive=True`, restricting viewing, reservation, In-Shop attribution, and direct selling strictly to assigned resellers across backend querysets/services and frontend catalogs).
    - Added `Reseller scope` & `Reseller` filters across Owner **Products** and **Inventory**, plus an **Assigned to me** filter and badges in Reseller **Find Products** and **Record Sale**.
 
+### E. Phase 2: Standardize Orders & Add Direct Photo Sharing
+
+1. **Standardized Order Creation, Display & One-Click Caption (`OrderSerializer`, `SaleSerializer`, `StandardOrderCard`, `formatOrderCaption`):**
+   - Standalone sales created via `POST /api/v1/sales/` (`create_sale` with `order=None`) now automatically create and link an `Order` + `OrderItem` + `DeliveryRecord.order` and keep linked order/delivery status synchronized on completion, failure, return, and cancellation (`transition_order_status`).
+   - Both `OrderSerializer` (with `OrderItemSerializer`) and `SaleSerializer` expose `item_photo_url` / `product_image_url`, `product_thumbnail_url`, `customer_address`, `delivery_method`, `delivery_zone_name`, `delivery_fee`, and `standard_caption` (formatted via `build_standard_order_caption()` matching `formatOrderCaption()`).
+   - Added reusable [StandardOrderCard.tsx](src/components/StandardOrderCard.tsx) and `CopyOrderCaptionButton` across order creation confirmations (**Record Sale**, **In-Shop Sales**), **Orders & Reservations → Confirmed orders**, **Sales**, and **My Activities → Orders & Sales**—always surfacing the **Item photo**, **Customer phone number**, and **Delivery address / Shop pickup** alongside a one-click **Copy Order Caption** button (plus `Phone` and `Delivery Address` columns in `Sales` CSV export).
+2. **Direct Watch/Product & Order Photo Sending (`SendPhotoDialog`, `POST /api/v1/integrations/telegram/send-photo/`):**
+   - Added `send_telegram_photo_detailed()` (`backend/apps/integrations/telegram.py`) converting `.webp` uploads to JPEG and sending multipart image files from `default_storage` (or public image URLs) directly to Telegram Bot API `sendPhoto`, exposed via `TelegramSendPhotoView` with org scoping, reseller exclusivity guards, and `AuditLog` tracking (`telegram.photo_sent`).
+   - Added [SendPhotoDialog.tsx](src/components/SendPhotoDialog.tsx) (`Share photo` via `navigator.share({ files })` + JPEG/PNG clipboard/download helpers + `Open Telegram DM` customer phone link + `Send via Telegram bot` to My Telegram, Owner Group, or `@username` / chat ID) accessible directly from **Products**, **Find Products**, **In-Shop Sales**, **Confirmed Orders**, **Sales**, and post-sale creation cards.
+
 ---
 
 ## 3. Database & API Changes
@@ -112,6 +122,8 @@ Before implementing changes, the existing backend apps and frontend workspace we
 
 ### New / Extended API Endpoints
 
+- **Telegram Direct Photo Sending (`/api/v1/integrations/telegram/send-photo/`):**
+  - `POST /api/v1/integrations/telegram/send-photo/` (`HasOrganization`) — sends a posted product/watch photo (with standardized order or product caption) via Bot API `sendPhoto` to `my-telegram`, `owner-group` (staff/owner), or a specified `@username`/`@channel`/chat ID, enforcing organization and reseller-exclusivity rules.
 - **Packaging Options (`/api/v1/product-options/`):**
   - `GET / POST / PATCH / DELETE /api/v1/product-options/` (role-filtered: resellers read active groups cleanly; owners manage configuration).
   - `POST /api/v1/product-options/seed-defaults/` (`IsOwner`) — seeds standard Watch, Perfume, Glasses, and Gift Wrapping groups.
@@ -164,9 +176,9 @@ Before implementing changes, the existing backend apps and frontend workspace we
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final edit:
   - `No changes detected` (0 pending model migrations).
-  - **`37 passed, 37 warnings in 6.25s`** (`0 failed`, `0 skipped`) across all 9 test modules:
+  - **`38 passed, 38 warnings in 18.29s`** (`0 failed`, `0 skipped`) across all 9 test modules:
     - Existing suites (`test_implementation_fixes.py`, `test_phase1_auth_branches.py`, `test_phase2_3_inventory.py`, `test_phase4_reservations_orders.py`, `test_phase5_6_sales_delivery_rewards.py`, `test_phase7_8_settlements_security_telegram.py`, `test_qa_security_and_workflows.py`, `test_telegram_mini_app.py`): **30 passed**.
-    - New integration suite (`backend/tests/test_production_enhancements.py`): **7 passed**, covering:
+    - New integration suite (`backend/tests/test_production_enhancements.py`): **8 passed**, covering:
       1. Monday–Sunday cutoff excluding `Monday 00:05 AM` local time sales, exact Telegram message formatting, deductions, weekly bonus rules, graceful empty weeks, historical price immutability, and reseller bank privacy (`test_weekly_commission_report_cutoff_exact_format_and_bonus_rules`).
       2. Telegram group & private delivery, `/start` & group-permission failure persistence (`502` + DB `FAILED`), duplicate submission lock (`409`), live reconciliation drift detection, controlled revision `v1 -> v2`, and `verify-group` / `delivery-status` endpoints (`test_weekly_report_telegram_submissions_failures_duplicates_revisions_and_reconciliation`).
       3. Multi-product In-Shop Assisted checkout, reseller attribution & notifications, Direct Shop Sale (`reseller=None`, `0` commission/points), owner-only audited attribution reassignment with balanced `PointTransaction` adjustments, and atomic oversell/reservation stock rollback (`test_in_shop_assisted_multi_product_direct_shop_and_attribution_correction`).
@@ -174,34 +186,40 @@ Before implementing changes, the existing backend apps and frontend workspace we
       5. Mandatory Watch Packaging (`is_required=True`, allowing `0 ETB` `"Without original box"` or priced box/gift wrap), dynamic deduction of box/wrap fees (`300`/`350`/`450` ETB) from reseller earnings (`6600 - 4600 - 350 = 1650`), Weekly Commission Report formatted breakdown, and `@Aben14i` direct Telegram redirect & submission persistence (`test_dynamic_packaging_prices_and_owner_username_redirect`).
       6. Delivery area auto-detected fee (`zone.estimated_fee`), simplified payer derivation, and required customer name + phone number validation on delivery (`test_delivery_area_auto_fee_and_required_customer_phone`).
       7. Phase 1 buying/selling pricing & strict Owner Profit (`selling_price - buying_price`), stock-in logs, `SaleUnit` piece-level sales history, reseller exclusivity & redaction, and `GET /api/v1/products/{id}/history/` access control (`test_phase1_pricing_owner_profit_stock_in_unit_sales_and_reseller_items`).
+      8. Phase 2 auto-linked `Order` creation from standalone sales, `item_photo_url` / `customer_phone` / `customer_address` / `standard_caption` alignment across `Order` and `Sale` endpoints, Telegram `sendPhoto` multipart delivery & access/error checks, and stock restoration when cancelling an order (`test_phase2_standardized_order_caption_photo_sharing_and_bot_send`).
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0`.
   - `eslint .`: exited `0` (`0 errors, 6 warnings` — pre-existing `react-refresh/only-export-components` store hook/helper warnings).
-  - `vite build`: exited `0`.
+  - `vite build`: built in `6.43s` (`dist/assets/index-DFTwiGrC.js 573.78 kB`, `dist/assets/index-CW_RInJt.css 42.39 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
 - Viewports & Modes Verified: Desktop (`1280x820`) and Telegram Mini App Mobile Dark Mode (`390x740` and `360x740`)
-- Observed Result (`status: "ALL_PASSED"`, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
+- Observed Result (`status: "ALL_PASSED"` across all 21 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
   - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays Small/Large Watch Box and Perfume/Glasses/Gift templates without horizontal overflow).
   - `productPricingAndResellerTag`: `PASSED` (editing **Fossil Grant Chronograph** displays live `Owner profit` `1,500 ETB` when setting `buying_price = 3,000 ETB` and tags `Primary: Selam Bekele`).
   - `productStockInHistory`: `PASSED` (opening `View & History`, logging `+2 pcs` stock-in increments total stock-in from `8 pcs` to `10 pcs` with zero overflow at `1280px`).
+  - `ownerProductSendPhotoDialog`: `PASSED` (**Products → Send photo** opens Telegram-style photo + editable caption preview dialog without overflow at `1280px`).
   - `watchPackagingRequired`: `PASSED` (attempting to submit a watch sale without choosing a Watch Packaging option is rejected with `'Please select an option for "Watch Packaging".'`).
   - `dynamicPackagingEarningsDeduction`: `PASSED` (selecting `Large Watch Box` `450 ETB` + `Gift wrapped` custom numeric `200 ETB` keeps Total Sale `5,625 ETB`, shows `−650 ETB` packaging cost, and reduces Reseller commission live from `1,125 ETB` to `475 ETB`).
   - `inShopAssistedCheckout`: `PASSED` (owner **In-Shop Sales** compares products side-by-side, selects referring reseller, picks `Large Watch Box` + `Gift wrapped`, records sale atomically with attribution confirmation, verified at `1280px` and `360px`).
+  - `inShopStandardOrderCard`: `PASSED` (post-checkout confirmation renders standardized `StandardOrderCard` with item photo, phone, pickup/delivery address, **Copy Order Caption**, and **Send photo** actions).
   - `ownerSettingsTelegram`: `PASSED` (**Settings → Telegram Weekly Commission Delivery** shows Owner Telegram Username `Aben14i`, group config, and weekly bonus settings at `1280px`).
   - `ownerReconciliationTab`: `PASSED` (**Weekly Settlements → Commission reports** tab renders without overflow).
   - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge, `OWNER PROFIT`, and `1,500 ETB` cleanly).
+  - `ownerConfirmedOrdersStandardized`: `PASSED` (**Orders & Reservations → Confirmed orders** displays item photo, customer phone, pickup/delivery address, Copy, and Photo actions without overflow at `1280px` and `360px`).
   - `ownerInventoryProfitAndUnitHistory`: `PASSED` (**Inventory** shows `OWNER PROFIT` & `1,500 ETB`, and clicking `History` opens **Unit Sales History (1 piece)** with `Walkin Test Customer`, `Selam Bekele`, and `Realized Owner Profit: 1,500 ETB`, verified at `1280px` and `360px`).
   - `resellerBankSave`: `PASSED` (Telegram Dark Mode `390px` **Profile** saves bank details via `PATCH /api/v1/auth/me/`).
   - `ownerUsernameRedirect`: `PASSED` (clicking **Send to Owner (@Aben14i)** invokes `openTelegramLink("https://t.me/Aben14i?text=...")` and marks report `Submitted via @Aben14i`).
   - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** shows `5625 - 4500 - 650 = 475` in the preview alongside saved bank account details).
   - `deliveryAreaAutoFee`: `PASSED` (`390px` **Record Sale** Step 1 removes `"Who pays the delivery fee?"`, selects `Piassa`, auto-populates `150 ETB`, and updates `Total to collect from customer` to `6,000 ETB`).
   - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** enforces required Watch Packaging, updates Estimated earnings dynamically from `1,350 ETB` to `1,050 ETB` for `Small Watch Box`, and requires `Customer name *` and `Customer phone *` before Step 3 review).
-  - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Sales** displays in-shop assisted sale, `Assisted by Kidus Haile`, `5,625 ETB`, commission `475 ETB`, `+3 pts`, `Large Watch Box`, and `Gift wrapped`).
+  - `resellerOrderCreatedCardAndPhotoDialog`: `PASSED` (submitting a reseller delivery order at `390px` renders the standardized **Order ORD-... created!** card with photo, customer phone, delivery address `Bole Atlas, House 22`, **Copy Order Caption**, and opens `SendPhotoDialog` pre-filled with the exact order caption).
+  - `resellerProductSendPhoto`: `PASSED` (`390px` **Find Products** shows **Send photo to customer** cleanly without overflow).
+  - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Orders** & **Sales** display standardized cards with item photo, phone, delivery address, **Copy Order Caption**, `In-shop assisted sale`, `Assisted by Kidus Haile`, `5,625 ETB`, commission `475 ETB`, `+3 pts`, `Large Watch Box`, and `Gift wrapped`).
 
 *Note:* Live delivery to real external Telegram Bot API servers / Telegram client app was verified via mocked `Telegram.WebApp` / Telegram HTTP responses in pytest and Settings integration rather than dispatching live messages to a production Telegram chat during automated runs.
 
