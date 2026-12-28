@@ -12,6 +12,7 @@ import {
   Plus,
   Receipt,
   Rows3,
+  Send,
   Trash2,
   Users,
   View,
@@ -31,6 +32,7 @@ import {
 import { Badge, AvailabilityBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { ProductOptionsDialog } from '@/components/ProductOptionsDialog';
+import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
 import { ProductFormDialog } from './ProductForm';
 import {
   cardThumbUrl,
@@ -86,11 +88,13 @@ export function ProductDetailDialog({
   onClose,
   onEdit,
   onUpdateStock,
+  onSendPhoto,
 }: {
   product: Product | null;
   onClose: () => void;
   onEdit?: (p: Product) => void;
   onUpdateStock?: (p: Product) => void;
+  onSendPhoto?: (p: Product) => void;
 }) {
   const { branches, products, loadProductHistory, recordArrival } = useStore();
   const [history, setHistory] = useState<ProductHistoryData | null>(null);
@@ -176,6 +180,11 @@ export function ProductDetailDialog({
       footer={
         <FormActions>
           <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+          {onSendPhoto && liveProduct.photos.length > 0 && (
+            <button type="button" className="btn-secondary" onClick={() => { onSendPhoto(liveProduct); onClose(); }}>
+              <Send size={15} /> Send photo
+            </button>
+          )}
           {onUpdateStock && liveProduct.stockMode === 'exact' && (
             <button type="button" className="btn-secondary" onClick={() => { onUpdateStock(liveProduct); onClose(); }}>
               <MapPin size={15} /> Adjust stock
@@ -517,6 +526,7 @@ export default function ProductsPage() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [stockTarget, setStockTarget] = useState<StockDialogState>(null);
   const [stockSaving, setStockSaving] = useState(false);
+  const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
 
   const filtered = useMemo(
     () =>
@@ -638,6 +648,9 @@ export default function ProductsPage() {
                   <button className="btn-secondary btn-action flex-1 sm:flex-none" onClick={() => setDetail(p)}>
                     <History size={13} /> View &amp; History
                   </button>
+                  <button className="btn-secondary btn-action" onClick={() => setPhotoTarget({ product: p, title: `Send photo — ${productTitle(p)}` })} aria-label={`Send photo ${productTitle(p)}`}>
+                    <Send size={13} /> <span className="hidden sm:inline">Send photo</span>
+                  </button>
                   <button className="btn-secondary btn-action flex-1 sm:flex-none" onClick={() => openStock(p)} disabled={p.stockMode !== 'exact'}>Stock</button>
                   <button className="btn-secondary btn-action" onClick={() => { setEditing(p); setFormOpen(true); }} aria-label={`Edit ${productTitle(p)}`}><Pencil size={14} /></button>
                   <button className="btn-danger btn-action" onClick={() => setDeleteTarget(p)} aria-label={`Delete ${productTitle(p)}`}><Trash2 size={14} /></button>
@@ -691,6 +704,7 @@ export default function ProductsPage() {
                       <td className="table-td text-right">
                         <div className="flex gap-1 justify-end">
                           <button className="btn-ghost btn-sm" onClick={() => setDetail(p)} aria-label="View"><View size={14} /></button>
+                          <button className="btn-ghost btn-sm" onClick={() => setPhotoTarget({ product: p, title: `Send photo — ${productTitle(p)}` })} aria-label={`Send photo ${productTitle(p)}`}><Send size={14} /></button>
                           <button className="btn-ghost btn-sm" onClick={() => openStock(p)} disabled={p.stockMode !== 'exact'} aria-label="Update stock"><Package size={14} /></button>
                           <button className="btn-ghost btn-sm" onClick={() => { setEditing(p); setFormOpen(true); }} aria-label="Edit"><Pencil size={14} /></button>
                           <button className="btn-ghost btn-sm text-danger hover:bg-danger-soft" onClick={() => setDeleteTarget(p)} aria-label="Delete"><Trash2 size={14} /></button>
@@ -707,7 +721,18 @@ export default function ProductsPage() {
 
       <ProductOptionsDialog open={optionsOpen} onClose={() => setOptionsOpen(false)} />
       <ProductFormDialog open={formOpen} onClose={() => setFormOpen(false)} initial={editing} onSave={saveProduct} />
-      <ProductDetailDialog product={detail} onClose={() => setDetail(null)} onEdit={(p) => { setEditing(p); setFormOpen(true); }} onUpdateStock={openStock} />
+      <ProductDetailDialog
+        product={detail}
+        onClose={() => setDetail(null)}
+        onEdit={(p) => { setEditing(p); setFormOpen(true); }}
+        onUpdateStock={openStock}
+        onSendPhoto={(p) => setPhotoTarget({ product: p, title: `Send photo — ${productTitle(p)}` })}
+      />
+      <SendPhotoDialog
+        open={!!photoTarget}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
       <ConfirmDeleteDialog
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}

@@ -1,5 +1,7 @@
 from decimal import Decimal
 from rest_framework import serializers
+from apps.inventory.serializers import primary_product_image_urls
+from apps.orders.services import build_standard_order_caption
 from .models import Sale, SaleReturn
 
 
@@ -8,6 +10,11 @@ class SaleSerializer(serializers.ModelSerializer):
     assisted_by_name = serializers.SerializerMethodField()
     order_code = serializers.SerializerMethodField()
     branch_name = serializers.CharField(source='branch.name', read_only=True)
+    customer_address = serializers.SerializerMethodField()
+    delivery_zone_name = serializers.SerializerMethodField()
+    product_image_url = serializers.SerializerMethodField()
+    product_thumbnail_url = serializers.SerializerMethodField()
+    standard_caption = serializers.SerializerMethodField()
 
     class Meta:
         model = Sale
@@ -19,6 +26,8 @@ class SaleSerializer(serializers.ModelSerializer):
             'product',
             'product_name_snapshot',
             'product_code_snapshot',
+            'product_image_url',
+            'product_thumbnail_url',
             'branch',
             'branch_name',
             'reseller',
@@ -28,6 +37,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'sales_channel',
             'customer_name',
             'customer_phone',
+            'customer_address',
             'customer_reference',
             'quantity',
             'buying_price',
@@ -43,6 +53,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'delivery_fee',
             'delivery_fee_payer',
             'delivery_zone',
+            'delivery_zone_name',
             'delivery_status',
             'additional_expense',
             'expense_note',
@@ -54,6 +65,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'points_earned',
             'status',
             'week_key',
+            'standard_caption',
             'completed_at',
             'created_at',
         ]
@@ -75,6 +87,50 @@ class SaleSerializer(serializers.ModelSerializer):
 
     def get_order_code(self, obj) -> str:
         return obj.order.code if obj.order_id else ''
+
+    def get_customer_address(self, obj) -> str:
+        if obj.delivery_record_id and obj.delivery_record.customer_address:
+            return obj.delivery_record.customer_address
+        if obj.order_id and obj.order.customer_address:
+            return obj.order.customer_address
+        return ''
+
+    def get_delivery_zone_name(self, obj) -> str:
+        return obj.delivery_zone.name if obj.delivery_zone_id else ''
+
+    def get_product_image_url(self, obj) -> str:
+        url, _ = primary_product_image_urls(obj.product)
+        return url
+
+    def get_product_thumbnail_url(self, obj) -> str:
+        _, thumb = primary_product_image_urls(obj.product)
+        return thumb
+
+    def get_standard_caption(self, obj) -> str:
+        return build_standard_order_caption(
+            order_code=self.get_order_code(obj) or obj.code,
+            items=[
+                {
+                    'name': obj.product_name_snapshot,
+                    'code': obj.product_code_snapshot,
+                    'quantity': obj.quantity,
+                    'unit_price': obj.unit_price,
+                    'selected_options': obj.selected_options,
+                    'packaging_notes': obj.packaging_notes,
+                    'packaging_fee': obj.packaging_fee,
+                }
+            ],
+            customer_name=obj.customer_name,
+            customer_phone=obj.customer_phone,
+            customer_address=self.get_customer_address(obj),
+            delivery_method=obj.delivery_method,
+            delivery_zone_name=self.get_delivery_zone_name(obj),
+            delivery_fee=obj.delivery_fee,
+            reseller_name=self.get_reseller_name(obj),
+            sales_channel=obj.sales_channel,
+            branch_name=obj.branch.name if obj.branch_id else '',
+            customer_reference=obj.customer_reference,
+        )
 
 
 class SaleCreateInputSerializer(serializers.Serializer):

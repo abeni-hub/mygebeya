@@ -38,8 +38,10 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     search_fields = ['code', 'customer_name', 'customer_phone', 'customer_reference', 'product_name_snapshot']
 
     def get_queryset(self):
-        qs = Sale.objects.filter(organization=self.request.user.organization).select_related(
-            'reseller', 'assisted_by', 'order', 'branch', 'product', 'delivery_zone'
+        qs = (
+            Sale.objects.filter(organization=self.request.user.organization)
+            .select_related('reseller', 'assisted_by', 'order', 'branch', 'product', 'delivery_zone', 'delivery_record')
+            .prefetch_related('product__images')
         )
         if self.request.user.role == 'reseller':
             qs = qs.filter(reseller=self.request.user)

@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { Bike, CheckCircle2, ChevronLeft, ChevronRight, Store } from 'lucide-react';
+import { Bike, CheckCircle2, ChevronLeft, ChevronRight, MapPin, Phone, Send, Store } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { Dialog, Field } from '@/components/Dialog';
 import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { PageHeader, SearchInput, Select } from '@/components/ui';
 import { PackagingOptionsPicker } from '@/components/PackagingOptionsPicker';
+import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
+import { CopyOrderCaptionButton, StandardOrderCard } from '@/components/StandardOrderCard';
 import {
   computePackagingTotal,
   createEmptyPackagingState,
@@ -12,9 +14,10 @@ import {
   validatePackagingSelections,
   type PackagingSelectionState,
 } from '@/lib/packaging';
+import { formatOrderCaption, resolveProductPhotoUrl, resolveSaleCaption } from '@/lib/orderCaption';
 import { cn, formatETB } from '@/lib/format';
 import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
-import type { DeliveryFeeMethod, DeliveryFeePayer, Product } from '@/types';
+import type { DeliveryFeeMethod, DeliveryFeePayer, Product, Sale } from '@/types';
 
 // Standalone wizard page
 export function RecordSalePage() {
@@ -106,8 +109,10 @@ function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
 const STEPS = ['Product & price', 'Pickup or delivery', 'Customer details', 'Review & submit'];
 
 function SaleWizard({ product, onDone }: { product: Product; onDone: () => void }) {
-  const { branches, zones, productOptionGroups, recordSale } = useStore();
+  const { branches, zones, resellers, productOptionGroups, currentUser, recordSale } = useStore();
   const [step, setStep] = useState(0);
+  const [createdSale, setCreatedSale] = useState<Sale | null>(null);
+  const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
 
   const defaultBranchId =
     product.branchStock.find((b) => b.quantity > 0)?.branchId ??
@@ -192,7 +197,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
     if (!customerPhone.trim()) return setError('Customer phone number is required.');
     setSubmitting(true);
     try {
-      await recordSale({
+      const saved = await recordSale({
         productId: product.id,
         branchId: branchId || undefined,
         quantity,
@@ -211,13 +216,125 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
         additionalExpense: additionalExpense > 0 ? additionalExpense : 0,
         expenseNote: expenseNote.trim(),
       });
-      onDone();
+      setCreatedSale(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to record sale.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const selectedBranchObj = branches.find((b) => b.id === branchId);
+  const draftSelectedOptions = serializePackagingSelections(product, productOptionGroups, packaging).map((sel) => {
+    const g = productOptionGroups.find((x) => x.id === sel.groupId);
+    const c = g?.choices.find((x) => x.id === sel.choiceId);
+    return {
+      groupId: sel.groupId,
+      groupName: g?.name ?? '',
+      choiceId: sel.choiceId,
+      choiceLabel: c?.label ?? '',
+      price: sel.price,
+    };
+  });
+  const previewCaption = formatOrderCaption({
+    items: [
+      {
+        name: product.name,
+        code: product.code,
+        quantity,
+        unitPrice,
+        selectedOptions: draftSelectedOptions,
+        packagingNotes: packaging.notes.trim(),
+        packagingFee: packagingTotal,
+      },
+    ],
+    customerName: customerName.trim(),
+    customerPhone: customerPhone.trim(),
+    customerAddress: method === 'delivery' ? address.trim() : '',
+    deliveryMethod: method,
+    deliveryZoneName: zone?.name ?? '',
+    deliveryFee: deliveryFeeApplied,
+    resellerName: currentUser?.full_name ?? '',
+    branchName: selectedBranchObj?.name ?? '',
+  });
+  const productPhotoUrl = resolveProductPhotoUrl(product);
+
+  if (createdSale) {
+    const createdCaption = resolveSaleCaption(createdSale, [product], resellers, zones, branches);
+    const createdPhoto = createdSale.productImageUrl || productPhotoUrl;
+    return (
+      <div className="space-y-4">
+        <div className="rounded-xl border border-accent-border bg-accent-soft p-3.5 flex items-center gap-2.5">
+          <CheckCircle2 size={20} className="text-accent shrink-0" />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-ink">
+              Order {createdSale.orderCode || createdSale.code} created!
+            </p>
+            <p className="text-xs text-ink-secondary">
+              Copy the standardized order caption or send the watch/product photo directly to the customer.
+            </p>
+          </div>
+        </div>
+
+        <StandardOrderCard
+          code={createdSale.orderCode || createdSale.code}
+          photoUrl={createdPhoto}
+          itemTitle={`${productTitle(product)} ×${createdSale.quantity}`}
+          items={[
+            {
+              productName: product.name,
+              productCode: product.code,
+              quantity: createdSale.quantity,
+              unitPrice: createdSale.unitPrice,
+              selectedOptions: createdSale.selectedOptions,
+              packagingNotes: createdSale.packagingNotes,
+              packagingFee: createdSale.packagingFee,
+            },
+          ]}
+          totalAmount={createdSale.unitPrice * createdSale.quantity}
+          customerName={createdSale.customerName}
+          customerPhone={createdSale.customerPhone}
+          customerAddress={createdSale.customerAddress}
+          deliveryMethod={createdSale.deliveryMethod}
+          deliveryZoneName={createdSale.deliveryZoneName || zone?.name}
+          deliveryFee={createdSale.deliveryFee}
+          branchName={createdSale.branchName || selectedBranchObj?.name}
+          resellerLabel={currentUser?.full_name}
+          caption={createdCaption}
+          statusBadge={
+            <Badge tone={createdSale.status === 'completed' ? 'green' : 'amber'}>
+              {createdSale.status === 'completed' ? 'Completed' : 'Pending delivery'}
+            </Badge>
+          }
+          onSendPhoto={() =>
+            setPhotoTarget({
+              product,
+              fallbackPhotoUrl: createdPhoto,
+              orderId: createdSale.orderId ?? undefined,
+              saleId: createdSale.id,
+              customerName: createdSale.customerName,
+              customerPhone: createdSale.customerPhone,
+              customerAddress: createdSale.customerAddress,
+              defaultCaption: createdCaption,
+              title: 'Send product photo & order caption',
+            })
+          }
+        />
+
+        <div className="flex justify-end pt-2 border-t border-edge">
+          <button type="button" className="btn-primary w-full sm:w-auto" onClick={onDone}>
+            Done
+          </button>
+        </div>
+
+        <SendPhotoDialog
+          open={!!photoTarget}
+          target={photoTarget}
+          onClose={() => setPhotoTarget(null)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -386,7 +503,34 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
 
       {step === 3 && (
         <div className="space-y-4">
-          <div className="card p-4 space-y-2 text-sm">
+          <div className="card p-4 space-y-3 text-sm">
+            <div className="flex items-start gap-3 pb-3 border-b border-edge">
+              {productPhotoUrl ? (
+                <img
+                  src={productPhotoUrl}
+                  alt={product.name}
+                  className="w-16 h-16 rounded-xl object-cover border border-edge shrink-0"
+                  decoding="async"
+                />
+              ) : null}
+              <div className="min-w-0 flex-1 space-y-1 text-xs">
+                <p className="font-semibold text-sm text-ink break-words">
+                  {productTitle(product)} ×{quantity}
+                </p>
+                <p className="inline-flex items-center gap-1 text-ink-secondary">
+                  <Phone size={12} className="text-accent shrink-0" />
+                  <span>{customerName || 'Customer'} · {customerPhone || 'Not provided'}</span>
+                </p>
+                <p className="flex items-start gap-1 text-ink-secondary">
+                  <MapPin size={12} className="text-accent shrink-0 mt-0.5" />
+                  <span className="break-words">
+                    {method === 'delivery'
+                      ? address.trim() || zone?.name || 'Delivery address not provided'
+                      : `Shop pickup${selectedBranchObj ? ` — ${selectedBranchObj.name}` : ''}`}
+                  </span>
+                </p>
+              </div>
+            </div>
             <Row label="Product" value={`${productTitle(product)} ×${quantity}`} />
             <Row label="Product code" value={product.code} />
             <Row label="Customer price" value={`${formatETB(unitPrice)} / unit`} />
@@ -425,6 +569,26 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
               </>
             )}
             {customerName && <Row label="Customer" value={`${customerName}${customerPhone ? ` · ${customerPhone}` : ''}`} />}
+            <div className="pt-2 border-t border-edge flex flex-wrap gap-2 justify-end">
+              <CopyOrderCaptionButton caption={previewCaption} size="sm" />
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() =>
+                  setPhotoTarget({
+                    product,
+                    fallbackPhotoUrl: productPhotoUrl,
+                    customerName: customerName.trim(),
+                    customerPhone: customerPhone.trim(),
+                    customerAddress: method === 'delivery' ? address.trim() : '',
+                    defaultCaption: previewCaption,
+                    title: 'Send product photo & order caption',
+                  })
+                }
+              >
+                <Send size={13} /> Send photo
+              </button>
+            </div>
           </div>
           <div className="rounded-xl bg-primary text-primary-fg p-4 flex items-center justify-between gap-2">
             <div>
@@ -451,6 +615,12 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
           <button className="btn-primary" disabled={submitting} onClick={() => void submit()}><CheckCircle2 size={16} /> {submitting ? 'Submitting...' : 'Submit sale'}</button>
         )}
       </div>
+
+      <SendPhotoDialog
+        open={!!photoTarget}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
     </div>
   );
 }

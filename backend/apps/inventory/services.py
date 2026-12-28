@@ -63,7 +63,7 @@ def sync_product_status(product: Product) -> None:
 def _resolve_assigned_resellers(organization, raw_reseller_ids) -> list[User]:
     if not raw_reseller_ids:
         return []
-    str_ids = [str(rid) for rid in raw_reseller_ids if rid]
+    str_ids = [str(getattr(rid, 'id', rid)) for rid in raw_reseller_ids if rid]
     if not str_ids:
         return []
     users = list(

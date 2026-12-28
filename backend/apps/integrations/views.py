@@ -1,6 +1,7 @@
 import hmac
 from django.conf import settings
 from django.core.cache import cache
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -11,15 +12,24 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import User
 from apps.accounts.serializers import UserSerializer
-from apps.common.exceptions import ConflictError
+from apps.audit.services import log_audit
+from apps.common.exceptions import ConflictError, DomainError
 from apps.common.permissions import HasOrganization, IsOwner
+from apps.inventory.models import Product, ProductImage
+from apps.inventory.serializers import primary_product_image_obj
+from apps.orders.models import Order
+from apps.orders.serializers import OrderSerializer
+from apps.orders.services import _fmt_caption_etb
 from apps.organizations.models import OrganizationSettings
+from apps.sales.models import Sale
+from apps.sales.serializers import SaleSerializer
 from .models import TelegramIdentity, TelegramWebhookEvent
 from .telegram import (
     build_bot_command_response,
     inspect_telegram_chat_permissions,
     send_telegram_message,
     send_telegram_message_detailed,
+    send_telegram_photo_detailed,
     verify_telegram_webapp_init_data,
 )
 
@@ -357,6 +367,130 @@ class TelegramVerifyPrivateView(APIView):
                 'owner_linked': True,
                 'owner_private_ready': False,
                 'detail': f'{err} Open {bot_hint} in Telegram and tap /start once, then retry.',
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class TelegramSendPhotoView(APIView):
+    """Send a posted product photo with standardized caption directly through the shop's Telegram bot."""
+
+    permission_classes = [HasOrganization]
+
+    def post(self, request):
+        product_id = request.data.get('product')
+        if not product_id:
+            raise DomainError('product is required.')
+
+        product = get_object_or_404(
+            Product.objects.prefetch_related('images', 'assigned_resellers'),
+            id=product_id,
+            organization=request.user.organization,
+        )
+        if request.user.role == User.Role.RESELLER and product.is_reseller_exclusive:
+            if not product.assigned_resellers.filter(id=request.user.id).exists():
+                return Response({'detail': 'Not allowed for this exclusive product.'}, status=status.HTTP_403_FORBIDDEN)
+
+        image_id = request.data.get('image_id')
+        if image_id:
+            img = get_object_or_404(ProductImage, id=image_id, product=product)
+        else:
+            img = primary_product_image_obj(product)
+        if img is None or (not img.url and not img.storage_key):
+            raise DomainError('This product does not have a photo to send yet.')
+
+        destination = (request.data.get('destination') or 'my-telegram').strip().lower()
+        if destination not in ('my-telegram', 'owner-group', 'chat'):
+            raise DomainError('Invalid destination. Choose my-telegram, owner-group, or chat.')
+
+        bot_username = (getattr(settings, 'TELEGRAM_BOT_USERNAME', '') or '').lstrip('@')
+        bot_hint = f'@{bot_username}' if bot_username else 'your shop Telegram bot'
+
+        target_chat_id = None
+        if destination == 'my-telegram':
+            ident = getattr(request.user, 'telegram_identity', None)
+            if not ident:
+                raise DomainError(
+                    f'Your account is not linked to Telegram yet. Open {bot_hint}, launch the Mini App once, or tap /start in private chat.'
+                )
+            target_chat_id = ident.chat_id or ident.telegram_user_id
+        elif destination == 'owner-group':
+            if request.user.role == User.Role.RESELLER:
+                return Response({'detail': 'Only owners or staff can post photos to the owner group.'}, status=status.HTTP_403_FORBIDDEN)
+            org_settings = OrganizationSettings.objects.filter(organization=request.user.organization).first()
+            target_chat_id = (
+                (org_settings.telegram_owner_group_id if org_settings else '')
+                or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')
+            ).strip()
+            if not target_chat_id:
+                raise DomainError('Owner Telegram group chat ID is not configured in Settings.')
+        else:
+            raw_chat = (request.data.get('chat_id') or '').strip()
+            if not raw_chat:
+                raise DomainError('Provide a Telegram @channel, @username, or chat ID.')
+            if not raw_chat.startswith('@') and not raw_chat.lstrip('-').isdigit():
+                raw_chat = f'@{raw_chat}'
+            target_chat_id = raw_chat
+
+        caption = (request.data.get('caption') or '').strip()
+        if not caption:
+            order_id = request.data.get('order')
+            sale_id = request.data.get('sale')
+            if order_id:
+                order_filters = {'id': order_id, 'organization': request.user.organization}
+                if request.user.role == User.Role.RESELLER:
+                    order_filters['reseller'] = request.user
+                order = get_object_or_404(
+                    Order.objects.select_related('reseller', 'branch', 'delivery_record__zone').prefetch_related('items', 'sales__delivery_zone'),
+                    **order_filters,
+                )
+                caption = OrderSerializer(order).get_standard_caption(order)
+            elif sale_id:
+                sale_filters = {'id': sale_id, 'organization': request.user.organization}
+                if request.user.role == User.Role.RESELLER:
+                    sale_filters['reseller'] = request.user
+                sale = get_object_or_404(
+                    Sale.objects.select_related('product', 'reseller', 'branch', 'delivery_zone', 'delivery_record', 'order'),
+                    **sale_filters,
+                )
+                caption = SaleSerializer(sale).get_standard_caption(sale)
+            else:
+                caption = f'{product.name} ({product.code})\nPrice: {_fmt_caption_etb(product.effective_selling_price)}'
+                if product.description:
+                    caption += f'\n{product.description[:280]}'
+
+        result = send_telegram_photo_detailed(
+            chat_id=target_chat_id,
+            photo_url=img.url,
+            storage_key=img.storage_key,
+            mime_type=img.mime_type,
+            caption=caption,
+        )
+        if not result.get('ok'):
+            return Response(
+                {'detail': result.get('error') or 'Failed to send photo via Telegram bot.'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        log_audit(
+            organization=request.user.organization,
+            user=request.user,
+            action='telegram.photo_sent',
+            entity_type='ProductImage',
+            entity_id=str(img.id),
+            after_data={
+                'product_id': str(product.id),
+                'destination': destination,
+                'target_chat_id': str(target_chat_id),
+                'message_id': result.get('message_id'),
+            },
+        )
+        return Response(
+            {
+                'ok': True,
+                'message_id': result.get('message_id'),
+                'destination': destination,
+                'photo_url': img.url,
             },
             status=status.HTTP_200_OK,
         )

@@ -232,6 +232,8 @@ export interface OrderItemDetail {
   productId: string;
   productName: string;
   productCode: string;
+  productImageUrl?: string;
+  productThumbnailUrl?: string;
   wholesalePrice: number;
   unitPrice: number;
   pointsPerUnit: number;
@@ -256,6 +258,11 @@ export interface Order {
   customerPhone: string;
   customerAddress: string;
   customerReference?: string;
+  itemPhotoUrl?: string;
+  deliveryMethod?: DeliveryMethod;
+  deliveryZoneName?: string;
+  deliveryFee?: number;
+  standardCaption?: string;
   quantity: number;
   unitPrice: number; // agreed selling price per unit
   items?: OrderItemDetail[];
@@ -300,6 +307,8 @@ export interface Sale {
   orderCode?: string;
   productId: string;
   productName?: string;
+  productImageUrl?: string;
+  productThumbnailUrl?: string;
   branchId?: string;
   branchName?: string;
   resellerId: string | null;
@@ -309,6 +318,7 @@ export interface Sale {
   salesChannel?: SalesChannel;
   customerName: string;
   customerPhone: string;
+  customerAddress?: string;
   customerReference?: string;
   quantity: number;
   buyingPrice?: number;
@@ -329,9 +339,11 @@ export interface Sale {
   deliveryFee: number;
   deliveryFeePayer: DeliveryFeePayer;
   deliveryZoneId: string | null;
+  deliveryZoneName?: string;
   deliveryStatus: DeliveryStatus;
   status: SaleStatus;
   pointsEarned: number;
+  standardCaption?: string;
   completedAt?: string | null;
   createdAt: string;
   weekKey: string;

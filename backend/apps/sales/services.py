@@ -279,8 +279,43 @@ def create_sale(
     eff_buying = Decimal(product.buying_price or 0).quantize(Decimal('0.01'))
     owner_profit = calculate_owner_profit(buying_price=eff_buying, selling_price=eff_selling, quantity=quantity)
 
+    is_pickup_completed = bool(complete_immediately and delivery_method == 'pickup')
+    initial_delivery_status = DeliveryRecord.Status.DELIVERED if is_pickup_completed else DeliveryRecord.Status.PENDING
+    if order is None:
+        order = Order.objects.create(
+            organization=organization,
+            reseller=reseller,
+            assisted_by=assisted_by,
+            sales_channel=sales_channel,
+            branch=branch,
+            customer_name=customer_name,
+            customer_phone=customer_phone,
+            customer_address=customer_address,
+            customer_reference=customer_reference,
+            order_status=Order.OrderStatus.COMPLETED if is_pickup_completed else Order.OrderStatus.CONFIRMED,
+            delivery_status=initial_delivery_status,
+            payment_status=Order.PaymentStatus.PAID if is_pickup_completed else Order.PaymentStatus.UNPAID,
+        )
+        OrderItem.objects.create(
+            order=order,
+            product=product,
+            product_name_snapshot=product.name,
+            product_code_snapshot=product.code,
+            wholesale_price_snapshot=eff_selling,
+            unit_price=unit_price,
+            points_per_unit_snapshot=points_per_unit,
+            quantity=quantity,
+            selected_options=option_snaps,
+            packaging_notes=packaging_notes,
+            packaging_fee=total_packaging_fee,
+        )
+        created_new_order = True
+    else:
+        created_new_order = False
+
     delivery_rec = DeliveryRecord.objects.create(
         organization=organization,
+        order=order if created_new_order else None,
         method=delivery_method,
         fee_method=delivery_fee_method,
         estimated_fee=delivery_fee,
@@ -289,7 +324,7 @@ def create_sale(
         zone=delivery_zone,
         customer_phone=customer_phone,
         customer_address=customer_address,
-        status=DeliveryRecord.Status.DELIVERED if (delivery_method == 'pickup' and complete_immediately) else DeliveryRecord.Status.PENDING,
+        status=initial_delivery_status,
     )
 
     sale = Sale.objects.create(
@@ -380,6 +415,13 @@ def _complete_sale_locked(*, sale: Sale, user, emit_alerts: bool = True) -> Sale
     sale.points_earned = (sale.points_per_unit * sale.quantity) if sale.reseller_id else 0
     sale.completed_at = timezone.now()
     sale.save(update_fields=['status', 'delivery_status', 'points_earned', 'completed_at', 'updated_at'])
+    if sale.order_id:
+        sibling_incomplete = Sale.objects.filter(order_id=sale.order_id).exclude(status=Sale.Status.COMPLETED).exists()
+        order_fields: dict = {'delivery_status': DeliveryRecord.Status.DELIVERED}
+        if not sibling_incomplete:
+            order_fields['order_status'] = Order.OrderStatus.COMPLETED
+            order_fields['payment_status'] = Order.PaymentStatus.PAID
+        Order.objects.filter(id=sale.order_id).update(**order_fields)
     SaleUnit.objects.filter(sale=sale).exclude(status=SaleUnit.Status.RETURNED).update(
         status=SaleUnit.Status.SOLD,
         sold_at=sale.completed_at,
@@ -897,6 +939,8 @@ def update_sale_delivery_status(
         sale.delivery_record.save(update_fields=['status', 'updated_at'])
     sale.delivery_status = delivery_status
     sale.save(update_fields=['delivery_status', 'updated_at'])
+    if sale.order_id:
+        Order.objects.filter(id=sale.order_id).update(delivery_status=delivery_status)
     return sale
 
 
@@ -911,6 +955,8 @@ def mark_delivery_failed(*, sale: Sale, reason: str, actual_fee: Decimal | None 
         sale.delivery_record.save(update_fields=['status', 'failed_reason', 'actual_fee', 'updated_at'])
     sale.delivery_status = DeliveryRecord.Status.FAILED
     sale.save(update_fields=['delivery_status', 'updated_at'])
+    if sale.order_id:
+        Order.objects.filter(id=sale.order_id).update(delivery_status=DeliveryRecord.Status.FAILED)
     # Stock remains committed until physical return and inspection!
     return sale
 
@@ -975,6 +1021,11 @@ def record_product_return(
         sale.delivery_status = DeliveryRecord.Status.RETURNED
         sale.status = Sale.Status.RETURNED
         sale.save(update_fields=['status', 'delivery_status', 'updated_at'])
+        if sale.order_id:
+            Order.objects.filter(id=sale.order_id).update(
+                delivery_status=DeliveryRecord.Status.RETURNED,
+                order_status=Order.OrderStatus.RETURNED,
+            )
         returned_unit_ids = list(
             SaleUnit.objects.filter(sale=sale)
             .exclude(status=SaleUnit.Status.RETURNED)

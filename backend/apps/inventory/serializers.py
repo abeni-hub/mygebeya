@@ -13,6 +13,24 @@ from .models import (
 )
 
 
+def primary_product_image_obj(product: Product | None) -> ProductImage | None:
+    if product is None:
+        return None
+    imgs = list(product.images.all())
+    if not imgs:
+        return None
+    confirmed = [i for i in imgs if i.upload_status == ProductImage.UploadStatus.CONFIRMED]
+    pool = confirmed or imgs
+    return next((i for i in pool if i.is_primary), pool[0])
+
+
+def primary_product_image_urls(product: Product | None) -> tuple[str, str]:
+    chosen = primary_product_image_obj(product)
+    if chosen is None:
+        return '', ''
+    return chosen.url or '', chosen.thumbnail_url or chosen.url or ''
+
+
 class ProductImageSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductImage
@@ -236,10 +254,9 @@ class ProductListSerializer(ProductSerializer):
         ]
 
     def get_primary_image(self, obj: Product):
-        imgs = list(obj.images.all())
-        if not imgs:
+        primary = primary_product_image_obj(obj)
+        if primary is None:
             return None
-        primary = next((i for i in imgs if i.is_primary), imgs[0])
         return {
             'id': str(primary.id),
             'url': primary.thumbnail_url or primary.url,

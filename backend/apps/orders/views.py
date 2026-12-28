@@ -97,8 +97,8 @@ class OrderViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         qs = (
             Order.objects.filter(organization=self.request.user.organization)
-            .select_related('reseller', 'assisted_by', 'branch')
-            .prefetch_related('items')
+            .select_related('reseller', 'assisted_by', 'branch', 'delivery_record', 'delivery_record__zone')
+            .prefetch_related('items__product__images', 'sales__delivery_zone')
         )
         if self.request.user.role == 'reseller':
             qs = qs.filter(reseller=self.request.user)
@@ -166,7 +166,7 @@ class OrderViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         new_status = request.data.get('order_status')
         if new_status not in Order.OrderStatus.values:
             return Response({'detail': 'Invalid order status.'}, status=status.HTTP_400_BAD_REQUEST)
-        order = transition_order_status(order=self.get_object(), new_status=new_status)
+        order = transition_order_status(order=self.get_object(), new_status=new_status, user=request.user)
         return Response(OrderSerializer(order).data)
 
     @action(detail=True, methods=['post'], url_path='correct-attribution', permission_classes=[IsOwner])

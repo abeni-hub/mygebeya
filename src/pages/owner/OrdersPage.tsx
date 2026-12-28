@@ -1,10 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Pencil, ShoppingCart, X } from 'lucide-react';
+import { Check, MapPin, Package, Pencil, Phone, Send, ShoppingCart, X } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { PageHeader, SearchInput, Select, EmptyState, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
+import { PageHeader, SearchInput, Select, EmptyState, ResponsiveTable } from '@/components/ui';
 import { Badge, OrderBadge, ReservationBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { PackagingOptionsList } from '@/components/PackagingOptionsPicker';
+import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
+import {
+  CopyOrderCaptionButton,
+  OrderDeliveryChannelBadge,
+  StandardOrderCard,
+} from '@/components/StandardOrderCard';
+import { resolveOrderCaption, resolveProductPhotoUrl } from '@/lib/orderCaption';
 import { cardThumbUrl } from '@/lib/product';
 import { cn, formatETB, formatDateTime, relativeTime } from '@/lib/format';
 import type { Order, Reservation, SalesChannel } from '@/types';
@@ -13,12 +20,14 @@ type Tab = 'reservations' | 'orders';
 type ResFilter = 'all' | 'pending' | 'approved' | 'rejected' | 'expired';
 
 export default function OrdersPage() {
-  const { reservations, orders, products, resellers, role, setReservationStatus, setOrderStatus, correctOrderAttribution } = useStore();
+  const { reservations, orders, products, resellers, branches, role, setReservationStatus, setOrderStatus, correctOrderAttribution } = useStore();
   const [tab, setTab] = useState<Tab>('reservations');
   const [query, setQuery] = useState('');
   const [resFilter, setResFilter] = useState<ResFilter>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cancelOrder, setCancelOrder] = useState<Order | null>(null);
+  const [detailOrder, setDetailOrder] = useState<Order | null>(null);
+  const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
   const [attrOrder, setAttrOrder] = useState<Order | null>(null);
   const [attrChannel, setAttrChannel] = useState<SalesChannel>('in-shop-assisted');
   const [attrResellerId, setAttrResellerId] = useState('');
@@ -46,12 +55,17 @@ export default function OrdersPage() {
   }, [reservations, resFilter, query, products]);
 
   const filteredOrders = useMemo(() => {
+    const q = query.trim().toLowerCase();
     return orders.filter((o) => {
-      if (!query) return true;
+      if (!q) return true;
       const product = products.find((p) => p.id === o.productId);
       return (
-        o.customerName.toLowerCase().includes(query.toLowerCase()) ||
-        (product?.name.toLowerCase().includes(query.toLowerCase()) ?? false)
+        (o.code ?? '').toLowerCase().includes(q) ||
+        o.customerName.toLowerCase().includes(q) ||
+        o.customerPhone.toLowerCase().includes(q) ||
+        o.customerAddress.toLowerCase().includes(q) ||
+        (product?.name.toLowerCase().includes(q) ?? false) ||
+        (o.items ?? []).some((it) => it.productName.toLowerCase().includes(q))
       );
     });
   }, [orders, query, products]);
@@ -97,7 +111,7 @@ export default function OrdersPage() {
             </button>
           ))}
         </div>
-        <SearchInput value={query} onChange={setQuery} placeholder="Search by customer or product..." className="w-full sm:flex-1 sm:min-w-[200px]" />
+        <SearchInput value={query} onChange={setQuery} placeholder="Search by code, customer, phone, address, product..." className="w-full sm:flex-1 sm:min-w-[200px]" />
         {tab === 'reservations' && (
           <Select
             value={resFilter}
@@ -128,48 +142,56 @@ export default function OrdersPage() {
       ) : filteredOrders.length === 0 ? (
         <div className="card"><EmptyState icon={<ShoppingCart size={28} />} title="No confirmed orders" description="Orders appear here once a sale is recorded." /></div>
       ) : (
-        <div className="card overflow-hidden">
-          <div className="md:hidden divide-y divide-edge">
+        <div className="space-y-3">
+          <div className="md:hidden space-y-3">
             {filteredOrders.map((o) => {
-              const product = products.find((p) => p.id === o.productId);
+              const product = products.find((p) => p.id === o.productId) ?? null;
               const reseller = o.resellerId ? resellers.find((r) => r.id === o.resellerId) : null;
               const items = o.items ?? [];
+              const photoUrl = o.itemPhotoUrl || items[0]?.productImageUrl || resolveProductPhotoUrl(product);
+              const caption = resolveOrderCaption(o, products, resellers, branches);
               const summaryName = items.length > 1
-                ? `${items[0].productName} + ${items.length - 1} more`
-                : (items[0]?.productName ?? product?.name ?? '—');
+                ? `${items[0].productName} (+${items.length - 1} more)`
+                : `${items[0]?.productName ?? product?.name ?? 'Product'} ×${o.quantity}`;
+              const total = items.length > 0
+                ? items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
+                : o.quantity * o.unitPrice;
               return (
-                <ResponsiveDataCard key={o.id}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm text-ink truncate">{summaryName}</p>
-                      <p className="text-xs text-ink-muted truncate">{o.customerName} · {o.customerPhone || 'no phone'}</p>
-                    </div>
-                    <OrderBadge status={o.status} />
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {o.salesChannel && o.salesChannel !== 'reseller-direct' && (
-                      <Badge tone={o.salesChannel === 'in-shop-assisted' ? 'blue' : 'gray'}>
-                        {o.salesChannel === 'in-shop-assisted' ? 'In-Shop Assisted' : 'Direct Shop'}
-                      </Badge>
-                    )}
-                    {o.assistedByName && <Badge tone="gray">Assisted: {o.assistedByName}</Badge>}
-                  </div>
-                  {items.map((it) => (
-                    <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} packagingFee={it.packagingFee} />
-                  ))}
-                  {o.customerReference && <p className="text-xs text-ink-muted italic">{o.customerReference}</p>}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
-                    <span>{o.resellerId ? (reseller?.name ?? o.resellerName ?? 'Reseller') : 'Direct Shop'} · {o.quantity} unit(s)</span>
-                    <span className="font-bold text-sm text-ink">
-                      {formatETB(
-                        items.length > 0
-                          ? items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
-                          : o.quantity * o.unitPrice,
-                      )}
-                    </span>
-                  </div>
-                  {(o.status === 'confirmed' || role === 'owner') && (
-                    <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <StandardOrderCard
+                  key={o.id}
+                  code={o.code ?? o.id}
+                  photoUrl={photoUrl}
+                  itemTitle={summaryName}
+                  items={items}
+                  totalAmount={total}
+                  customerName={o.customerName}
+                  customerPhone={o.customerPhone}
+                  customerAddress={o.customerAddress}
+                  deliveryMethod={o.deliveryMethod}
+                  deliveryZoneName={o.deliveryZoneName}
+                  deliveryFee={o.deliveryFee}
+                  branchName={o.branchName}
+                  resellerLabel={o.resellerId ? (reseller?.name ?? o.resellerName ?? 'Reseller') : 'Direct Shop'}
+                  metaText={relativeTime(o.createdAt)}
+                  noteText={o.customerReference}
+                  caption={caption}
+                  statusBadge={<OrderBadge status={o.status} />}
+                  channelBadge={<OrderDeliveryChannelBadge salesChannel={o.salesChannel} assistedByName={o.assistedByName} />}
+                  onViewDetails={() => setDetailOrder(o)}
+                  onSendPhoto={() =>
+                    setPhotoTarget({
+                      product,
+                      fallbackPhotoUrl: photoUrl,
+                      orderId: o.id,
+                      customerName: o.customerName,
+                      customerPhone: o.customerPhone,
+                      customerAddress: o.customerAddress,
+                      defaultCaption: caption,
+                      title: `Send order photo — ${o.code ?? o.id}`,
+                    })
+                  }
+                  extraActions={
+                    <>
                       {role === 'owner' && (
                         <button className="btn-secondary btn-action" onClick={() => openAttr(o)}>
                           <Pencil size={13} /> Attribution
@@ -177,26 +199,24 @@ export default function OrdersPage() {
                       )}
                       {o.status === 'confirmed' && (
                         <button className="btn-danger btn-action" onClick={() => setCancelOrder(o)}>
-                          <X size={14} /> Cancel order
+                          <X size={14} /> Cancel
                         </button>
                       )}
-                    </div>
-                  )}
-                </ResponsiveDataCard>
+                    </>
+                  }
+                />
               );
             })}
           </div>
 
-          <div className="hidden md:block">
+          <div className="hidden md:block card overflow-hidden">
             <ResponsiveTable>
-              <table className="w-full min-w-[720px]">
+              <table className="w-full min-w-[960px]">
                 <thead>
                   <tr>
-                    <th className="table-th">Order</th>
-                    <th className="table-th">Product</th>
+                    <th className="table-th">Order &amp; Item Photo</th>
                     <th className="table-th">Reseller</th>
-                    <th className="table-th">Customer</th>
-                    <th className="table-th">Qty × Price</th>
+                    <th className="table-th">Customer Phone &amp; Address</th>
                     <th className="table-th">Total</th>
                     <th className="table-th">Status</th>
                     <th className="table-th text-right">Actions</th>
@@ -204,20 +224,37 @@ export default function OrdersPage() {
                 </thead>
                 <tbody>
                   {filteredOrders.map((o) => {
-                    const product = products.find((p) => p.id === o.productId);
+                    const product = products.find((p) => p.id === o.productId) ?? null;
                     const reseller = o.resellerId ? resellers.find((r) => r.id === o.resellerId) : null;
                     const items = o.items ?? [];
+                    const photoUrl = o.itemPhotoUrl || items[0]?.productImageUrl || resolveProductPhotoUrl(product);
+                    const caption = resolveOrderCaption(o, products, resellers, branches);
                     const summaryName = items.length > 1
                       ? `${items[0].productName} (+${items.length - 1} more)`
                       : (items[0]?.productName ?? product?.name ?? '—');
+                    const total = items.length > 0
+                      ? items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
+                      : o.quantity * o.unitPrice;
+                    const displayAddr = o.deliveryMethod === 'delivery' || o.customerAddress
+                      ? (o.customerAddress || o.deliveryZoneName || 'Address not provided')
+                      : (o.branchName ? `Shop pickup — ${o.branchName}` : 'Shop pickup');
                     return (
-                      <tr key={o.id}>
-                        <td className="table-td font-medium">{o.code ?? o.id}</td>
+                      <tr key={o.id} className="hover:bg-surface-muted/50">
                         <td className="table-td">
-                          <p>{summaryName}</p>
-                          {items.map((it) => (
-                            <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} packagingFee={it.packagingFee} />
-                          ))}
+                          <button type="button" className="flex items-start gap-3 text-left" onClick={() => setDetailOrder(o)}>
+                            {photoUrl ? (
+                              <img src={photoUrl} alt={summaryName} className="w-12 h-12 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />
+                            ) : (
+                              <div className="w-12 h-12 rounded-lg bg-surface-muted border border-edge grid place-items-center text-ink-muted shrink-0"><Package size={16} /></div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-mono text-[11px] font-semibold text-accent">{o.code ?? o.id}</p>
+                              <p className="font-medium text-ink hover:text-accent">{summaryName} · ×{o.quantity}</p>
+                              {items.map((it) => (
+                                <PackagingOptionsList key={it.id} options={it.selectedOptions} notes={it.packagingNotes} packagingFee={it.packagingFee} />
+                              ))}
+                            </div>
+                          </button>
                         </td>
                         <td className="table-td">
                           <p>{o.resellerId ? (reseller?.name ?? o.resellerName ?? '—') : 'Direct Shop'}</p>
@@ -228,30 +265,47 @@ export default function OrdersPage() {
                           )}
                           {o.assistedByName && <p className="text-[11px] text-ink-muted">By {o.assistedByName}</p>}
                         </td>
-                        <td className="table-td">
-                          <p>{o.customerName}</p>
-                          <p className="text-xs text-ink-muted">{o.customerPhone}</p>
-                          {o.customerReference && <p className="text-[11px] text-ink-muted italic">{o.customerReference}</p>}
+                        <td className="table-td max-w-[260px]">
+                          <p className="font-medium text-ink">{o.customerName}</p>
+                          <p className="text-xs text-ink inline-flex items-center gap-1 tabular-nums">
+                            <Phone size={11} className="text-accent shrink-0" /> {o.customerPhone || 'Phone not provided'}
+                          </p>
+                          <p className="text-xs text-ink-secondary flex items-start gap-1 mt-0.5 break-words">
+                            <MapPin size={11} className="text-accent shrink-0 mt-0.5" /> <span>{displayAddr}</span>
+                          </p>
+                          {o.customerReference && <p className="text-[11px] text-ink-muted italic mt-0.5">{o.customerReference}</p>}
                         </td>
-                        <td className="table-td">{o.quantity} × {formatETB(o.unitPrice)}</td>
-                        <td className="table-td font-semibold">
-                          {formatETB(
-                            items.length > 0
-                              ? items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
-                              : o.quantity * o.unitPrice,
-                          )}
-                        </td>
+                        <td className="table-td font-semibold tabular-nums">{formatETB(total)}</td>
                         <td className="table-td"><OrderBadge status={o.status} /></td>
                         <td className="table-td text-right">
-                          <div className="flex gap-1 justify-end">
+                          <div className="flex flex-wrap gap-1.5 justify-end">
+                            <CopyOrderCaptionButton caption={caption} label="Copy" size="sm" />
+                            <button
+                              type="button"
+                              className="btn-primary btn-sm"
+                              onClick={() =>
+                                setPhotoTarget({
+                                  product,
+                                  fallbackPhotoUrl: photoUrl,
+                                  orderId: o.id,
+                                  customerName: o.customerName,
+                                  customerPhone: o.customerPhone,
+                                  customerAddress: o.customerAddress,
+                                  defaultCaption: caption,
+                                  title: `Send order photo — ${o.code ?? o.id}`,
+                                })
+                              }
+                            >
+                              <Send size={12} /> Photo
+                            </button>
                             {role === 'owner' && (
                               <button className="btn-secondary btn-sm" onClick={() => openAttr(o)}>
-                                <Pencil size={12} /> Attribution
+                                <Pencil size={12} />
                               </button>
                             )}
                             {o.status === 'confirmed' && (
                               <button className="btn-danger btn-sm" onClick={() => setCancelOrder(o)}>
-                                <X size={13} /> Cancel
+                                <X size={13} />
                               </button>
                             )}
                           </div>
@@ -265,6 +319,71 @@ export default function OrdersPage() {
           </div>
         </div>
       )}
+
+      {/* Order Detail Dialog */}
+      <Dialog
+        open={!!detailOrder}
+        onClose={() => setDetailOrder(null)}
+        title={`Order ${detailOrder?.code ?? detailOrder?.id ?? ''}`}
+        description={detailOrder ? formatDateTime(detailOrder.createdAt) : ''}
+        wide
+      >
+        {detailOrder && (() => {
+          const product = products.find((p) => p.id === detailOrder.productId) ?? null;
+          const reseller = detailOrder.resellerId ? resellers.find((r) => r.id === detailOrder.resellerId) : null;
+          const items = detailOrder.items ?? [];
+          const photoUrl = detailOrder.itemPhotoUrl || items[0]?.productImageUrl || resolveProductPhotoUrl(product);
+          const caption = resolveOrderCaption(detailOrder, products, resellers, branches);
+          const total = items.length > 0
+            ? items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
+            : detailOrder.quantity * detailOrder.unitPrice;
+          return (
+            <StandardOrderCard
+              code={detailOrder.code ?? detailOrder.id}
+              photoUrl={photoUrl}
+              itemTitle={
+                items.length > 1
+                  ? `${items[0].productName} (+${items.length - 1} more)`
+                  : `${items[0]?.productName ?? product?.name ?? 'Product'} ×${detailOrder.quantity}`
+              }
+              items={items}
+              totalAmount={total}
+              customerName={detailOrder.customerName}
+              customerPhone={detailOrder.customerPhone}
+              customerAddress={detailOrder.customerAddress}
+              deliveryMethod={detailOrder.deliveryMethod}
+              deliveryZoneName={detailOrder.deliveryZoneName}
+              deliveryFee={detailOrder.deliveryFee}
+              branchName={detailOrder.branchName}
+              resellerLabel={detailOrder.resellerId ? (reseller?.name ?? detailOrder.resellerName ?? 'Reseller') : 'Direct Shop'}
+              noteText={detailOrder.customerReference}
+              caption={caption}
+              statusBadge={<OrderBadge status={detailOrder.status} />}
+              channelBadge={<OrderDeliveryChannelBadge salesChannel={detailOrder.salesChannel} assistedByName={detailOrder.assistedByName} />}
+              onSendPhoto={() => {
+                const o = detailOrder;
+                setDetailOrder(null);
+                setPhotoTarget({
+                  product,
+                  fallbackPhotoUrl: photoUrl,
+                  orderId: o.id,
+                  customerName: o.customerName,
+                  customerPhone: o.customerPhone,
+                  customerAddress: o.customerAddress,
+                  defaultCaption: caption,
+                  title: `Send order photo — ${o.code ?? o.id}`,
+                });
+              }}
+            />
+          );
+        })()}
+      </Dialog>
+
+      <SendPhotoDialog
+        open={!!photoTarget}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
 
       <ConfirmDeleteDialog
         open={!!cancelOrder}

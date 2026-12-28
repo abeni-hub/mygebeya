@@ -3,15 +3,18 @@ import { Package, ShoppingCart } from 'lucide-react';
 import { useStore, resellerEarningsOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, EmptyState } from '@/components/ui';
 import { OrderBadge, ReservationBadge, SaleStatusBadge, DeliveryStatusBadge, Badge } from '@/components/Badges';
-import { PackagingOptionsList } from '@/components/PackagingOptionsPicker';
+import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
+import { OrderDeliveryChannelBadge, StandardOrderCard } from '@/components/StandardOrderCard';
+import { resolveOrderCaption, resolveProductPhotoUrl, resolveSaleCaption } from '@/lib/orderCaption';
 import { primaryPhotoOf } from '@/lib/product';
 import { cn, formatETB, relativeTime } from '@/lib/format';
 
 type Tab = 'reservations' | 'orders' | 'sales';
 
 export default function ActivitiesPage() {
-  const { reservations, orders, sales, products, currentResellerId } = useStore();
+  const { reservations, orders, sales, products, resellers, zones, branches, currentResellerId } = useStore();
   const [tab, setTab] = useState<Tab>('reservations');
+  const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
 
   const myReservations = reservations.filter((r) => r.resellerId === currentResellerId);
   const myOrders = orders.filter((o) => o.resellerId === currentResellerId);
@@ -68,22 +71,52 @@ export default function ActivitiesPage() {
         myOrders.length === 0 ? (
           <div className="card"><EmptyState icon={<Package size={28} />} title="No confirmed orders yet" description="Orders appear here after you record a sale." /></div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3">
             {myOrders.map((o) => {
-              const p = products.find((x) => x.id === o.productId);
-              const thumb = p ? primaryPhotoOf(p) : undefined;
+              const p = products.find((x) => x.id === o.productId) ?? null;
+              const items = o.items ?? [];
+              const photoUrl = o.itemPhotoUrl || items[0]?.productImageUrl || resolveProductPhotoUrl(p);
+              const caption = resolveOrderCaption(o, products, resellers, branches);
+              const total = items.length > 0
+                ? items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
+                : o.quantity * o.unitPrice;
+              const summaryTitle = items.length > 1
+                ? `${items[0].productName} (+${items.length - 1} more)`
+                : `${items[0]?.productName ?? p?.name ?? 'Product'} ×${o.quantity}`;
+
               return (
-                <div key={o.id} className="card p-4 flex flex-wrap sm:flex-nowrap items-center gap-3">
-                  {thumb && <img src={thumb.url} alt="" className="w-12 h-12 rounded-lg object-cover border border-edge shrink-0" />}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-ink truncate">{p?.name ?? o.productId} · {o.quantity} × {formatETB(o.unitPrice)}</p>
-                    <p className="text-xs text-ink-muted break-words">{o.customerName} · {o.customerAddress || 'Pickup'} · {relativeTime(o.createdAt)}</p>
-                  </div>
-                  <div className="text-right shrink-0 ml-auto">
-                    <p className="text-sm font-bold text-ink">{formatETB(o.quantity * o.unitPrice)}</p>
-                    <OrderBadge status={o.status} />
-                  </div>
-                </div>
+                <StandardOrderCard
+                  key={o.id}
+                  code={o.code ?? o.id}
+                  photoUrl={photoUrl}
+                  itemTitle={summaryTitle}
+                  items={items}
+                  totalAmount={total}
+                  customerName={o.customerName}
+                  customerPhone={o.customerPhone}
+                  customerAddress={o.customerAddress}
+                  deliveryMethod={o.deliveryMethod}
+                  deliveryZoneName={o.deliveryZoneName}
+                  deliveryFee={o.deliveryFee}
+                  branchName={o.branchName}
+                  metaText={relativeTime(o.createdAt)}
+                  noteText={o.customerReference}
+                  caption={caption}
+                  statusBadge={<OrderBadge status={o.status} />}
+                  channelBadge={<OrderDeliveryChannelBadge salesChannel={o.salesChannel} assistedByName={o.assistedByName} />}
+                  onSendPhoto={() =>
+                    setPhotoTarget({
+                      product: p,
+                      fallbackPhotoUrl: photoUrl,
+                      orderId: o.id,
+                      customerName: o.customerName,
+                      customerPhone: o.customerPhone,
+                      customerAddress: o.customerAddress,
+                      defaultCaption: caption,
+                      title: `Send order photo — ${o.code ?? o.id}`,
+                    })
+                  }
+                />
               );
             })}
           </div>
@@ -94,39 +127,76 @@ export default function ActivitiesPage() {
         mySales.length === 0 ? (
           <div className="card"><EmptyState icon={<ShoppingCart size={28} />} title="No sales recorded yet" /></div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3">
             {mySales.map((s) => {
-              const p = products.find((x) => x.id === s.productId);
-              const thumb = p ? primaryPhotoOf(p) : undefined;
+              const p = products.find((x) => x.id === s.productId) ?? null;
+              const photoUrl = s.productImageUrl || resolveProductPhotoUrl(p);
+              const caption = resolveSaleCaption(s, products, resellers, zones, branches);
+              const zone = s.deliveryZoneId ? zones.find((z) => z.id === s.deliveryZoneId) : undefined;
               return (
-                <div key={s.id} className="card p-4 flex flex-wrap sm:flex-nowrap items-center gap-3">
-                  {thumb && <img src={thumb.url} alt="" className="w-12 h-12 rounded-lg object-cover border border-edge shrink-0" />}
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <p className="text-sm font-semibold text-ink truncate">{p?.name ?? s.productName ?? s.productId} · {s.quantity} × {formatETB(s.unitPrice)}</p>
-                    <p className="text-xs text-ink-muted break-words">
-                      {s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)} · <span className="uppercase tracking-wide">{s.deliveryMethod}</span>
-                      {s.assistedByName ? ` · Assisted by ${s.assistedByName}` : ''}
-                    </p>
-                    {s.salesChannel === 'in-shop-assisted' && (
+                <StandardOrderCard
+                  key={s.id}
+                  code={s.orderCode || s.code}
+                  photoUrl={photoUrl}
+                  itemTitle={`${p?.name ?? s.productName ?? s.productId} · ${s.quantity} × ${formatETB(s.unitPrice)}`}
+                  items={[
+                    {
+                      productName: p?.name ?? s.productName ?? 'Product',
+                      quantity: s.quantity,
+                      unitPrice: s.unitPrice,
+                      selectedOptions: s.selectedOptions,
+                      packagingNotes: s.packagingNotes,
+                      packagingFee: s.packagingFee,
+                    },
+                  ]}
+                  totalAmount={saleTotalOf(s)}
+                  customerName={s.customerName || 'Walk-in customer'}
+                  customerPhone={s.customerPhone}
+                  customerAddress={s.customerAddress}
+                  deliveryMethod={s.deliveryMethod}
+                  deliveryZoneName={s.deliveryZoneName || zone?.name}
+                  deliveryFee={s.deliveryFee}
+                  branchName={s.branchName}
+                  metaText={`${relativeTime(s.createdAt)} · Commission ${formatETB(resellerEarningsOf(s))}${s.assistedByName ? ` · Assisted by ${s.assistedByName}` : ''}`}
+                  noteText={s.customerReference}
+                  caption={caption}
+                  channelBadge={
+                    s.salesChannel === 'in-shop-assisted' ? (
                       <Badge tone="blue">In-shop assisted sale</Badge>
-                    )}
-                    <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
-                  </div>
-                  <div className="text-right space-y-1 shrink-0 ml-auto">
-                    <p className="text-sm font-bold text-ink">{formatETB(saleTotalOf(s))}</p>
-                    <p className="text-xs font-semibold text-accent">Commission: {formatETB(resellerEarningsOf(s))}</p>
+                    ) : undefined
+                  }
+                  statusBadge={
                     <div className="flex flex-wrap gap-1 justify-end">
                       <SaleStatusBadge status={s.status} />
                       {s.deliveryMethod === 'delivery' && <DeliveryStatusBadge status={s.deliveryStatus} />}
+                      <Badge tone="violet">+{s.pointsEarned} pts</Badge>
                     </div>
-                    <Badge tone="violet">+{s.pointsEarned} pts</Badge>
-                  </div>
-                </div>
+                  }
+                  onSendPhoto={() =>
+                    setPhotoTarget({
+                      product: p,
+                      fallbackPhotoUrl: photoUrl,
+                      orderId: s.orderId ?? undefined,
+                      saleId: s.id,
+                      customerName: s.customerName,
+                      customerPhone: s.customerPhone,
+                      customerAddress: s.customerAddress,
+                      defaultCaption: caption,
+                      title: `Send product photo — ${s.orderCode || s.code || s.id}`,
+                    })
+                  }
+                />
               );
             })}
           </div>
         )
       )}
+
+      <SendPhotoDialog
+        open={!!photoTarget}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
     </div>
   );
 }

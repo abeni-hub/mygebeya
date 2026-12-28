@@ -4,11 +4,13 @@ import {
   GitCompare,
   Package,
   Plus,
+  Send,
   ShoppingBag,
   Store,
   Trash2,
   UserCheck,
   UserX,
+  X,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import {
@@ -21,6 +23,8 @@ import {
 import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
 import { PackagingOptionsPicker } from '@/components/PackagingOptionsPicker';
+import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
+import { OrderDeliveryChannelBadge, StandardOrderCard } from '@/components/StandardOrderCard';
 import {
   computePackagingTotal,
   createEmptyPackagingState,
@@ -28,6 +32,7 @@ import {
   validatePackagingSelections,
   type PackagingSelectionState,
 } from '@/lib/packaging';
+import { resolveOrderCaption, resolveProductPhotoUrl } from '@/lib/orderCaption';
 import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import { ResellerAssignmentBadges } from './ProductsPage';
 import { cn, formatETB } from '@/lib/format';
@@ -35,6 +40,7 @@ import {
   PRODUCT_CATEGORIES,
   type DeliveryFeeMethod,
   type DeliveryFeePayer,
+  type Order,
   type Product,
   type SalesChannel,
 } from '@/types';
@@ -83,7 +89,8 @@ export default function InShopSalePage() {
   const [customerAddress, setCustomerAddress] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [lastReceipt, setLastReceipt] = useState<{ code: string; total: number; attributedTo: string } | null>(null);
+  const [lastOrder, setLastOrder] = useState<{ order: Order; total: number; attributedTo: string } | null>(null);
+  const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
 
   const handleZoneChange = (nextZoneId: string) => {
     setZoneId(nextZoneId);
@@ -141,7 +148,7 @@ export default function InShopSalePage() {
 
   const addToCart = (p: Product) => {
     setError('');
-    setLastReceipt(null);
+    setLastOrder(null);
     const avail = branchAvailableOf(p);
     if (p.status !== 'available' || (p.stockMode === 'exact' && avail <= 0)) return;
     setCart((prev) => {
@@ -245,8 +252,8 @@ export default function InShopSalePage() {
           extraPackagingFee: line.packaging.extraPrice > 0 ? line.packaging.extraPrice : 0,
         })),
       });
-      setLastReceipt({
-        code: res.order.code || res.order.id,
+      setLastOrder({
+        order: res.order,
         total: cartTotals.gross,
         attributedTo: salesChannel === 'direct-shop' ? 'Direct Shop Sale (no reseller)' : (selectedReseller?.name || 'Reseller'),
       });
@@ -277,19 +284,61 @@ export default function InShopSalePage() {
         }
       />
 
-      {lastReceipt && (
-        <div className="rounded-xl border border-accent-border bg-accent-soft p-3.5 flex flex-wrap items-center justify-between gap-2 text-sm">
-          <div className="flex items-center gap-2 text-ink">
-            <CheckCircle2 size={18} className="text-accent shrink-0" />
-            <span>
-              Recorded <strong className="font-mono">{lastReceipt.code}</strong> ({formatETB(lastReceipt.total)}) · Attribution: <strong>{lastReceipt.attributedTo}</strong>
-            </span>
+      {lastOrder && (() => {
+        const ord = lastOrder.order;
+        const ordItems = ord.items ?? [];
+        const firstProd = products.find((p) => p.id === (ordItems[0]?.productId ?? ord.productId)) ?? null;
+        const photoUrl = ord.itemPhotoUrl || ordItems[0]?.productImageUrl || resolveProductPhotoUrl(firstProd);
+        const caption = resolveOrderCaption(ord, products, resellers, branches);
+        const summaryTitle = ordItems.length > 1
+          ? `${ordItems[0].productName} (+${ordItems.length - 1} more)`
+          : `${ordItems[0]?.productName ?? firstProd?.name ?? 'Product'} ×${ord.quantity}`;
+        return (
+          <div className="space-y-2">
+            <div className="rounded-xl border border-accent-border bg-accent-soft px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div className="flex items-center gap-2 text-ink">
+                <CheckCircle2 size={18} className="text-accent shrink-0" />
+                <span>
+                  Recorded <strong className="font-mono">{ord.code || ord.id}</strong> ({formatETB(lastOrder.total)}) · Attribution: <strong>{lastOrder.attributedTo}</strong>
+                </span>
+              </div>
+              <button type="button" className="text-xs font-medium text-ink-muted hover:text-ink inline-flex items-center gap-1" onClick={() => setLastOrder(null)}>
+                <X size={13} /> Dismiss
+              </button>
+            </div>
+            <StandardOrderCard
+              code={ord.code || ord.id}
+              photoUrl={photoUrl}
+              itemTitle={summaryTitle}
+              items={ordItems}
+              totalAmount={lastOrder.total}
+              customerName={ord.customerName}
+              customerPhone={ord.customerPhone}
+              customerAddress={ord.customerAddress}
+              deliveryMethod={ord.deliveryMethod}
+              deliveryZoneName={ord.deliveryZoneName}
+              deliveryFee={ord.deliveryFee}
+              branchName={ord.branchName}
+              resellerLabel={lastOrder.attributedTo}
+              noteText={ord.customerReference}
+              caption={caption}
+              channelBadge={<OrderDeliveryChannelBadge salesChannel={ord.salesChannel} assistedByName={ord.assistedByName} />}
+              onSendPhoto={() =>
+                setPhotoTarget({
+                  product: firstProd,
+                  fallbackPhotoUrl: photoUrl,
+                  orderId: ord.id,
+                  customerName: ord.customerName,
+                  customerPhone: ord.customerPhone,
+                  customerAddress: ord.customerAddress,
+                  defaultCaption: caption,
+                  title: `Send order photo — ${ord.code || ord.id}`,
+                })
+              }
+            />
           </div>
-          <button type="button" className="text-xs font-medium text-accent hover:underline" onClick={() => setLastReceipt(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Attribution & channel confirmation */}
       <SectionCard
@@ -479,6 +528,13 @@ export default function InShopSalePage() {
                         onClick={() => addToCart(p)}
                       >
                         <Plus size={14} /> {blockedForReseller ? 'Exclusive' : inCart ? `In cart (${inCart.quantity})` : 'Add'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-action w-full col-span-2"
+                        onClick={() => setPhotoTarget({ product: p, title: `Send photo — ${productTitle(p)}` })}
+                      >
+                        <Send size={13} /> Send photo to customer
                       </button>
                     </div>
                   </div>
@@ -768,6 +824,12 @@ export default function InShopSalePage() {
           </div>
         )}
       </Dialog>
+
+      <SendPhotoDialog
+        open={!!photoTarget}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
     </div>
   );
 }

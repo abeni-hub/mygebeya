@@ -22,6 +22,12 @@ export function primaryPhotoOf(p: Pick<Product, 'photos'>) {
   return p.photos.find((ph) => ph.isMain) ?? p.photos[0];
 }
 
+export function orderedPhotos(p: Pick<Product, 'photos'>) {
+  const main = primaryPhotoOf(p);
+  if (!main) return p.photos;
+  return [main, ...p.photos.filter((ph) => ph.id !== main.id)];
+}
+
 export function cardThumbUrl(p: Pick<Product, 'photos'>): string | undefined {
   const ph = primaryPhotoOf(p);
   return ph ? ph.thumbnailUrl || ph.url : undefined;

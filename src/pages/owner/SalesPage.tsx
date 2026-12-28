@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Pencil, Truck } from 'lucide-react';
+import { Download, MapPin, Package, Pencil, Phone, Send, Truck } from 'lucide-react';
 import { useStore, resellerEarningsOf, ownerDueOf, ownerProfitOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge, DeliveryStatusBadge } from '@/components/Badges';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
 import { PackagingOptionsList } from '@/components/PackagingOptionsPicker';
+import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
+import { CopyOrderCaptionButton } from '@/components/StandardOrderCard';
+import { resolveProductPhotoUrl, resolveSaleCaption } from '@/lib/orderCaption';
 import { formatETB, formatDateTime, relativeTime } from '@/lib/format';
 import type { DeliveryStatus, Sale, SalesChannel } from '@/types';
 
@@ -17,11 +20,12 @@ const CHANNEL_LABEL: Record<SalesChannel, string> = {
 const csvCell = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
 
 export default function SalesPage() {
-  const { sales, products, resellers, zones, role, updateSaleDelivery, correctSaleAttribution, pushToast } = useStore();
+  const { sales, products, resellers, zones, branches, role, updateSaleDelivery, correctSaleAttribution, pushToast } = useStore();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [resellerFilter, setResellerFilter] = useState('all');
   const [detail, setDetail] = useState<Sale | null>(null);
+  const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [attrTarget, setAttrTarget] = useState<Sale | null>(null);
   const [attrChannel, setAttrChannel] = useState<SalesChannel>('in-shop-assisted');
@@ -52,6 +56,9 @@ export default function SalesPage() {
           const product = products.find((p) => p.id === s.productId);
           return (
             s.customerName.toLowerCase().includes(query.toLowerCase()) ||
+            s.customerPhone.toLowerCase().includes(query.toLowerCase()) ||
+            (s.customerAddress ?? '').toLowerCase().includes(query.toLowerCase()) ||
+            (s.orderCode ?? '').toLowerCase().includes(query.toLowerCase()) ||
             (s.code ?? s.id).toLowerCase().includes(query.toLowerCase()) ||
             (s.customerReference ?? '').toLowerCase().includes(query.toLowerCase()) ||
             (product?.name.toLowerCase().includes(query.toLowerCase()) ?? false)
@@ -70,19 +77,23 @@ export default function SalesPage() {
   const failedDeliveries = sales.filter((s) => s.deliveryStatus === 'failed' || s.deliveryStatus === 'returned');
 
   const exportCsv = () => {
-    const header = 'Sale,Date,Channel,Product,Reseller,Assisted By,Customer,Qty,Buying Price,Selling Price,Owner Profit,Unit Price,Packaging,Total,Reseller Earnings\n';
+    const header = 'Sale,Order,Date,Channel,Product,Reseller,Assisted By,Customer,Phone,Delivery Address,Qty,Buying Price,Selling Price,Owner Profit,Unit Price,Packaging,Total,Reseller Earnings\n';
     const rows = filtered
       .map((s) => {
         const p = products.find((x) => x.id === s.productId)?.name ?? s.productName ?? '';
         const r = s.resellerId ? (resellers.find((x) => x.id === s.resellerId)?.name ?? s.resellerName ?? '') : 'Direct Shop';
+        const addr = s.customerAddress || (s.deliveryMethod === 'pickup' ? `Shop pickup — ${s.branchName ?? 'Main'}` : '');
         return [
           s.code ?? s.id,
+          s.orderCode ?? '',
           s.createdAt.slice(0, 10),
           CHANNEL_LABEL[s.salesChannel ?? 'reseller-direct'],
           p,
           r,
           s.assistedByName ?? '',
           s.customerName,
+          s.customerPhone,
+          addr,
           s.quantity,
           s.buyingPrice ?? 0,
           s.sellingPrice ?? s.wholesalePrice,
@@ -172,27 +183,46 @@ export default function SalesPage() {
           {/* Mobile cards */}
           <div className="md:hidden divide-y divide-edge">
             {filtered.map((s) => {
-              const product = products.find((p) => p.id === s.productId);
+              const product = products.find((p) => p.id === s.productId) ?? null;
               const reseller = resellers.find((r) => r.id === s.resellerId);
+              const photoUrl = s.productImageUrl || resolveProductPhotoUrl(product);
+              const caption = resolveSaleCaption(s, products, resellers, zones, branches);
+              const zoneName = s.deliveryZoneName || zones.find((z) => z.id === s.deliveryZoneId)?.name || '';
+              const addrDisplay = s.deliveryMethod === 'delivery' || s.customerAddress
+                ? (s.customerAddress || zoneName || 'Address not provided')
+                : (s.branchName ? `Shop pickup — ${s.branchName}` : 'Shop pickup');
               return (
                 <ResponsiveDataCard key={s.id}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <button className="font-semibold text-sm text-ink text-left hover:text-accent break-words" onClick={() => setDetail(s)}>
-                        {product?.name ?? '—'} ×{s.quantity}
-                      </button>
-                      <p className="text-xs text-ink-muted mt-0.5 truncate">
-                        {s.resellerId ? (reseller?.name ?? s.resellerName ?? 'Reseller') : 'Direct Shop'} · {s.customerName}
-                      </p>
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {s.salesChannel && s.salesChannel !== 'reseller-direct' && (
-                          <Badge tone={s.salesChannel === 'in-shop-assisted' ? 'blue' : 'gray'}>
-                            {CHANNEL_LABEL[s.salesChannel]}
-                          </Badge>
-                        )}
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      {photoUrl ? (
+                        <img src={photoUrl} alt={product?.name ?? s.productName ?? ''} className="w-12 h-12 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg bg-surface-muted border border-edge grid place-items-center text-ink-muted shrink-0"><Package size={15} /></div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <button className="font-semibold text-sm text-ink text-left hover:text-accent break-words" onClick={() => setDetail(s)}>
+                          {product?.name ?? s.productName ?? '—'} ×{s.quantity}
+                        </button>
+                        <p className="text-xs text-ink-muted mt-0.5 truncate">
+                          {s.resellerId ? (reseller?.name ?? s.resellerName ?? 'Reseller') : 'Direct Shop'} · {s.customerName}
+                        </p>
+                        <p className="text-xs text-ink inline-flex items-center gap-1 mt-0.5">
+                          <Phone size={11} className="text-accent shrink-0" /> {s.customerPhone || 'Phone not provided'}
+                        </p>
+                        <p className="text-xs text-ink-secondary flex items-start gap-1 mt-0.5 break-words">
+                          <MapPin size={11} className="text-accent shrink-0 mt-0.5" /> <span>{addrDisplay}</span>
+                        </p>
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {s.salesChannel && s.salesChannel !== 'reseller-direct' && (
+                            <Badge tone={s.salesChannel === 'in-shop-assisted' ? 'blue' : 'gray'}>
+                              {CHANNEL_LABEL[s.salesChannel]}
+                            </Badge>
+                          )}
+                        </div>
+                        <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
+                        <p className="type-caption mt-0.5">{relativeTime(s.createdAt)}</p>
                       </div>
-                      <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
-                      <p className="type-caption mt-0.5">{relativeTime(s.createdAt)}</p>
                     </div>
                     <DeliveryStatusBadge status={s.deliveryStatus} />
                   </div>
@@ -201,7 +231,29 @@ export default function SalesPage() {
                     <span className="text-accent font-semibold">Owner profit {formatETB(ownerProfitOf(s))}</span>
                     <span className="text-ink-muted">Reseller {formatETB(resellerEarningsOf(s))}</span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <CopyOrderCaptionButton caption={caption} label="Copy caption" className="flex-1 sm:flex-none" />
+                    <button
+                      type="button"
+                      className="btn-primary btn-action flex-1 sm:flex-none"
+                      onClick={() =>
+                        setPhotoTarget({
+                          product,
+                          fallbackPhotoUrl: photoUrl,
+                          orderId: s.orderId ?? undefined,
+                          saleId: s.id,
+                          customerName: s.customerName,
+                          customerPhone: s.customerPhone,
+                          customerAddress: s.customerAddress,
+                          defaultCaption: caption,
+                          title: `Send photo — ${s.orderCode || s.code || s.id}`,
+                        })
+                      }
+                    >
+                      <Send size={13} /> Photo
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-edge">
                     <button className="btn-secondary btn-action" onClick={() => setDetail(s)}>Details</button>
                     <select
                       className="input h-[42px] sm:h-9 text-[16px] sm:text-xs w-40"
@@ -241,8 +293,10 @@ export default function SalesPage() {
                 </thead>
                 <tbody>
                   {filtered.map((s) => {
-                    const product = products.find((p) => p.id === s.productId);
+                    const product = products.find((p) => p.id === s.productId) ?? null;
                     const reseller = resellers.find((r) => r.id === s.resellerId);
+                    const photoUrl = s.productImageUrl || resolveProductPhotoUrl(product);
+                    const caption = resolveSaleCaption(s, products, resellers, zones, branches);
                     return (
                       <tr key={s.id} className="hover:bg-surface-muted/60">
                         <td className="table-td">
@@ -250,9 +304,18 @@ export default function SalesPage() {
                           <p className="text-xs text-ink-muted">{relativeTime(s.createdAt)}</p>
                         </td>
                         <td className="table-td">
-                          <p>{product?.name ?? s.productName ?? '—'}</p>
-                          <p className="text-xs text-ink-muted">×{s.quantity}</p>
-                          <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
+                          <div className="flex items-center gap-2.5">
+                            {photoUrl ? (
+                              <img src={photoUrl} alt={product?.name ?? s.productName ?? ''} className="w-10 h-10 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg bg-surface-muted border border-edge grid place-items-center text-ink-muted shrink-0"><Package size={14} /></div>
+                            )}
+                            <div>
+                              <p>{product?.name ?? s.productName ?? '—'}</p>
+                              <p className="text-xs text-ink-muted">×{s.quantity}</p>
+                              <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
+                            </div>
+                          </div>
                         </td>
                         <td className="table-td">
                           <p>{s.resellerId ? (reseller?.name ?? s.resellerName ?? '—') : 'Direct Shop'}</p>
@@ -262,25 +325,52 @@ export default function SalesPage() {
                             </Badge>
                           )}
                         </td>
-                        <td className="table-td">{s.customerName}</td>
+                        <td className="table-td">
+                          <p className="font-medium">{s.customerName}</p>
+                          <p className="text-xs text-ink-muted">{s.customerPhone || 'no phone'}</p>
+                          {s.customerAddress && <p className="text-[11px] text-ink-muted truncate max-w-[180px]">{s.customerAddress}</p>}
+                        </td>
                         <td className="table-td font-semibold">{formatETB(saleTotalOf(s))}</td>
                         <td className="table-td font-semibold text-accent tabular-nums">{formatETB(ownerProfitOf(s))}</td>
                         <td className="table-td">{formatETB(resellerEarningsOf(s))}</td>
                         <td className="table-td"><DeliveryStatusBadge status={s.deliveryStatus} /></td>
                         <td className="table-td text-right">
-                          <select
-                            className="input h-8 text-xs w-32"
-                            disabled={updatingId === s.id}
-                            value={s.deliveryStatus}
-                            onChange={(e) => void changeDelivery(s.id, e.target.value as DeliveryStatus)}
-                            aria-label={`Update delivery for ${s.id}`}
-                          >
-                            <option value="pending">Pending</option>
-                            <option value="in-transit">In transit</option>
-                            <option value="delivered">Delivered</option>
-                            <option value="failed">Failed</option>
-                            <option value="returned">Returned</option>
-                          </select>
+                          <div className="flex items-center gap-1.5 justify-end">
+                            <CopyOrderCaptionButton caption={caption} label="Copy" size="sm" />
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() =>
+                                setPhotoTarget({
+                                  product,
+                                  fallbackPhotoUrl: photoUrl,
+                                  orderId: s.orderId ?? undefined,
+                                  saleId: s.id,
+                                  customerName: s.customerName,
+                                  customerPhone: s.customerPhone,
+                                  customerAddress: s.customerAddress,
+                                  defaultCaption: caption,
+                                  title: `Send photo — ${s.orderCode || s.code || s.id}`,
+                                })
+                              }
+                              aria-label="Send photo"
+                            >
+                              <Send size={12} />
+                            </button>
+                            <select
+                              className="input h-8 text-xs w-28"
+                              disabled={updatingId === s.id}
+                              value={s.deliveryStatus}
+                              onChange={(e) => void changeDelivery(s.id, e.target.value as DeliveryStatus)}
+                              aria-label={`Update delivery for ${s.id}`}
+                            >
+                              <option value="pending">Pending</option>
+                              <option value="in-transit">In transit</option>
+                              <option value="delivered">Delivered</option>
+                              <option value="failed">Failed</option>
+                              <option value="returned">Returned</option>
+                            </select>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -298,18 +388,61 @@ export default function SalesPage() {
         title={`Sale ${detail?.code ?? detail?.id ?? ''}`}
         description={detail ? formatDateTime(detail.createdAt) : ''}
         footer={
-          detail && role === 'owner' ? (
+          detail && (
             <FormActions>
               <button type="button" className="btn-secondary" onClick={() => setDetail(null)}>Close</button>
-              <button type="button" className="btn-primary" onClick={() => { openAttributionEdit(detail); setDetail(null); }}>
-                <Pencil size={14} /> Edit attribution
+              <CopyOrderCaptionButton
+                caption={resolveSaleCaption(detail, products, resellers, zones, branches)}
+                size="action"
+              />
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  const s = detail;
+                  const p = products.find((x) => x.id === s.productId) ?? null;
+                  const photoUrl = s.productImageUrl || resolveProductPhotoUrl(p);
+                  const cap = resolveSaleCaption(s, products, resellers, zones, branches);
+                  setDetail(null);
+                  setPhotoTarget({
+                    product: p,
+                    fallbackPhotoUrl: photoUrl,
+                    orderId: s.orderId ?? undefined,
+                    saleId: s.id,
+                    customerName: s.customerName,
+                    customerPhone: s.customerPhone,
+                    customerAddress: s.customerAddress,
+                    defaultCaption: cap,
+                    title: `Send photo — ${s.orderCode || s.code || s.id}`,
+                  });
+                }}
+              >
+                <Send size={14} /> Send photo
               </button>
+              {role === 'owner' && (
+                <button type="button" className="btn-primary" onClick={() => { openAttributionEdit(detail); setDetail(null); }}>
+                  <Pencil size={14} /> Edit attribution
+                </button>
+              )}
             </FormActions>
-          ) : undefined
+          )
         }
       >
-        {detail && (
+        {detail && (() => {
+          const detailProd = products.find((p) => p.id === detail.productId) ?? null;
+          const detailPhoto = detail.productImageUrl || resolveProductPhotoUrl(detailProd);
+          return (
           <div className="space-y-4 text-sm">
+            {detailPhoto && (
+              <div className="flex items-center gap-3 p-3 rounded-xl border border-edge bg-surface-muted/50">
+                <img src={detailPhoto} alt={detail.productName ?? ''} className="w-16 h-16 rounded-xl object-cover border border-edge shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-semibold text-ink">{detailProd?.name ?? detail.productName ?? 'Product'} ×{detail.quantity}</p>
+                  <p className="text-xs text-ink-secondary">{detail.customerName} · {detail.customerPhone || 'no phone'}</p>
+                  <p className="text-xs text-ink-muted break-words">{detail.customerAddress || (detail.branchName ? `Shop pickup — ${detail.branchName}` : 'Pickup')}</p>
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Info label="Product" value={`${products.find((p) => p.id === detail.productId)?.name ?? detail.productName ?? 'Product'} ×${detail.quantity}`} />
               <Info label="Channel" value={CHANNEL_LABEL[detail.salesChannel ?? 'reseller-direct']} />
@@ -317,6 +450,7 @@ export default function SalesPage() {
               {detail.assistedByName && <Info label="Assisted by" value={detail.assistedByName} />}
               <Info label="Customer" value={detail.customerName} />
               <Info label="Phone" value={detail.customerPhone} />
+              <Info label="Delivery address" value={detail.customerAddress || (detail.deliveryMethod === 'pickup' ? `Shop pickup — ${detail.branchName ?? 'Main'}` : 'Address not provided')} />
               <Info label="Customer selling price" value={formatETB(detail.unitPrice)} />
               <Info label="Owner buying price" value={formatETB(detail.buyingPrice ?? 0)} />
               <Info label="Owner selling price" value={formatETB(detail.sellingPrice ?? detail.wholesalePrice)} />
@@ -330,7 +464,7 @@ export default function SalesPage() {
                 <>
                   <Info label="Delivery fee" value={formatETB(detail.deliveryFee)} />
                   <Info label="Fee paid by" value={detail.deliveryFeePayer} />
-                  <Info label="Area" value={zones.find((z) => z.id === detail.deliveryZoneId)?.name ?? '—'} />
+                  <Info label="Area" value={detail.deliveryZoneName || zones.find((z) => z.id === detail.deliveryZoneId)?.name || '—'} />
                 </>
               )}
             </div>
@@ -354,8 +488,15 @@ export default function SalesPage() {
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
       </Dialog>
+
+      <SendPhotoDialog
+        open={!!photoTarget}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
 
       <Dialog
         open={!!attrTarget}

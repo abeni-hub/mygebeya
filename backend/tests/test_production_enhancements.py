@@ -1142,3 +1142,198 @@ def test_phase1_pricing_owner_profit_stock_in_unit_sales_and_reseller_items(
     assert statuses.count('sold') == 1
     assert statuses.count('returned') == 1
     assert Decimal(hist_after_ret['summary']['realized_owner_profit']) == Decimal('1400.00')
+
+
+@pytest.mark.django_db
+def test_phase2_standardized_order_caption_photo_sharing_and_bot_send(
+    api_client, org, owner_user, reseller_one, reseller_two, branches, settings, tmp_path
+):
+    from io import BytesIO
+    from PIL import Image
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from apps.delivery.models import DeliveryZone
+
+    settings.MEDIA_ROOT = str(tmp_path)
+    settings.TELEGRAM_BOT_TOKEN = '999999:PHASE2_TEST_TOKEN'
+    settings.TELEGRAM_BOT_USERNAME = 'MyGebeyaTestBot'
+
+    branch = branches['main']
+    zone = DeliveryZone.objects.create(
+        organization=org,
+        name='Bole Medhanialem',
+        sub_city='Bole',
+        estimated_fee=Decimal('200.00'),
+    )
+    prod, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Tissot PRX Powermatic 80',
+        category='Watches',
+        buying_price=4200,
+        selling_price=5800,
+        wholesale_price=5800,
+        points=4,
+        branch=branch,
+        initial_quantity=5,
+    )
+    excl_prod, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Private VIP Watch',
+        category='Watches',
+        buying_price=6000,
+        selling_price=8000,
+        wholesale_price=8000,
+        points=5,
+        branch=branch,
+        initial_quantity=2,
+        assigned_resellers=[reseller_two],
+        is_reseller_exclusive=True,
+    )
+
+    # Upload a real raster photo via upload-direct so default_storage file exists on disk
+    img_buf = BytesIO()
+    Image.new('RGB', (120, 120), color=(28, 130, 95)).save(img_buf, format='JPEG')
+    uploaded = SimpleUploadedFile('tissot.jpg', img_buf.getvalue(), content_type='image/jpeg')
+
+    api_client.force_authenticate(user=owner_user)
+    up_res = api_client.post(
+        '/api/v1/product-images/upload-direct/',
+        {'product': str(prod.id), 'file': uploaded, 'angle': 'Front', 'is_primary': 'true'},
+        format='multipart',
+    )
+    assert up_res.status_code == 201
+    uploaded_img_id = up_res.data['id']
+
+    # 1. Reseller records a delivery sale -> linked Order is created automatically with item photo, phone, address, and standard_caption
+    api_client.force_authenticate(user=reseller_one)
+    sale_res = api_client.post(
+        '/api/v1/sales/',
+        {
+            'product': str(prod.id),
+            'branch': str(branch.id),
+            'quantity': 1,
+            'unit_price': '7500.00',
+            'customer_name': 'Hanna Tadesse',
+            'customer_phone': '+251911223344',
+            'delivery_method': 'delivery',
+            'delivery_fee_method': 'separate',
+            'delivery_zone': str(zone.id),
+            'customer_address': 'Atlas Hotel Road, Bldg 4',
+        },
+        format='json',
+    )
+    assert sale_res.status_code == 201
+    assert sale_res.data['order'] is not None
+    assert sale_res.data['order_code'].startswith('ORD-')
+    assert sale_res.data['customer_address'] == 'Atlas Hotel Road, Bldg 4'
+    assert sale_res.data['delivery_zone_name'] == 'Bole Medhanialem'
+    assert uploaded_img_id or sale_res.data['product_image_url']
+    assert sale_res.data['product_image_url']
+    for expected in (
+        f"Order {sale_res.data['order_code']}",
+        'Tissot PRX Powermatic 80',
+        '+251911223344',
+        'Atlas Hotel Road, Bldg 4',
+        'Area: Bole Medhanialem',
+        'Delivery: 200 ETB',
+    ):
+        assert expected in sale_res.data['standard_caption']
+
+    # Order endpoint returns matching item photo URLs, delivery details, and identical standard_caption
+    order_res = api_client.get(f"/api/v1/orders/{sale_res.data['order']}/")
+    assert order_res.status_code == 200
+    assert order_res.data['item_photo_url'] == sale_res.data['product_image_url']
+    assert order_res.data['items'][0]['product_image_url'] == sale_res.data['product_image_url']
+    assert order_res.data['customer_phone'] == '+251911223344'
+    assert order_res.data['customer_address'] == 'Atlas Hotel Road, Bldg 4'
+    assert order_res.data['standard_caption'] == sale_res.data['standard_caption']
+
+    # 2. Send Watch/Product Photo from System via Telegram Bot endpoint
+    # Unlinked reseller receives clear 400 instruction when trying my-telegram
+    no_link = api_client.post(
+        '/api/v1/integrations/telegram/send-photo/',
+        {'product': str(prod.id), 'destination': 'my-telegram'},
+        format='json',
+    )
+    assert no_link.status_code == 400
+
+    # Exclusive item blocked for reseller_one (403)
+    excl_blocked = api_client.post(
+        '/api/v1/integrations/telegram/send-photo/',
+        {'product': str(excl_prod.id), 'destination': 'chat', 'chat_id': '@customer_demo'},
+        format='json',
+    )
+    assert excl_blocked.status_code == 403
+
+    # Link reseller_one and test real multipart sendPhoto upload (converted JPEG from stored WEBP!)
+    TelegramIdentity.objects.create(
+        user=reseller_one,
+        telegram_user_id=777111,
+        chat_id=777111,
+        username='selam_tg',
+        notifications_enabled=True,
+    )
+
+    class _FakeResp:
+        def __init__(self, status_code=200, payload=None):
+            self.status_code = status_code
+            self.ok = 200 <= status_code < 300
+            self._payload = payload or {}
+
+        def json(self):
+            return self._payload
+
+    captured_calls = []
+
+    def fake_post(url, data=None, json=None, files=None, timeout=12):
+        captured_calls.append({'url': url, 'data': data, 'json': json, 'has_file': bool(files)})
+        return _FakeResp(200, {'ok': True, 'result': {'message_id': 9876}})
+
+    with patch('apps.integrations.telegram.requests.post', side_effect=fake_post):
+        ok_send = api_client.post(
+            '/api/v1/integrations/telegram/send-photo/',
+            {
+                'product': str(prod.id),
+                'image_id': uploaded_img_id,
+                'order': sale_res.data['order'],
+                'destination': 'my-telegram',
+            },
+            format='json',
+        )
+    assert ok_send.status_code == 200
+    assert ok_send.data['ok'] is True
+    assert ok_send.data['message_id'] == 9876
+    assert len(captured_calls) == 1
+    assert captured_calls[0]['url'].endswith('/sendPhoto')
+    assert captured_calls[0]['has_file'] is True
+    assert captured_calls[0]['data']['chat_id'] == '777111'
+    assert '+251911223344' in captured_calls[0]['data']['caption']
+    assert 'Atlas Hotel Road, Bldg 4' in captured_calls[0]['data']['caption']
+    assert AuditLog.objects.filter(organization=org, action='telegram.photo_sent').exists()
+
+    # Telegram API error surfaces 502 cleanly
+    with patch(
+        'apps.integrations.telegram.requests.post',
+        return_value=_FakeResp(400, {'ok': False, 'description': 'Bad Request: chat not found'}),
+    ):
+        bad_send = api_client.post(
+            '/api/v1/integrations/telegram/send-photo/',
+            {'product': str(prod.id), 'destination': 'chat', 'chat_id': '@missing_chat'},
+            format='json',
+        )
+    assert bad_send.status_code == 502
+    assert 'chat not found' in bad_send.data['detail']
+
+    # Cancelling the linked confirmed order cleanly restores committed stock
+    api_client.force_authenticate(user=owner_user)
+    cancel_res = api_client.post(
+        f"/api/v1/orders/{sale_res.data['order']}/status/",
+        {'order_status': 'cancelled'},
+        format='json',
+    )
+    assert cancel_res.status_code == 200
+    assert cancel_res.data['order_status'] == 'cancelled'
+    bs = BranchStock.objects.get(product=prod, branch=branch)
+    assert bs.committed_quantity == 0
+    assert bs.available_quantity == 5

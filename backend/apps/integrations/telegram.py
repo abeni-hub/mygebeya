@@ -4,10 +4,13 @@ import html
 import json
 import logging
 import time
+from io import BytesIO
 from urllib.parse import parse_qsl
 
 import requests
 from django.conf import settings
+from django.core.files.storage import default_storage
+from PIL import Image
 
 from apps.common.exceptions import DomainError
 
@@ -116,6 +119,109 @@ def send_telegram_message(*, chat_id: int | str, text: str, reply_markup: dict |
         reply_markup=reply_markup,
         parse_mode=parse_mode,
     )['ok']
+
+
+def _to_telegram_jpeg_bytes(raw_bytes: bytes, mime_type: str = '') -> tuple[bytes, str, str]:
+    """Convert WEBP/non-JPEG raster images to JPEG so Telegram always renders them as inline photos."""
+    lower_mime = (mime_type or '').lower()
+    if lower_mime in ('image/jpeg', 'image/jpg', 'image/png'):
+        ext = 'png' if 'png' in lower_mime else 'jpg'
+        return raw_bytes, f'product.{ext}', lower_mime
+    try:
+        with Image.open(BytesIO(raw_bytes)) as img:
+            rgb = img.convert('RGB')
+            buf = BytesIO()
+            rgb.save(buf, format='JPEG', quality=88, optimize=True)
+            return buf.getvalue(), 'product.jpg', 'image/jpeg'
+    except Exception:
+        return raw_bytes, 'product.jpg', lower_mime or 'image/jpeg'
+
+
+def send_telegram_photo_detailed(
+    *,
+    chat_id: int | str,
+    photo_url: str = '',
+    storage_key: str = '',
+    mime_type: str = '',
+    caption: str = '',
+    parse_mode: str | None = None,
+) -> dict:
+    """Send an image with caption to Telegram via Bot API sendPhoto."""
+    token = getattr(settings, 'TELEGRAM_BOT_TOKEN', '')
+    if not token:
+        return {
+            'ok': False,
+            'status_code': None,
+            'message_id': None,
+            'error': 'Telegram bot token is not configured on the server.',
+        }
+
+    trimmed_caption = (caption or '').strip()[:1024]
+    endpoint = f'https://api.telegram.org/bot{token}/sendPhoto'
+
+    try:
+        file_tuple = None
+        if storage_key and not storage_key.startswith('pending/') and default_storage.exists(storage_key):
+            with default_storage.open(storage_key, 'rb') as fp:
+                raw_bytes = fp.read()
+            if raw_bytes:
+                send_bytes, filename, send_mime = _to_telegram_jpeg_bytes(raw_bytes, mime_type)
+                file_tuple = (filename, send_bytes, send_mime)
+
+        if file_tuple is not None:
+            data: dict = {'chat_id': str(chat_id)}
+            if trimmed_caption:
+                data['caption'] = trimmed_caption
+            if parse_mode:
+                data['parse_mode'] = parse_mode
+            resp = requests.post(
+                endpoint,
+                data=data,
+                files={'photo': file_tuple},
+                timeout=12,
+            )
+        elif photo_url:
+            payload: dict = {'chat_id': chat_id, 'photo': photo_url}
+            if trimmed_caption:
+                payload['caption'] = trimmed_caption
+            if parse_mode:
+                payload['parse_mode'] = parse_mode
+            resp = requests.post(endpoint, json=payload, timeout=12)
+        else:
+            return {
+                'ok': False,
+                'status_code': None,
+                'message_id': None,
+                'error': 'No product image file or URL is available to send.',
+            }
+
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
+        if resp.ok and body.get('ok'):
+            msg = body.get('result') or {}
+            return {
+                'ok': True,
+                'status_code': resp.status_code,
+                'message_id': msg.get('message_id'),
+                'error': '',
+            }
+        description = body.get('description') or f'Telegram API returned HTTP {resp.status_code}'
+        return {
+            'ok': False,
+            'status_code': resp.status_code,
+            'message_id': None,
+            'error': description,
+        }
+    except Exception as exc:
+        logger.warning('Failed to send Telegram photo: %s', exc)
+        return {
+            'ok': False,
+            'status_code': None,
+            'message_id': None,
+            'error': str(exc) or 'Network failure sending photo to Telegram API.',
+        }
 
 
 def inspect_telegram_chat_permissions(*, chat_id: int | str) -> dict:

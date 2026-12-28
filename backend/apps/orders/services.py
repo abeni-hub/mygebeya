@@ -288,11 +288,142 @@ def create_order(
     return order
 
 
+def _fmt_caption_etb(val: Decimal | int | float | str) -> str:
+    d = Decimal(str(val or 0))
+    if d == d.to_integral_value():
+        return f'{int(d):,} ETB'
+    return f'{d.quantize(Decimal("0.01")):,} ETB'
+
+
+def _format_item_packaging_caption(selected_options: list | None, packaging_notes: str = '', packaging_fee: Decimal | int | float | str = 0) -> str:
+    parts: list[str] = []
+    option_sum = Decimal('0.00')
+    for opt in selected_options or []:
+        if not isinstance(opt, dict) or not opt.get('choice_label'):
+            continue
+        lbl = f"{opt.get('group_name')}: {opt.get('choice_label')}" if opt.get('group_name') else str(opt.get('choice_label'))
+        raw_p = opt.get('price')
+        if raw_p is not None and Decimal(str(raw_p)) > Decimal('0.00'):
+            p = Decimal(str(raw_p)).quantize(Decimal('0.01'))
+            option_sum += p
+            lbl += f' ({_fmt_caption_etb(p)})'
+        parts.append(lbl)
+    pkg_dec = Decimal(str(packaging_fee or 0)).quantize(Decimal('0.01'))
+    if pkg_dec > option_sum:
+        parts.append(f'Other packaging ({_fmt_caption_etb(pkg_dec - option_sum)})')
+    if packaging_notes:
+        parts.append(packaging_notes.strip())
+    return ' · '.join(p for p in parts if p)
+
+
+def build_standard_order_caption(
+    *,
+    order_code: str,
+    items: list[dict],
+    customer_name: str,
+    customer_phone: str = '',
+    customer_address: str = '',
+    delivery_method: str = 'pickup',
+    delivery_zone_name: str = '',
+    delivery_fee: Decimal | int | float | str = 0,
+    reseller_name: str = '',
+    sales_channel: str = 'reseller-direct',
+    branch_name: str = '',
+    customer_reference: str = '',
+) -> str:
+    """Format a standardized Telegram-ready caption containing item(s), customer phone, and delivery address."""
+    lines: list[str] = [f'📦 Order {order_code}' if order_code else '📦 Order Summary']
+    total_amount = Decimal('0.00')
+
+    if len(items) <= 1:
+        it = items[0] if items else {}
+        qty = int(it.get('quantity') or 1)
+        unit_price = Decimal(str(it.get('unit_price') or 0))
+        line_total = (unit_price * qty).quantize(Decimal('0.01'))
+        total_amount = line_total
+        name = str(it.get('name') or 'Product')
+        code = str(it.get('code') or '')
+        lines.append(f"🛍️ Item: {name}{f' ({code})' if code else ''} ×{qty}")
+        lines.append(f'💰 Price: {_fmt_caption_etb(line_total)}')
+        pkg_text = _format_item_packaging_caption(
+            it.get('selected_options'),
+            it.get('packaging_notes') or '',
+            it.get('packaging_fee') or 0,
+        )
+        if pkg_text:
+            lines.append(f'🎁 Packaging: {pkg_text}')
+    else:
+        lines.append('🛍️ Items:')
+        for it in items:
+            qty = int(it.get('quantity') or 1)
+            unit_price = Decimal(str(it.get('unit_price') or 0))
+            line_total = (unit_price * qty).quantize(Decimal('0.01'))
+            total_amount += line_total
+            name = str(it.get('name') or 'Product')
+            lines.append(f'• {name} ×{qty} — {_fmt_caption_etb(line_total)}')
+            pkg_text = _format_item_packaging_caption(
+                it.get('selected_options'),
+                it.get('packaging_notes') or '',
+                it.get('packaging_fee') or 0,
+            )
+            if pkg_text:
+                lines.append(f'  🎁 {pkg_text}')
+        lines.append(f'💰 Total: {_fmt_caption_etb(total_amount)}')
+
+    lines.append(f"👤 Customer: {(customer_name or '').strip() or 'Customer'}")
+    lines.append(f"📞 Phone: {(customer_phone or '').strip() or 'Not provided'}")
+
+    addr_clean = (customer_address or '').strip()
+    zone_clean = (delivery_zone_name or '').strip()
+    fee_dec = Decimal(str(delivery_fee or 0)).quantize(Decimal('0.01'))
+    if delivery_method == 'delivery':
+        base_addr = addr_clean or zone_clean or 'Address not provided'
+        meta: list[str] = []
+        if zone_clean and zone_clean.lower() not in base_addr.lower():
+            meta.append(f'Area: {zone_clean}')
+        if fee_dec > Decimal('0.00'):
+            meta.append(f'Delivery: {_fmt_caption_etb(fee_dec)}')
+        addr_line = f"{base_addr} ({' · '.join(meta)})" if meta else base_addr
+    else:
+        addr_line = addr_clean or (f'Shop pickup — {branch_name}' if branch_name else 'Shop pickup')
+    lines.append(f'📍 Delivery Address: {addr_line}')
+
+    if sales_channel == Order.SalesChannel.DIRECT_SHOP:
+        lines.append('🏬 Channel: Direct Shop Sale')
+    elif reseller_name:
+        suffix = ' (In-Shop Assisted)' if sales_channel == Order.SalesChannel.IN_SHOP_ASSISTED else ''
+        lines.append(f'🤝 Reseller: {reseller_name}{suffix}')
+
+    if branch_name:
+        lines.append(f'🏬 Branch: {branch_name}')
+    if (customer_reference or '').strip():
+        lines.append(f'📝 Note: {customer_reference.strip()}')
+
+    return '\n'.join(lines)
+
+
 @transaction.atomic
-def transition_order_status(*, order: Order, new_status: str) -> Order:
+def transition_order_status(*, order: Order, new_status: str, user=None) -> Order:
     order = Order.objects.select_for_update().get(id=order.id)
     if order.order_status == Order.OrderStatus.CANCELLED:
         raise ConflictError('Cancelled orders cannot be transitioned.')
+    if new_status == Order.OrderStatus.CANCELLED:
+        from apps.sales.models import Sale
+        from apps.sales.services import record_product_return
+
+        active_sales = list(
+            Sale.objects.select_for_update()
+            .filter(order=order)
+            .exclude(status__in=[Sale.Status.CANCELLED, Sale.Status.RETURNED])
+        )
+        for s in active_sales:
+            record_product_return(
+                sale=s,
+                quantity=s.quantity,
+                reason=f'Order {order.code} cancelled',
+                physical_returned=True,
+                user=user,
+            )
     order.order_status = new_status
     order.save(update_fields=['order_status', 'updated_at'])
     return order

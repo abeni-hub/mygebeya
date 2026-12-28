@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, MapPin, PackageCheck, Search, Sparkles, Star } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MapPin, PackageCheck, Search, Send, Sparkles, Star } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, Skeleton } from '@/components/ui';
 import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { Dialog, FormActions } from '@/components/Dialog';
+import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
 import { ProductSaleDialog } from './RecordSale';
 import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
 import { cn, formatETB, formatDate } from '@/lib/format';
@@ -100,6 +101,7 @@ export default function FindProductsPage() {
   const [detail, setDetail] = useState<Product | null>(null);
   const [saleProduct, setSaleProduct] = useState<Product | null>(null);
   const [reserving, setReserving] = useState<Product | null>(null);
+  const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
   const hasAssignedItems = products.some((p) => p.assignedToMe);
 
   const filtered = useMemo(() => {
@@ -157,6 +159,12 @@ export default function FindProductsPage() {
               onView={() => setDetail(p)}
               onSell={() => setSaleProduct(p)}
               onReserve={() => setReserving(p)}
+              onSendPhoto={() =>
+                setPhotoTarget({
+                  product: p,
+                  title: `Send photo — ${productTitle(p)}`,
+                })
+              }
             />
           ))}
         </div>
@@ -170,10 +178,25 @@ export default function FindProductsPage() {
         description={detail ? `${detail.code} · Added ${formatDate(detail.createdAt)}` : ''}
         wide
         footer={
-          detail && detail.status === 'available' ? (
+          detail ? (
             <FormActions>
-              <button className="btn-secondary" onClick={() => { setReserving(detail); setDetail(null); }}>Request reservation</button>
-              <button className="btn-primary" onClick={() => { setSaleProduct(detail); setDetail(null); }}>Record a sale</button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  const p = detail;
+                  setDetail(null);
+                  setPhotoTarget({ product: p, title: `Send photo — ${productTitle(p)}` });
+                }}
+              >
+                <Send size={14} /> Send photo
+              </button>
+              {detail.status === 'available' && (
+                <>
+                  <button className="btn-secondary" onClick={() => { setReserving(detail); setDetail(null); }}>Request reservation</button>
+                  <button className="btn-primary" onClick={() => { setSaleProduct(detail); setDetail(null); }}>Record a sale</button>
+                </>
+              )}
             </FormActions>
           ) : undefined
         }
@@ -214,6 +237,12 @@ export default function FindProductsPage() {
       {saleProduct && (
         <ProductSaleDialog product={saleProduct} open={!!saleProduct} onClose={() => setSaleProduct(null)} />
       )}
+
+      <SendPhotoDialog
+        open={!!photoTarget}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
     </div>
   );
 }
@@ -223,11 +252,13 @@ export function ProductCard({
   onView,
   onSell,
   onReserve,
+  onSendPhoto,
 }: {
   p: Product;
   onView: () => void;
   onSell: () => void;
   onReserve: () => void;
+  onSendPhoto?: () => void;
 }) {
   const lastPiece = p.stockMode === 'exact' && p.quantity === 1;
   const thumbUrl = cardThumbUrl(p);
@@ -272,6 +303,11 @@ export function ProductCard({
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button className="btn-secondary btn-action w-full" disabled={p.status !== 'available'} onClick={onReserve}>Reserve</button>
           <button className="btn-primary btn-action w-full" disabled={p.status !== 'available'} onClick={onSell}>Record sale</button>
+          {onSendPhoto && (
+            <button type="button" className="btn-secondary btn-action w-full col-span-2" onClick={onSendPhoto}>
+              <Send size={13} /> Send photo to customer
+            </button>
+          )}
         </div>
       </div>
     </div>
