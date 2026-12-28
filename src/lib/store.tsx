@@ -20,6 +20,7 @@ import type {
   Product,
   ProductHistoryData,
   ProductOptionGroup,
+  ProductTelegramPostInput,
   Promotion,
   Reservation,
   Reseller,
@@ -28,6 +29,7 @@ import type {
   Role,
   Sale,
   SalesChannel,
+  ScheduledTelegramPost,
   Settlement,
   SettlementLine,
   StockMovement,
@@ -52,6 +54,7 @@ import {
   adaptReward,
   adaptRewardRedemption,
   adaptSale,
+  adaptScheduledTelegramPost,
   adaptSettings,
   adaptSettlement,
   adaptTelegramDeliveryStatus,
@@ -119,6 +122,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   telegramOwnerUsername: 'Aben14i',
   telegramOwnerGroupId: '',
   telegramOwnerGroupTitle: '',
+  telegramPostingChannelId: '',
+  telegramPostingChannelTitle: '',
   imageStorage: {
     provider: 'Cloudflare R2',
     optimizeImages: true,
@@ -158,6 +163,7 @@ interface StoreValue {
   productOptionGroups: ProductOptionGroup[];
   weeklyReports: WeeklyCommissionReport[];
   telegramDeliveryStatus: TelegramDeliveryStatus | null;
+  scheduledTelegramPosts: ScheduledTelegramPost[];
   initialLoading: boolean;
   // active user scope
   role: Role;
@@ -171,9 +177,33 @@ interface StoreValue {
   pushToast: (kind: Toast['kind'], message: string) => void;
   dismissToast: (id: string) => void;
   // product actions
-  saveProduct: (p: Product) => Promise<void>;
+  saveProduct: (p: Product, telegramPost?: ProductTelegramPostInput) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
   loadProductHistory: (productId: string) => Promise<ProductHistoryData>;
+  refreshScheduledPosts: () => Promise<void>;
+  createScheduledPost: (input: {
+    productId: string;
+    imageId?: string | null;
+    destination: ScheduledTelegramPost['destination'];
+    targetChatId?: string;
+    caption?: string;
+    mode: ScheduledTelegramPost['mode'];
+    scheduledFor?: string;
+  }) => Promise<ScheduledTelegramPost>;
+  updateScheduledPost: (
+    postId: string,
+    input: {
+      imageId?: string | null;
+      destination?: ScheduledTelegramPost['destination'];
+      targetChatId?: string;
+      caption?: string;
+      mode?: ScheduledTelegramPost['mode'];
+      scheduledFor?: string;
+    },
+  ) => Promise<ScheduledTelegramPost>;
+  sendScheduledPostNow: (postId: string) => Promise<ScheduledTelegramPost>;
+  cancelScheduledPost: (postId: string) => Promise<ScheduledTelegramPost>;
+  processDueScheduledPosts: () => Promise<number>;
   updateStock: (id: string, mode: Product['stockMode'], quantity: number | null, status: Product['status'], branchId?: string) => Promise<void>;
   saveOptionGroup: (input: {
     id?: string;
@@ -227,6 +257,7 @@ interface StoreValue {
   ) => Promise<WeeklyCommissionReport>;
   saveBankDetails: (input: { bankName: string; bankAccountNumber: string; bankAccountName: string }) => Promise<void>;
   verifyOwnerTelegramGroup: (chatId?: string) => Promise<TelegramVerifyGroupResult>;
+  verifyTelegramPostingChannel: (chatId?: string) => Promise<TelegramVerifyGroupResult>;
   verifyOwnerPrivateTelegram: () => Promise<{ ok: boolean; owner_linked: boolean; owner_private_ready: boolean; detail: string }>;
   // resellers
   addReseller: (r: Omit<Reseller, 'id' | 'joinedAt' | 'status'> & { password?: string }) => Promise<void>;
@@ -343,6 +374,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [productOptionGroups, setProductOptionGroups] = useState<ProductOptionGroup[]>([]);
   const [weeklyReports, setWeeklyReports] = useState<WeeklyCommissionReport[]>([]);
   const [telegramDeliveryStatus, setTelegramDeliveryStatus] = useState<TelegramDeliveryStatus | null>(null);
+  const [scheduledTelegramPosts, setScheduledTelegramPosts] = useState<ScheduledTelegramPost[]>([]);
   const [initialLoading, setInitialLoading] = useState(false);
   const loadedUserIdRef = useRef<string | null>(null);
   const lastSyncAtRef = useRef<number>(0);
@@ -391,6 +423,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         rawOptionGroups,
         rawWeeklyReports,
         rawDeliveryStatus,
+        rawScheduledPosts,
       ] = await Promise.all([
         fetchAllPages('/products/?include_sold_out=true'),
         fetchAllPages('/branches/'),
@@ -415,6 +448,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ? fetchAllPages('/weekly-commission-reports/').catch(() => [])
           : Promise.resolve([]),
         apiRequest('/integrations/telegram/delivery-status/').catch(() => null),
+        canViewInventoryOps ? fetchAllPages('/integrations/telegram/scheduled-posts/').catch(() => []) : Promise.resolve([]),
       ]);
 
       const adaptedBranches = rawBranches.map(adaptBranch);
@@ -440,6 +474,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setTransfers(rawTransfers.map(adaptTransfer));
       setProductOptionGroups(rawOptionGroups.map(adaptProductOptionGroup));
       setWeeklyReports(rawWeeklyReports.map(adaptWeeklyCommissionReport));
+      setScheduledTelegramPosts(rawScheduledPosts.map(adaptScheduledTelegramPost));
       if (rawDeliveryStatus) setTelegramDeliveryStatus(adaptTelegramDeliveryStatus(rawDeliveryStatus));
 
       if (user.role !== 'reseller') {
@@ -547,8 +582,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [pushToast]);
 
   // ---- products ----
-  const saveProduct = useCallback(async (p: Product) => {
-    await runMutation(async () => {
+  const saveProduct = useCallback(async (p: Product, telegramPost?: ProductTelegramPostInput) => {
+    const saved = await runMutation(async () => {
       const isExisting = isUuid(p.id) && products.some((x) => x.id === p.id);
       let targetProductId = p.id;
       let stockChanged = false;
@@ -670,8 +705,44 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           .then((rows) => setMovements(rows.map(adaptMovement)))
           .catch(() => {});
       }
-    }, `Product "${p.name}" saved.`);
-  }, [branches, currentBranchId, currentUser?.role, products, runMutation]);
+      return fresh;
+    }, telegramPost?.enabled ? undefined : `Product "${p.name}" saved.`);
+
+    if (telegramPost?.enabled) {
+      const coverId = telegramPost.imageId || saved.photos.find((ph) => ph.isMain)?.id || saved.photos[0]?.id || undefined;
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const rawPost = await apiRequest<any>('/integrations/telegram/scheduled-posts/', {
+          method: 'POST',
+          body: JSON.stringify({
+            product: saved.id,
+            ...(coverId ? { image: coverId } : {}),
+            destination: telegramPost.destination,
+            target_chat_id: telegramPost.targetChatId.trim(),
+            caption: telegramPost.caption.trim(),
+            mode: telegramPost.mode,
+            ...(telegramPost.mode === 'scheduled' && telegramPost.scheduledFor
+              ? { scheduled_for: new Date(telegramPost.scheduledFor).toISOString() }
+              : {}),
+          }),
+        });
+        const adaptedPost = adaptScheduledTelegramPost(rawPost);
+        setScheduledTelegramPosts((prev) => [adaptedPost, ...prev.filter((x) => x.id !== adaptedPost.id)]);
+        if (adaptedPost.status === 'sent') {
+          pushToast('success', `Product "${saved.name}" saved and posted to Telegram!`);
+        } else if (adaptedPost.status === 'failed') {
+          pushToast('error', `Product "${saved.name}" saved, but Telegram post failed: ${adaptedPost.errorMessage || 'check Scheduled Posts queue'}`);
+        } else {
+          pushToast('success', `Product "${saved.name}" saved and Telegram post scheduled.`);
+        }
+      } catch (err) {
+        pushToast(
+          'error',
+          `Product "${saved.name}" saved, but Telegram scheduling failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        );
+      }
+    }
+  }, [branches, currentBranchId, currentUser?.role, products, pushToast, runMutation]);
 
   const deleteProduct = useCallback(async (id: string) => {
     await runMutation(async () => {
@@ -683,6 +754,113 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const loadProductHistory = useCallback(async (productId: string): Promise<ProductHistoryData> => {
     return fetchProductHistory(productId);
   }, []);
+
+  const refreshScheduledPosts = useCallback(async () => {
+    if (currentUser?.role === 'reseller') return;
+    const rows = await fetchAllPages('/integrations/telegram/scheduled-posts/');
+    setScheduledTelegramPosts(rows.map(adaptScheduledTelegramPost));
+  }, [currentUser?.role]);
+
+  const createScheduledPost = useCallback(async (input: {
+    productId: string;
+    imageId?: string | null;
+    destination: ScheduledTelegramPost['destination'];
+    targetChatId?: string;
+    caption?: string;
+    mode: ScheduledTelegramPost['mode'];
+    scheduledFor?: string;
+  }): Promise<ScheduledTelegramPost> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const raw = await runMutation(async () => apiRequest<any>('/integrations/telegram/scheduled-posts/', {
+      method: 'POST',
+      body: JSON.stringify({
+        product: input.productId,
+        ...(input.imageId ? { image: input.imageId } : {}),
+        destination: input.destination,
+        target_chat_id: input.targetChatId ?? '',
+        caption: input.caption ?? '',
+        mode: input.mode,
+        ...(input.mode === 'scheduled' && input.scheduledFor
+          ? { scheduled_for: new Date(input.scheduledFor).toISOString() }
+          : {}),
+      }),
+    }));
+    const adapted = adaptScheduledTelegramPost(raw);
+    setScheduledTelegramPosts((prev) => [adapted, ...prev.filter((x) => x.id !== adapted.id)]);
+    if (adapted.status === 'sent') {
+      pushToast('success', 'Posted to Telegram!');
+    } else if (adapted.status === 'failed') {
+      pushToast('error', adapted.errorMessage || 'Telegram delivery failed.');
+    } else {
+      pushToast('success', 'Telegram post scheduled.');
+    }
+    return adapted;
+  }, [pushToast, runMutation]);
+
+  const updateScheduledPost = useCallback(async (
+    postId: string,
+    input: {
+      imageId?: string | null;
+      destination?: ScheduledTelegramPost['destination'];
+      targetChatId?: string;
+      caption?: string;
+      mode?: ScheduledTelegramPost['mode'];
+      scheduledFor?: string;
+    },
+  ): Promise<ScheduledTelegramPost> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const raw = await runMutation(async () => apiRequest<any>(`/integrations/telegram/scheduled-posts/${postId}/`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        ...(input.imageId !== undefined ? { image: input.imageId } : {}),
+        ...(input.destination !== undefined ? { destination: input.destination } : {}),
+        ...(input.targetChatId !== undefined ? { target_chat_id: input.targetChatId } : {}),
+        ...(input.caption !== undefined ? { caption: input.caption } : {}),
+        ...(input.mode !== undefined ? { mode: input.mode } : {}),
+        ...(input.scheduledFor ? { scheduled_for: new Date(input.scheduledFor).toISOString() } : {}),
+      }),
+    }), 'Scheduled post updated.');
+    const adapted = adaptScheduledTelegramPost(raw);
+    setScheduledTelegramPosts((prev) => prev.map((x) => (x.id === adapted.id ? adapted : x)));
+    return adapted;
+  }, [runMutation]);
+
+  const sendScheduledPostNow = useCallback(async (postId: string): Promise<ScheduledTelegramPost> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const raw = await runMutation(async () => apiRequest<any>(`/integrations/telegram/scheduled-posts/${postId}/send-now/`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }));
+    const adapted = adaptScheduledTelegramPost(raw);
+    setScheduledTelegramPosts((prev) => prev.map((x) => (x.id === adapted.id ? adapted : x)));
+    if (adapted.status === 'sent') {
+      pushToast('success', 'Scheduled post published to Telegram!');
+    } else if (adapted.status === 'failed') {
+      pushToast('error', adapted.errorMessage || 'Telegram delivery failed.');
+    }
+    return adapted;
+  }, [pushToast, runMutation]);
+
+  const cancelScheduledPost = useCallback(async (postId: string): Promise<ScheduledTelegramPost> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const raw = await runMutation(async () => apiRequest<any>(`/integrations/telegram/scheduled-posts/${postId}/cancel/`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }), 'Scheduled post cancelled.');
+    const adapted = adaptScheduledTelegramPost(raw);
+    setScheduledTelegramPosts((prev) => prev.map((x) => (x.id === adapted.id ? adapted : x)));
+    return adapted;
+  }, [runMutation]);
+
+  const processDueScheduledPosts = useCallback(async (): Promise<number> => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const res = await apiRequest<any>('/integrations/telegram/scheduled-posts/process-due/', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    await refreshScheduledPosts();
+    return Number(res?.processed_count ?? 0);
+  }, [refreshScheduledPosts]);
 
   const setBranchQuantity = useCallback(async (productId: string, branchId: string, quantity: number) => {
     const product = products.find((p) => p.id === productId);
@@ -1080,7 +1258,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const verifyOwnerTelegramGroup = useCallback(async (chatId?: string): Promise<TelegramVerifyGroupResult> => {
     return runMutation(async () => {
-      const res = await verifyTelegramOwnerGroup(chatId);
+      const res = await verifyTelegramOwnerGroup(chatId, 'group');
+      const statusRaw = await apiRequest('/integrations/telegram/delivery-status/').catch(() => null);
+      if (statusRaw) setTelegramDeliveryStatus(adaptTelegramDeliveryStatus(statusRaw));
+      return res;
+    });
+  }, [runMutation]);
+
+  const verifyTelegramPostingChannel = useCallback(async (chatId?: string): Promise<TelegramVerifyGroupResult> => {
+    return runMutation(async () => {
+      const res = await verifyTelegramOwnerGroup(chatId, 'channel');
       const statusRaw = await apiRequest('/integrations/telegram/delivery-status/').catch(() => null);
       if (statusRaw) setTelegramDeliveryStatus(adaptTelegramDeliveryStatus(statusRaw));
       return res;
@@ -1332,6 +1519,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           telegram_owner_username: s.telegramOwnerUsername.trim().replace(/^@+/, ''),
           telegram_owner_group_id: s.telegramOwnerGroupId,
           telegram_owner_group_title: s.telegramOwnerGroupTitle,
+          telegram_posting_channel_id: s.telegramPostingChannelId,
+          telegram_posting_channel_title: s.telegramPostingChannelTitle,
           image_storage_provider: s.imageStorage.provider,
           optimize_images: s.imageStorage.optimizeImages,
           max_photo_kb: s.imageStorage.maxPhotoKb,
@@ -1542,6 +1731,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       productOptionGroups,
       weeklyReports,
       telegramDeliveryStatus,
+      scheduledTelegramPosts,
       initialLoading,
       role,
       currentResellerId,
@@ -1555,6 +1745,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       saveProduct,
       deleteProduct,
       loadProductHistory,
+      refreshScheduledPosts,
+      createScheduledPost,
+      updateScheduledPost,
+      sendScheduledPostNow,
+      cancelScheduledPost,
+      processDueScheduledPosts,
       updateStock,
       saveOptionGroup,
       deleteOptionGroup,
@@ -1573,6 +1769,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       reconcileCommissionReport,
       saveBankDetails,
       verifyOwnerTelegramGroup,
+      verifyTelegramPostingChannel,
       verifyOwnerPrivateTelegram,
       addReseller,
       saveReseller,
@@ -1608,15 +1805,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       currentUser, authChecked, signedOut, login, logout, hydrateFromUser, refreshData,
       products, resellers, reservations, orders, sales, adjustments, pointsLedger, rewards, rewardRedemptions, settlements, zones,
       deliveryRecords, promotions, notifications, settings, branches, movements, transfers,
-      productOptionGroups, weeklyReports, telegramDeliveryStatus, initialLoading,
+      productOptionGroups, weeklyReports, telegramDeliveryStatus, scheduledTelegramPosts, initialLoading,
       role, currentResellerId, currentBranchId, setRole,
-      toasts, pushToast, dismissToast, saveProduct, deleteProduct, loadProductHistory, updateStock,
+      toasts, pushToast, dismissToast, saveProduct, deleteProduct, loadProductHistory,
+      refreshScheduledPosts, createScheduledPost, updateScheduledPost, sendScheduledPostNow, cancelScheduledPost, processDueScheduledPosts,
+      updateStock,
       saveOptionGroup, deleteOptionGroup, seedDefaultOptionGroups,
       requestReservation,
       setReservationStatus, recordSale, recordInShopCheckout, correctSaleAttribution, correctOrderAttribution,
       updateSaleDelivery, setOrderStatus,
       generateCommissionReport, submitCommissionReport, reviseCommissionReport, reconcileCommissionReport,
-      saveBankDetails, verifyOwnerTelegramGroup, verifyOwnerPrivateTelegram,
+      saveBankDetails, verifyOwnerTelegramGroup, verifyTelegramPostingChannel, verifyOwnerPrivateTelegram,
       addReseller, saveReseller,
       setResellerStatus, saveZone, deleteZone, savePromotion, deletePromotion, addAdjustment, setAdjustmentStatus,
       approveSettlement, recordPayment, createSettlement, markNotificationRead, markAllNotificationsRead,

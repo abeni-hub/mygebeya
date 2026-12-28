@@ -1337,3 +1337,204 @@ def test_phase2_standardized_order_caption_photo_sharing_and_bot_send(
     bs = BranchStock.objects.get(product=prod, branch=branch)
     assert bs.committed_quantity == 0
     assert bs.available_quantity == 5
+
+
+@pytest.mark.django_db
+def test_phase3_telegram_posting_and_scheduling_workflows(
+    api_client, org, owner_user, stock_operator, reseller_one, branches, settings, tmp_path
+):
+    from io import BytesIO
+    from PIL import Image
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from apps.integrations.models import ScheduledTelegramPost
+    from apps.integrations.posting import process_due_scheduled_posts
+
+    settings.MEDIA_ROOT = str(tmp_path)
+    settings.TELEGRAM_BOT_TOKEN = '999999:PHASE3_BOT_TOKEN'
+    settings.TELEGRAM_BOT_USERNAME = 'MyGebeyaPhase3Bot'
+
+    branch = branches['main']
+    prod, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Seiko Presage Cocktail',
+        category='Watches',
+        buying_price=4000,
+        selling_price=6200,
+        wholesale_price=6200,
+        points=4,
+        branch=branch,
+        initial_quantity=3,
+    )
+
+    img_buf = BytesIO()
+    Image.new('RGB', (100, 100), color=(31, 138, 102)).save(img_buf, format='JPEG')
+    uploaded = SimpleUploadedFile('seiko.jpg', img_buf.getvalue(), content_type='image/jpeg')
+
+    api_client.force_authenticate(user=owner_user)
+    up_res = api_client.post(
+        '/api/v1/product-images/upload-direct/',
+        {'product': str(prod.id), 'file': uploaded, 'angle': 'Front', 'is_primary': 'true'},
+        format='multipart',
+    )
+    assert up_res.status_code == 201
+    img_id = up_res.data['id']
+
+    # 1. Configure default posting channel via Settings + verify channel permissions
+    set_res = api_client.patch(
+        '/api/v1/organizations/settings/',
+        {'telegram_posting_channel_id': 'https://t.me/mygebeya_watches'},
+        format='json',
+    )
+    assert set_res.status_code == 200
+    assert set_res.data['telegram_posting_channel_id'] == '@mygebeya_watches'
+    assert set_res.data['telegram_channel_configured'] is True
+
+    class _FakeResp:
+        def __init__(self, status_code=200, payload=None):
+            self.status_code = status_code
+            self.ok = 200 <= status_code < 300
+            self._payload = payload or {}
+
+        def json(self):
+            return self._payload
+
+    def fake_get(url, params=None, timeout=6):
+        if url.endswith('/getMe'):
+            return _FakeResp(200, {'ok': True, 'result': {'id': 999999, 'username': 'MyGebeyaPhase3Bot'}})
+        if url.endswith('/getChat'):
+            return _FakeResp(200, {'ok': True, 'result': {'id': -100555666, 'type': 'channel', 'title': 'MyGebeya Watches'}})
+        if url.endswith('/getChatMember'):
+            return _FakeResp(200, {'ok': True, 'result': {'status': 'administrator', 'can_post_messages': True}})
+        raise AssertionError(f'Unexpected GET {url}')
+
+    with patch('apps.integrations.telegram.requests.get', side_effect=fake_get):
+        ver = api_client.post('/api/v1/integrations/telegram/verify-group/', {'target': 'channel'}, format='json')
+    assert ver.status_code == 200
+    assert ver.data['ok'] is True
+    assert ver.data['chat_title'] == 'MyGebeya Watches'
+
+    status_res = api_client.get('/api/v1/integrations/telegram/delivery-status/')
+    assert status_res.status_code == 200
+    assert status_res.data['channel_configured'] is True
+    assert status_res.data['channel_id'] == '@mygebeya_watches'
+    assert status_res.data['channel_title'] == 'MyGebeya Watches'
+
+    # 2. Resellers are blocked from scheduled-posts management (403)
+    api_client.force_authenticate(user=reseller_one)
+    assert api_client.get('/api/v1/integrations/telegram/scheduled-posts/').status_code == 403
+
+    # 3. Stock operator can post immediately ('now') using default channel
+    api_client.force_authenticate(user=stock_operator)
+    sent_calls = []
+
+    def fake_post(url, data=None, json=None, files=None, timeout=12):
+        sent_calls.append({'url': url, 'data': data, 'has_file': bool(files)})
+        return _FakeResp(200, {'ok': True, 'result': {'message_id': 4000 + len(sent_calls)}})
+
+    with patch('apps.integrations.telegram.requests.post', side_effect=fake_post):
+        now_res = api_client.post(
+            '/api/v1/integrations/telegram/scheduled-posts/',
+            {
+                'product': str(prod.id),
+                'image': img_id,
+                'destination': 'channel',
+                'caption': 'New Seiko Presage Cocktail in stock!',
+                'mode': 'now',
+            },
+            format='json',
+        )
+    assert now_res.status_code == 201
+    assert now_res.data['status'] == 'sent'
+    assert now_res.data['target_chat_id'] == '@mygebeya_watches'
+    assert now_res.data['telegram_message_id'] == 4001
+    assert len(sent_calls) == 1
+    assert '4000' not in (sent_calls[0]['data']['caption'] or '')
+
+    # Already-sent post cannot be edited or cancelled (409)
+    assert api_client.patch(
+        f"/api/v1/integrations/telegram/scheduled-posts/{now_res.data['id']}/",
+        {'caption': 'Tamper'},
+        format='json',
+    ).status_code == 409
+    assert api_client.post(
+        f"/api/v1/integrations/telegram/scheduled-posts/{now_res.data['id']}/cancel/",
+    ).status_code == 409
+
+    # 4. Schedule for tomorrow -> past timestamp rejected (400), future succeeds as PENDING without immediate send
+    api_client.force_authenticate(user=owner_user)
+    past_dt = (timezone.now() - timedelta(minutes=10)).isoformat()
+    assert api_client.post(
+        '/api/v1/integrations/telegram/scheduled-posts/',
+        {'product': str(prod.id), 'destination': 'channel', 'mode': 'scheduled', 'scheduled_for': past_dt},
+        format='json',
+    ).status_code == 400
+
+    tomorrow_dt = (timezone.now() + timedelta(days=1)).isoformat()
+    with patch('apps.integrations.telegram.requests.post', side_effect=fake_post):
+        sched_res = api_client.post(
+            '/api/v1/integrations/telegram/scheduled-posts/',
+            {
+                'product': str(prod.id),
+                'destination': 'channel',
+                'target_chat_id': 'mygebeya_vip',
+                'caption': 'Tomorrow drop: Seiko Presage',
+                'mode': 'scheduled',
+                'scheduled_for': tomorrow_dt,
+            },
+            format='json',
+        )
+    assert sched_res.status_code == 201
+    assert sched_res.data['status'] == 'pending'
+    assert sched_res.data['target_chat_id'] == '@mygebeya_vip'
+    assert len(sent_calls) == 1  # Not sent early
+
+    # 5. Edit pending scheduled post (caption + destination channel)
+    in_two_days = (timezone.now() + timedelta(days=2)).isoformat()
+    edit_res = api_client.patch(
+        f"/api/v1/integrations/telegram/scheduled-posts/{sched_res.data['id']}/",
+        {'caption': 'Updated tomorrow caption', 'target_chat_id': '@mygebeya_main', 'scheduled_for': in_two_days},
+        format='json',
+    )
+    assert edit_res.status_code == 200
+    assert edit_res.data['caption'] == 'Updated tomorrow caption'
+    assert edit_res.data['target_chat_id'] == '@mygebeya_main'
+
+    # 6. Simulate scheduled time arriving -> due processor dispatches strictly once & emits notification
+    ScheduledTelegramPost.objects.filter(id=sched_res.data['id']).update(scheduled_for=timezone.now() - timedelta(seconds=5))
+    with patch('apps.integrations.telegram.requests.post', side_effect=fake_post):
+        dispatched = process_due_scheduled_posts(organization=org)
+        assert len(dispatched) == 1
+        assert dispatched[0].status == ScheduledTelegramPost.Status.SENT
+        # Re-running is idempotent (0 duplicate sends)
+        assert process_due_scheduled_posts(organization=org) == []
+    assert len(sent_calls) == 2
+    assert Notification.objects.filter(organization=org, title='Scheduled Telegram post published').exists()
+
+    # 7. Cancel pending scheduled post + retry failed post via send-now
+    cancel_sched = api_client.post(
+        '/api/v1/integrations/telegram/scheduled-posts/',
+        {'product': str(prod.id), 'destination': 'channel', 'mode': 'scheduled', 'scheduled_for': tomorrow_dt},
+        format='json',
+    ).data
+    cancelled = api_client.post(f"/api/v1/integrations/telegram/scheduled-posts/{cancel_sched['id']}/cancel/")
+    assert cancelled.status_code == 200
+    assert cancelled.data['status'] == 'cancelled'
+
+    with patch(
+        'apps.integrations.telegram.requests.post',
+        return_value=_FakeResp(400, {'ok': False, 'description': 'Forbidden: bot is not an admin'}),
+    ):
+        failed_post = api_client.post(
+            '/api/v1/integrations/telegram/scheduled-posts/',
+            {'product': str(prod.id), 'destination': 'channel', 'mode': 'now'},
+            format='json',
+        )
+    assert failed_post.status_code == 201
+    assert failed_post.data['status'] == 'failed'
+    assert 'not an admin' in failed_post.data['error_message']
+
+    with patch('apps.integrations.telegram.requests.post', side_effect=fake_post):
+        retried = api_client.post(f"/api/v1/integrations/telegram/scheduled-posts/{failed_post.data['id']}/send-now/")
+    assert retried.status_code == 200
+    assert retried.data['status'] == 'sent'

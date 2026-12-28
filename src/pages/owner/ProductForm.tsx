@@ -1,8 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, Users } from 'lucide-react';
-import { PRODUCT_CATEGORIES, type Product, type ProductCategory } from '@/types';
+import { PRODUCT_CATEGORIES, type Product, type ProductCategory, type ProductTelegramPostInput } from '@/types';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
+import {
+  buildAutoProductPostCaption,
+  createInitialTelegramPostState,
+  TelegramPostSection,
+  validateTelegramPostInput,
+} from '@/components/TelegramPostSection';
 import { useStore } from '@/lib/store';
 import { cn, formatETB, uid } from '@/lib/format';
 import {
@@ -21,9 +27,9 @@ export function ProductFormDialog({
   open: boolean;
   onClose: () => void;
   initial: Product | null;
-  onSave: (p: Product) => Promise<void> | void;
+  onSave: (p: Product, telegramPost?: ProductTelegramPostInput) => Promise<void> | void;
 }) {
-  const { resellers } = useStore();
+  const { resellers, settings, telegramDeliveryStatus } = useStore();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<string>('');
@@ -33,16 +39,20 @@ export function ProductFormDialog({
   const [photos, setPhotos] = useState<Product['photos']>([]);
   const [assignedResellerIds, setAssignedResellerIds] = useState<string[]>([]);
   const [isResellerExclusive, setIsResellerExclusive] = useState(false);
+  const [telegramPost, setTelegramPost] = useState<ProductTelegramPostInput>(() => createInitialTelegramPostState());
+  const [captionCustomized, setCaptionCustomized] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const selectableResellers = resellers.filter(
     (r) => r.status === 'active' || assignedResellerIds.includes(r.id),
   );
+  const savedChannelId = (settings.telegramPostingChannelId || telegramDeliveryStatus?.channelId || '').trim();
 
   useEffect(() => {
     if (!open) return;
     setError('');
+    setCaptionCustomized(false);
     if (initial) {
       setName(initial.name);
       setDescription(initial.description ?? '');
@@ -55,6 +65,18 @@ export function ProductFormDialog({
       setPhotos(initial.photos.map((ph) => ({ ...ph })));
       setAssignedResellerIds(initial.assignedResellerIds ?? []);
       setIsResellerExclusive(Boolean(initial.isResellerExclusive));
+      setTelegramPost(
+        createInitialTelegramPostState(
+          savedChannelId,
+          buildAutoProductPostCaption({
+            name: initial.name,
+            code: initial.code,
+            sellingPrice: sp,
+            description: initial.description,
+            quantity: initial.stockMode === 'exact' ? initial.quantity : null,
+          }),
+        ),
+      );
     } else {
       setName('');
       setDescription('');
@@ -65,13 +87,26 @@ export function ProductFormDialog({
       setPhotos([]);
       setAssignedResellerIds([]);
       setIsResellerExclusive(false);
+      setTelegramPost(createInitialTelegramPostState(savedChannelId));
     }
-  }, [open, initial]);
+  }, [open, initial, savedChannelId]);
 
   const parsedBuying = buyingPriceInput.trim() === '' ? 0 : Number(buyingPriceInput);
   const parsedSelling = Number(sellingPriceInput);
   const hasValidPrices = Number.isFinite(parsedBuying) && parsedBuying >= 0 && Number.isFinite(parsedSelling) && sellingPriceInput.trim() !== '';
   const liveOwnerProfit = hasValidPrices ? Math.round((parsedSelling - parsedBuying) * 100) / 100 : null;
+  const autoCaption = buildAutoProductPostCaption({
+    name,
+    code: initial?.code ?? '',
+    sellingPrice: Number.isFinite(parsedSelling) && parsedSelling > 0 ? parsedSelling : 0,
+    description,
+    quantity: initial ? (initial.stockMode === 'exact' ? initial.quantity : null) : null,
+  });
+
+  useEffect(() => {
+    if (!open || captionCustomized) return;
+    setTelegramPost((prev) => (prev.caption === autoCaption ? prev : { ...prev, caption: autoCaption }));
+  }, [open, captionCustomized, autoCaption]);
 
   const toggleReseller = (id: string) => {
     setAssignedResellerIds((prev) => {
@@ -101,6 +136,8 @@ export function ProductFormDialog({
     if (isResellerExclusive && assignedResellerIds.length === 0) {
       return setError('Select at least one assigned reseller for an exclusive item.');
     }
+    const tgErr = validateTelegramPostInput(telegramPost);
+    if (tgErr) return setError(tgErr);
 
     const normalizedPhotos = photos.map((ph, idx) => ({
       ...ph,
@@ -131,7 +168,7 @@ export function ProductFormDialog({
     setError('');
     setSaving(true);
     try {
-      await onSave(product);
+      await onSave(product, telegramPost.enabled ? telegramPost : undefined);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save product.');
@@ -329,6 +366,21 @@ export function ProductFormDialog({
             )}
           </div>
         )}
+
+        <TelegramPostSection
+          value={telegramPost}
+          autoCaption={autoCaption}
+          onChange={(next) => {
+            if (next.caption !== telegramPost.caption && next.caption !== autoCaption) {
+              setCaptionCustomized(true);
+            }
+            setTelegramPost(next);
+          }}
+          onResetCaption={() => {
+            setCaptionCustomized(false);
+            setTelegramPost((prev) => ({ ...prev, caption: autoCaption }));
+          }}
+        />
 
         {error && (
           <p className="alert-error" role="alert">{error}</p>

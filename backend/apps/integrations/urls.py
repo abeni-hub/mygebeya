@@ -1,5 +1,7 @@
 from django.urls import path
+from rest_framework.routers import DefaultRouter
 from .views import (
+    ScheduledTelegramPostViewSet,
     TelegramAuthView,
     TelegramDeliveryStatusView,
     TelegramLinkView,
@@ -10,6 +12,9 @@ from .views import (
     TelegramVerifyPrivateView,
     TelegramWebhookView,
 )
+
+router = DefaultRouter()
+router.register('integrations/telegram/scheduled-posts', ScheduledTelegramPostViewSet, basename='telegram-scheduled-posts')
 
 telegram_auth_urlpatterns = [
     path('telegram/', TelegramAuthView.as_view(), name='auth-telegram'),
@@ -25,4 +30,4 @@ urlpatterns = [
     path('integrations/telegram/verify-group/', TelegramVerifyGroupView.as_view(), name='telegram-verify-group'),
     path('integrations/telegram/verify-private/', TelegramVerifyPrivateView.as_view(), name='telegram-verify-private'),
     path('integrations/telegram/send-photo/', TelegramSendPhotoView.as_view(), name='telegram-send-photo'),
-]
+] + router.urls

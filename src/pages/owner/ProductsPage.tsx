@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
+  CalendarClock,
   History,
   Layers,
   LayoutGrid,
@@ -32,6 +33,7 @@ import {
 import { Badge, AvailabilityBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { ProductOptionsDialog } from '@/components/ProductOptionsDialog';
+import { ScheduledPostsDialog } from '@/components/ScheduledPostsDialog';
 import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
 import { ProductFormDialog } from './ProductForm';
 import {
@@ -514,7 +516,7 @@ export function ProductDetailDialog({
 type StockDialogState = { product: Product; perBranch: Record<string, number> } | null;
 
 export default function ProductsPage() {
-  const { products, resellers, saveProduct, deleteProduct, updateStock, setBranchQuantity, initialLoading, branches } = useStore();
+  const { products, resellers, scheduledTelegramPosts, saveProduct, deleteProduct, updateStock, setBranchQuantity, initialLoading, branches } = useStore();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const [resellerFilter, setResellerFilter] = useState('all');
@@ -524,9 +526,15 @@ export default function ProductsPage() {
   const [detail, setDetail] = useState<Product | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [scheduledOpen, setScheduledOpen] = useState(false);
   const [stockTarget, setStockTarget] = useState<StockDialogState>(null);
   const [stockSaving, setStockSaving] = useState(false);
   const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
+
+  const queuedPostsCount = useMemo(
+    () => scheduledTelegramPosts.filter((p) => p.status === 'pending' || p.status === 'failed' || p.status === 'processing').length,
+    [scheduledTelegramPosts],
+  );
 
   const filtered = useMemo(
     () =>
@@ -561,6 +569,9 @@ export default function ProductsPage() {
         description={`${products.length} product listing${products.length === 1 ? '' : 's'}`}
         actions={
           <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+            <button type="button" className="btn-secondary flex-1 sm:flex-none" onClick={() => setScheduledOpen(true)}>
+              <CalendarClock size={16} /> Scheduled posts{queuedPostsCount > 0 ? ` (${queuedPostsCount})` : ''}
+            </button>
             <button type="button" className="btn-secondary flex-1 sm:flex-none" onClick={() => setOptionsOpen(true)}>
               <Layers size={16} /> Packaging options
             </button>
@@ -570,6 +581,20 @@ export default function ProductsPage() {
           </div>
         }
       />
+
+      {queuedPostsCount > 0 && (
+        <div className="mb-4 rounded-xl border border-accent-border bg-accent-soft px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+          <div className="flex items-center gap-2 text-ink">
+            <CalendarClock size={16} className="text-accent shrink-0" />
+            <span>
+              <strong>{queuedPostsCount}</strong> Telegram post{queuedPostsCount === 1 ? '' : 's'} queued or needing attention.
+            </span>
+          </div>
+          <button type="button" className="btn-secondary btn-sm shrink-0" onClick={() => setScheduledOpen(true)}>
+            Manage queue
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-5">
         <SearchInput value={query} onChange={setQuery} placeholder="Search by product name or code..." className="sm:col-span-2 lg:flex-1" />
@@ -720,6 +745,7 @@ export default function ProductsPage() {
       )}
 
       <ProductOptionsDialog open={optionsOpen} onClose={() => setOptionsOpen(false)} />
+      <ScheduledPostsDialog open={scheduledOpen} onClose={() => setScheduledOpen(false)} />
       <ProductFormDialog open={formOpen} onClose={() => setFormOpen(false)} initial={editing} onSave={saveProduct} />
       <ProductDetailDialog
         product={detail}

@@ -8,11 +8,21 @@ import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 import type { AppSettings as SettingsData, TelegramVerifyGroupResult } from '@/types';
 
 export default function SettingsPage() {
-  const { settings, updateSettings, telegramDeliveryStatus, verifyOwnerTelegramGroup, verifyOwnerPrivateTelegram, role } = useStore();
+  const {
+    settings,
+    updateSettings,
+    telegramDeliveryStatus,
+    verifyOwnerTelegramGroup,
+    verifyTelegramPostingChannel,
+    verifyOwnerPrivateTelegram,
+    role,
+  } = useStore();
   const [form, setForm] = useState<SettingsData>(settings);
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<TelegramVerifyGroupResult | null>(null);
+  const [verifyingChannel, setVerifyingChannel] = useState(false);
+  const [channelVerifyResult, setChannelVerifyResult] = useState<TelegramVerifyGroupResult | null>(null);
   const [verifyingPrivate, setVerifyingPrivate] = useState(false);
   const [privateResult, setPrivateResult] = useState<{ ok: boolean; detail: string } | null>(null);
 
@@ -60,6 +70,22 @@ export default function SettingsPage() {
       // Toast handled by store
     } finally {
       setVerifyingPrivate(false);
+    }
+  };
+
+  const checkChannel = async () => {
+    if (verifyingChannel) return;
+    setVerifyingChannel(true);
+    try {
+      const res = await verifyTelegramPostingChannel(form.telegramPostingChannelId);
+      setChannelVerifyResult(res);
+      if (res.chat_title && !form.telegramPostingChannelTitle) {
+        setForm((prev) => ({ ...prev, telegramPostingChannelTitle: res.chat_title }));
+      }
+    } catch {
+      // Toast handled by store
+    } finally {
+      setVerifyingChannel(false);
     }
   };
 
@@ -229,6 +255,45 @@ export default function SettingsPage() {
                   {verifyResult.chat_title ? `${verifyResult.chat_title}: ` : ''}{verifyResult.detail}
                 </span>
               )}
+            </div>
+
+            <div className="pt-3 border-t border-edge space-y-3">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <Field
+                  label="Default Product Posting Channel"
+                  hint="Add your shop bot as a channel Administrator with Post Messages permission, then enter @channel_username or -100... chat ID."
+                >
+                  <input
+                    className="input font-mono text-sm"
+                    value={form.telegramPostingChannelId}
+                    onChange={(e) => set('telegramPostingChannelId', e.target.value)}
+                    placeholder="@mygebeya_channel"
+                  />
+                </Field>
+                <Field label="Channel name (optional)">
+                  <input
+                    className="input"
+                    value={form.telegramPostingChannelTitle}
+                    onChange={(e) => set('telegramPostingChannelTitle', e.target.value)}
+                    placeholder="e.g. MyGebeya Catalog"
+                  />
+                </Field>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={verifyingChannel || !form.telegramPostingChannelId.trim()}
+                  onClick={() => void checkChannel()}
+                >
+                  {verifyingChannel ? 'Checking channel...' : 'Check bot channel permissions'}
+                </button>
+                {channelVerifyResult && (
+                  <span className={`text-xs font-medium ${channelVerifyResult.can_send_messages ? 'text-success' : 'text-danger'}`}>
+                    {channelVerifyResult.chat_title ? `${channelVerifyResult.chat_title}: ` : ''}{channelVerifyResult.detail}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         </SectionCard>

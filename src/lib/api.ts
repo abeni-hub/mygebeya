@@ -318,10 +318,16 @@ export async function saveMyBankDetails(input: {
   });
 }
 
-export async function verifyTelegramOwnerGroup(chatId?: string): Promise<TelegramVerifyGroupResult> {
+export async function verifyTelegramOwnerGroup(
+  chatId?: string,
+  target: 'group' | 'channel' = 'group',
+): Promise<TelegramVerifyGroupResult> {
   return apiRequest<TelegramVerifyGroupResult>('/integrations/telegram/verify-group/', {
     method: 'POST',
-    body: JSON.stringify(chatId !== undefined ? { chat_id: chatId } : {}),
+    body: JSON.stringify({
+      ...(chatId !== undefined ? { chat_id: chatId } : {}),
+      target,
+    }),
   });
 }
 
@@ -863,6 +869,8 @@ export function adaptSettings(s: any): AppSettings {
     telegramOwnerUsername: (s.telegram_owner_username || 'Aben14i').replace(/^@+/, ''),
     telegramOwnerGroupId: s.telegram_owner_group_id || '',
     telegramOwnerGroupTitle: s.telegram_owner_group_title || '',
+    telegramPostingChannelId: s.telegram_posting_channel_id || '',
+    telegramPostingChannelTitle: s.telegram_posting_channel_title || '',
     imageStorage: {
       provider: s.image_storage_provider || 'Cloudflare R2',
       optimizeImages: Boolean(s.optimize_images),
@@ -880,9 +888,40 @@ export function adaptTelegramDeliveryStatus(d: any): TelegramDeliveryStatus {
     ownerUsername: (d?.owner_username || 'Aben14i').replace(/^@+/, ''),
     groupConfigured: Boolean(d?.group_configured),
     groupTitle: d?.group_title || '',
+    channelConfigured: Boolean(d?.channel_configured),
+    channelId: d?.channel_id || '',
+    channelTitle: d?.channel_title || '',
     ownerLinked: Boolean(d?.owner_linked),
     ownerPrivateReady: Boolean(d?.owner_private_ready),
     ownerInstruction: d?.owner_instruction || '',
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptScheduledTelegramPost(p: any): import('@/types').ScheduledTelegramPost {
+  return {
+    id: String(p.id),
+    productId: String(p.product),
+    productName: p.product_name || '',
+    productCode: p.product_code || '',
+    productImageUrl: p.product_image_url || '',
+    imageId: p.image ? String(p.image) : null,
+    imageUrl: p.image_url || p.product_image_url || '',
+    destination: p.destination || 'channel',
+    targetChatId: p.target_chat_id || '',
+    caption: p.caption || '',
+    mode: p.mode || 'now',
+    scheduledFor: p.scheduled_for || p.created_at || '',
+    status: p.status || 'pending',
+    attempts: Number(p.attempts ?? 0),
+    sentAt: p.sent_at || null,
+    cancelledAt: p.cancelled_at || null,
+    telegramMessageId: p.telegram_message_id ?? null,
+    errorMessage: p.error_message || '',
+    createdBy: p.created_by ? String(p.created_by) : null,
+    createdByName: p.created_by_name || '',
+    createdAt: p.created_at || '',
+    updatedAt: p.updated_at || '',
   };
 }
 

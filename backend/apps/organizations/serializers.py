@@ -4,6 +4,7 @@ from .models import Organization, OrganizationSettings
 
 class OrganizationSettingsSerializer(serializers.ModelSerializer):
     telegram_group_configured = serializers.SerializerMethodField()
+    telegram_channel_configured = serializers.SerializerMethodField()
 
     class Meta:
         model = OrganizationSettings
@@ -24,19 +25,37 @@ class OrganizationSettingsSerializer(serializers.ModelSerializer):
             'telegram_owner_group_id',
             'telegram_owner_group_title',
             'telegram_group_configured',
+            'telegram_posting_channel_id',
+            'telegram_posting_channel_title',
+            'telegram_channel_configured',
             'image_storage_provider',
             'optimize_images',
             'max_photo_kb',
             'generate_thumbnails',
             'updated_at',
         ]
-        read_only_fields = ['id', 'telegram_group_configured', 'updated_at']
+        read_only_fields = ['id', 'telegram_group_configured', 'telegram_channel_configured', 'updated_at']
 
     def validate_telegram_owner_username(self, value: str) -> str:
         return (value or '').strip().lstrip('@')
 
+    def validate_telegram_posting_channel_id(self, value: str) -> str:
+        raw = (value or '').strip()
+        if not raw:
+            return ''
+        for prefix in ('https://t.me/', 'http://t.me/', 't.me/'):
+            if raw.lower().startswith(prefix):
+                raw = raw[len(prefix):].strip('/')
+                break
+        if raw and not raw.startswith('@') and not raw.lstrip('-').isdigit():
+            raw = f'@{raw}'
+        return raw
+
     def get_telegram_group_configured(self, obj: OrganizationSettings) -> bool:
         return bool((obj.telegram_owner_group_id or '').strip())
+
+    def get_telegram_channel_configured(self, obj: OrganizationSettings) -> bool:
+        return bool((obj.telegram_posting_channel_id or '').strip())
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

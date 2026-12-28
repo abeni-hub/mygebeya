@@ -3,7 +3,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -14,7 +15,7 @@ from apps.accounts.models import User
 from apps.accounts.serializers import UserSerializer
 from apps.audit.services import log_audit
 from apps.common.exceptions import ConflictError, DomainError
-from apps.common.permissions import HasOrganization, IsOwner
+from apps.common.permissions import HasOrganization, IsBranchStaffOrAbove, IsOwner
 from apps.inventory.models import Product, ProductImage
 from apps.inventory.serializers import primary_product_image_obj
 from apps.orders.models import Order
@@ -23,7 +24,20 @@ from apps.orders.services import _fmt_caption_etb
 from apps.organizations.models import OrganizationSettings
 from apps.sales.models import Sale
 from apps.sales.serializers import SaleSerializer
-from .models import TelegramIdentity, TelegramWebhookEvent
+from .models import ScheduledTelegramPost, TelegramIdentity, TelegramWebhookEvent
+from .posting import (
+    cancel_scheduled_telegram_post,
+    create_scheduled_telegram_post,
+    dispatch_scheduled_post_by_id,
+    normalize_telegram_target,
+    process_due_scheduled_posts,
+    update_scheduled_telegram_post,
+)
+from .serializers import (
+    ScheduledTelegramPostCreateSerializer,
+    ScheduledTelegramPostSerializer,
+    ScheduledTelegramPostUpdateSerializer,
+)
 from .telegram import (
     build_bot_command_response,
     inspect_telegram_chat_permissions,
@@ -235,6 +249,8 @@ def get_telegram_delivery_status_for_org(organization) -> dict:
     org_settings = OrganizationSettings.objects.filter(organization=organization).first()
     group_id = ((org_settings.telegram_owner_group_id if org_settings else '') or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')).strip()
     group_title = (org_settings.telegram_owner_group_title if org_settings else '').strip()
+    channel_id = (org_settings.telegram_posting_channel_id if org_settings else '').strip()
+    channel_title = (org_settings.telegram_posting_channel_title if org_settings else '').strip()
     owner_username = ((org_settings.telegram_owner_username if org_settings else '') or 'Aben14i').strip().lstrip('@')
 
     owner_users = list(
@@ -269,6 +285,9 @@ def get_telegram_delivery_status_for_org(organization) -> dict:
         'owner_username': owner_username,
         'group_configured': bool(group_id),
         'group_title': group_title,
+        'channel_configured': bool(channel_id),
+        'channel_id': channel_id,
+        'channel_title': channel_title,
         'owner_linked': owner_linked,
         'owner_private_ready': owner_private_ready,
         'owner_instruction': owner_instruction,
@@ -293,12 +312,26 @@ class TelegramVerifyGroupView(APIView):
             defaults={'shop_name': org.name, 'phone': org.phone, 'currency': org.currency},
         )
         raw_id = request.data.get('chat_id')
-        target_id = str(raw_id).strip() if raw_id is not None and str(raw_id).strip() else (
-            org_settings.telegram_owner_group_id or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')
-        ).strip()
+        target_kind = (request.data.get('target') or 'group').strip().lower()
+        if target_kind == 'channel':
+            target_id = (
+                normalize_telegram_target(str(raw_id))
+                if raw_id is not None and str(raw_id).strip()
+                else normalize_telegram_target(org_settings.telegram_posting_channel_id)
+            )
+        else:
+            target_id = (
+                str(raw_id).strip()
+                if raw_id is not None and str(raw_id).strip()
+                else (org_settings.telegram_owner_group_id or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')).strip()
+            )
         result = inspect_telegram_chat_permissions(chat_id=target_id)
         if result.get('ok') and result.get('chat_title') and not raw_id:
-            if org_settings.telegram_owner_group_title != result['chat_title']:
+            if target_kind == 'channel':
+                if org_settings.telegram_posting_channel_title != result['chat_title']:
+                    org_settings.telegram_posting_channel_title = result['chat_title']
+                    org_settings.save(update_fields=['telegram_posting_channel_title', 'updated_at'])
+            elif org_settings.telegram_owner_group_title != result['chat_title']:
                 org_settings.telegram_owner_group_title = result['chat_title']
                 org_settings.save(update_fields=['telegram_owner_group_title', 'updated_at'])
         return Response(result, status=status.HTTP_200_OK)
@@ -491,6 +524,103 @@ class TelegramSendPhotoView(APIView):
                 'message_id': result.get('message_id'),
                 'destination': destination,
                 'photo_url': img.url,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ScheduledTelegramPostViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Manage immediate and scheduled Telegram product posts for an organization."""
+
+    serializer_class = ScheduledTelegramPostSerializer
+    permission_classes = [IsBranchStaffOrAbove]
+    filterset_fields = ['status', 'destination', 'mode', 'product']
+
+    def get_queryset(self):
+        return (
+            ScheduledTelegramPost.objects.filter(organization=self.request.user.organization)
+            .select_related('product', 'image', 'created_by', 'updated_by')
+            .prefetch_related('product__images')
+        )
+
+    def list(self, request, *args, **kwargs):
+        process_due_scheduled_posts(organization=request.user.organization, limit=10)
+        return super().list(request, *args, **kwargs)
+
+    def create(self, request, *args, **kwargs):
+        serializer = ScheduledTelegramPostCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        product = get_object_or_404(Product, id=data['product'], organization=request.user.organization)
+        image = None
+        if data.get('image'):
+            image = get_object_or_404(ProductImage, id=data['image'], product=product)
+
+        post = create_scheduled_telegram_post(
+            organization=request.user.organization,
+            user=request.user,
+            product=product,
+            image=image,
+            destination=data['destination'],
+            target_chat_id=data.get('target_chat_id', ''),
+            caption=data.get('caption', ''),
+            mode=data['mode'],
+            scheduled_for=data.get('scheduled_for'),
+        )
+        post = self.get_queryset().get(id=post.id)
+        return Response(ScheduledTelegramPostSerializer(post).data, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = ScheduledTelegramPostUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        if 'image' in data:
+            if data['image']:
+                data['image'] = get_object_or_404(ProductImage, id=data['image'], product=instance.product)
+            else:
+                data['image'] = None
+
+        updated = update_scheduled_telegram_post(post=instance, user=request.user, data=data)
+        updated = self.get_queryset().get(id=updated.id)
+        return Response(ScheduledTelegramPostSerializer(updated).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='send-now')
+    def send_now(self, request, pk=None):
+        post = self.get_object()
+        if post.status == ScheduledTelegramPost.Status.SENT:
+            raise ConflictError('This post has already been sent to Telegram.')
+        if post.status == ScheduledTelegramPost.Status.CANCELLED:
+            raise ConflictError('Cancelled posts cannot be sent.')
+        if post.status == ScheduledTelegramPost.Status.PROCESSING:
+            raise ConflictError('This post is currently being sent.')
+        dispatched = dispatch_scheduled_post_by_id(post.id, allow_failed=True)
+        refreshed = self.get_queryset().get(id=dispatched.id if dispatched else post.id)
+        return Response(ScheduledTelegramPostSerializer(refreshed).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        post = cancel_scheduled_telegram_post(post=self.get_object(), user=request.user)
+        refreshed = self.get_queryset().get(id=post.id)
+        return Response(ScheduledTelegramPostSerializer(refreshed).data, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'], url_path='process-due')
+    def process_due(self, request, pk=None):
+        processed = process_due_scheduled_posts(organization=request.user.organization, limit=25)
+        ids = [p.id for p in processed]
+        qs = list(self.get_queryset().filter(id__in=ids))
+        return Response(
+            {
+                'processed_count': len(qs),
+                'sent_count': sum(1 for p in qs if p.status == ScheduledTelegramPost.Status.SENT),
+                'failed_count': sum(1 for p in qs if p.status == ScheduledTelegramPost.Status.FAILED),
+                'results': ScheduledTelegramPostSerializer(qs, many=True).data,
             },
             status=status.HTTP_200_OK,
         )

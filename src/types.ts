@@ -478,6 +478,8 @@ export interface AppSettings {
   telegramOwnerUsername: string;
   telegramOwnerGroupId: string;
   telegramOwnerGroupTitle: string;
+  telegramPostingChannelId: string;
+  telegramPostingChannelTitle: string;
   imageStorage: {
     provider: string; // e.g. "Cloudflare R2 (planned)"
     optimizeImages: boolean;
@@ -492,9 +494,51 @@ export interface TelegramDeliveryStatus {
   ownerUsername: string;
   groupConfigured: boolean;
   groupTitle: string;
+  channelConfigured?: boolean;
+  channelId?: string;
+  channelTitle?: string;
   ownerLinked: boolean;
   ownerPrivateReady: boolean;
   ownerInstruction: string;
+}
+
+export type TelegramPostDestination = 'channel' | 'owner-group' | 'my-telegram';
+export type TelegramPostMode = 'now' | 'scheduled';
+export type TelegramPostStatus = 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled';
+
+export interface ScheduledTelegramPost {
+  id: string;
+  productId: string;
+  productName: string;
+  productCode: string;
+  productImageUrl: string;
+  imageId: string | null;
+  imageUrl: string;
+  destination: TelegramPostDestination;
+  targetChatId: string;
+  caption: string;
+  mode: TelegramPostMode;
+  scheduledFor: string;
+  status: TelegramPostStatus;
+  attempts: number;
+  sentAt: string | null;
+  cancelledAt: string | null;
+  telegramMessageId: number | null;
+  errorMessage: string;
+  createdBy: string | null;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductTelegramPostInput {
+  enabled: boolean;
+  destination: TelegramPostDestination;
+  targetChatId: string;
+  caption: string;
+  mode: TelegramPostMode;
+  scheduledFor: string;
+  imageId?: string | null;
 }
 
 export interface TelegramVerifyGroupResult {

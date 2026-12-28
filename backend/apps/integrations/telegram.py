@@ -295,19 +295,32 @@ def inspect_telegram_chat_permissions(*, chat_id: int | str) -> dict:
             }
         member = member_resp['result']
         m_status = member.get('status', '')
+        chat_type = chat_info.get('type', '')
         if m_status in ('left', 'kicked'):
             can_send = False
-            detail = 'Bot is not currently a member of the group.'
+            detail = 'Bot is not currently a member of the channel or group.'
         elif m_status == 'restricted':
             can_send = bool(member.get('can_send_messages', False))
-            detail = 'Ready to send reports.' if can_send else 'Bot is restricted from sending messages in this group.'
+            detail = 'Ready to send messages.' if can_send else 'Bot is restricted from sending messages in this group.'
         elif m_status in ('administrator', 'creator'):
-            can_send = True
-            detail = 'Bot has permission to send messages in this group.'
+            if chat_type == 'channel' and m_status == 'administrator':
+                can_send = bool(member.get('can_post_messages', True))
+                detail = (
+                    'Ready to post photos to this Telegram channel.'
+                    if can_send
+                    else 'Grant the bot "Post Messages" permission in the channel administrator settings.'
+                )
+            else:
+                can_send = True
+                detail = 'Bot has permission to post in this channel.' if chat_type == 'channel' else 'Bot has permission to send messages in this group.'
         else:
-            perms = chat_info.get('permissions') or {}
-            can_send = perms.get('can_send_messages', True)
-            detail = 'Ready to send reports.' if can_send else 'Group settings disallow members from sending messages; grant bot Admin post permission.'
+            if chat_type == 'channel':
+                can_send = False
+                detail = 'Add the bot as a channel Administrator with "Post Messages" permission.'
+            else:
+                perms = chat_info.get('permissions') or {}
+                can_send = perms.get('can_send_messages', True)
+                detail = 'Ready to send reports.' if can_send else 'Group settings disallow members from sending messages; grant bot Admin post permission.'
 
         return {
             'configured': True,

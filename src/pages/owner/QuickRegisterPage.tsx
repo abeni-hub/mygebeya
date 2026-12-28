@@ -1,12 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Lock, Package, Plus, RotateCcw, Save, Users } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, SectionCard } from '@/components/ui';
 import { Field } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
+import {
+  buildAutoProductPostCaption,
+  createInitialTelegramPostState,
+  TelegramPostSection,
+  validateTelegramPostInput,
+} from '@/components/TelegramPostSection';
 import { cn, formatETB, uid } from '@/lib/format';
 import { generateProductCode, SAMPLE_PHOTOS } from '@/lib/product';
-import type { Product, ProductPhoto } from '@/types';
+import type { Product, ProductPhoto, ProductTelegramPostInput } from '@/types';
 
 const BLANK = {
   name: '',
@@ -18,19 +24,38 @@ const BLANK = {
 };
 
 export default function QuickRegisterPage() {
-  const { branches, resellers, currentBranchId, role, settings, saveProduct, pushToast } = useStore();
+  const { branches, resellers, currentBranchId, role, settings, telegramDeliveryStatus, saveProduct, pushToast } = useStore();
 
+  const savedChannelId = (settings.telegramPostingChannelId || telegramDeliveryStatus?.channelId || '').trim();
   const [form, setForm] = useState({ ...BLANK });
   const [photos, setPhotos] = useState<ProductPhoto[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [assignedResellerIds, setAssignedResellerIds] = useState<string[]>([]);
   const [isResellerExclusive, setIsResellerExclusive] = useState(false);
+  const [telegramPost, setTelegramPost] = useState<ProductTelegramPostInput>(() => createInitialTelegramPostState(savedChannelId));
+  const [captionCustomized, setCaptionCustomized] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Product | null>(null);
   const [saving, setSaving] = useState(false);
 
   const branchId = selectedBranchId || currentBranchId || branches.find((b) => b.active)?.id || '';
   const activeResellers = resellers.filter((r) => r.status === 'active');
+  const autoCaption = buildAutoProductPostCaption({
+    name: form.name,
+    code: '',
+    sellingPrice: Number(form.sellingPrice) || 0,
+    description: form.description,
+    quantity: Math.max(0, Number(form.quantity)),
+  });
+
+  useEffect(() => {
+    if (captionCustomized) return;
+    setTelegramPost((prev) => ({
+      ...prev,
+      targetChatId: prev.targetChatId || savedChannelId,
+      caption: autoCaption,
+    }));
+  }, [captionCustomized, autoCaption, savedChannelId]);
 
   const set = <K extends keyof typeof BLANK>(key: K, value: (typeof BLANK)[K]) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -47,6 +72,8 @@ export default function QuickRegisterPage() {
     setPhotos([]);
     setAssignedResellerIds([]);
     setIsResellerExclusive(false);
+    setCaptionCustomized(false);
+    setTelegramPost(createInitialTelegramPostState(savedChannelId));
     setError('');
   };
 
@@ -58,6 +85,8 @@ export default function QuickRegisterPage() {
     if (photos.length === 0) return setError('Add at least one photo — take or pick a picture of the item.');
     if (!branchId) return setError('Choose the branch where this stock is located.');
     if (form.quantity < 0) return setError('Quantity cannot be negative.');
+    const tgErr = validateTelegramPostInput(telegramPost);
+    if (tgErr) return setError(tgErr);
 
     const quantity = Math.max(0, Number(form.quantity));
     const buyingPrice = Math.max(0, Number(form.buyingPrice) || 0);
@@ -84,7 +113,7 @@ export default function QuickRegisterPage() {
     setError('');
     setSaving(true);
     try {
-      await saveProduct(product);
+      await saveProduct(product, telegramPost.enabled ? telegramPost : undefined);
       setSaved(product);
       reset();
     } catch (err) {
@@ -240,6 +269,23 @@ export default function QuickRegisterPage() {
             </div>
           </SectionCard>
         )}
+
+        <SectionCard title="Telegram channel posting (optional)" description="Post right after saving or schedule a future drop.">
+          <TelegramPostSection
+            value={telegramPost}
+            autoCaption={autoCaption}
+            onChange={(next) => {
+              if (next.caption !== telegramPost.caption && next.caption !== autoCaption) {
+                setCaptionCustomized(true);
+              }
+              setTelegramPost(next);
+            }}
+            onResetCaption={() => {
+              setCaptionCustomized(false);
+              setTelegramPost((prev) => ({ ...prev, caption: autoCaption }));
+            }}
+          />
+        </SectionCard>
 
         {error && <p className="alert-error" role="alert">{error}</p>}
       </div>

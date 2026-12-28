@@ -51,6 +51,8 @@ class OrganizationSettings(TimeStampedUUIDModel):
     telegram_owner_username = models.CharField(max_length=120, blank=True, default='Aben14i')
     telegram_owner_group_id = models.CharField(max_length=64, blank=True, default='')
     telegram_owner_group_title = models.CharField(max_length=200, blank=True, default='')
+    telegram_posting_channel_id = models.CharField(max_length=128, blank=True, default='')
+    telegram_posting_channel_title = models.CharField(max_length=200, blank=True, default='')
     image_storage_provider = models.CharField(max_length=100, default='Cloudflare R2')
     optimize_images = models.BooleanField(default=True)
     max_photo_kb = models.PositiveIntegerField(default=800)
