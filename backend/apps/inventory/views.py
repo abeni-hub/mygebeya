@@ -12,9 +12,11 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
+from django.utils import timezone
 from apps.branches.models import Branch, BranchMembership
 from apps.common.permissions import HasOrganization, IsBranchStaffOrAbove, IsStockOperatorOrOwner
 from apps.integrations.r2 import r2_storage
+from apps.promotions.models import Promotion
 from .models import (
     Product,
     ProductImage,
@@ -96,6 +98,22 @@ class ProductViewSet(viewsets.ModelViewSet):
             reseller_scope=reseller_scope,
         )
 
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        user = getattr(self.request, 'user', None)
+        if user and user.is_authenticated and user.organization_id:
+            today = timezone.localdate()
+            ctx['active_customer_promos'] = list(
+                Promotion.objects.filter(
+                    organization_id=user.organization_id,
+                    audience=Promotion.Audience.CUSTOMER_DISCOUNT,
+                    active=True,
+                    start_date__lte=today,
+                    end_date__gte=today,
+                ).prefetch_related('products', 'rules')
+            )
+        return ctx
+
     def get_serializer_class(self):
         if self.action == 'list':
             return ProductListSerializer
@@ -116,6 +134,7 @@ class ProductViewSet(viewsets.ModelViewSet):
             user=request.user,
             name=data['name'],
             category=data['category'],
+            tags=data.get('tags', []),
             buying_price=data.get('buying_price', Decimal('0.00')),
             selling_price=data.get('selling_price'),
             wholesale_price=data.get('wholesale_price'),

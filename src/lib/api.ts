@@ -1,8 +1,10 @@
 import { optimizeImageForUpload } from './image';
 import type {
+  ActiveCustomerPromotion,
   AppNotification,
   AppSettings,
   Branch,
+  ChallengeAchievement,
   DeliveryRecord,
   DeliveryZone,
   EarningsAdjustment,
@@ -14,12 +16,16 @@ import type {
   ProductOptionGroup,
   ProductPhoto,
   Promotion,
+  PromotionDiscountType,
+  PromotionRuleTargetType,
+  PromotionTargetingOptions,
   Reservation,
   Reseller,
   Reward,
   RewardRedemption,
   Role,
   Sale,
+  SalesChallenge,
   SalesChannel,
   SelectedProductOption,
   Settlement,
@@ -458,6 +464,25 @@ export async function logoutSession(): Promise<void> {
 // ---- Backend -> Frontend adapters ----
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+function adaptActiveCustomerPromotion(ap: any): ActiveCustomerPromotion | null {
+  if (!ap || typeof ap !== 'object') return null;
+  return {
+    id: String(ap.id ?? ''),
+    name: String(ap.name ?? ''),
+    scope: (ap.scope || 'products') as Promotion['scope'],
+    discountType: (ap.discount_type || 'fixed-off') as PromotionDiscountType,
+    discountValue: Number(ap.discount_value ?? 0),
+    originalPrice: Number(ap.original_price ?? 0),
+    discountedPrice: Number(ap.discounted_price ?? 0),
+    savingsAmount: Number(ap.savings_amount ?? 0),
+    isHappyHour: Boolean(ap.is_happy_hour),
+    dailyStartTime: ap.daily_start_time ? String(ap.daily_start_time) : null,
+    dailyEndTime: ap.daily_end_time ? String(ap.daily_end_time) : null,
+    ruleLabel: String(ap.rule_label ?? ''),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function adaptProduct(p: any): Product {
   const rawImgs = Array.isArray(p.images) && p.images.length > 0
     ? p.images
@@ -482,6 +507,7 @@ export function adaptProduct(p: any): Product {
     barcode: p.barcode || undefined,
     description: p.description || '',
     category: (p.category || undefined) as ProductCategory | undefined,
+    tags: Array.isArray(p.tags) ? p.tags.map(String) : [],
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     photos: rawImgs.map((img: any) => ({
       id: img.id,
@@ -495,6 +521,11 @@ export function adaptProduct(p: any): Product {
     wholesalePrice: Number(p.wholesale_price),
     buyingPrice: p.buying_price !== undefined ? Number(p.buying_price) : 0,
     sellingPrice: p.selling_price !== undefined ? Number(p.selling_price) : Number(p.wholesale_price),
+    promotionalPrice: p.promotional_price !== null && p.promotional_price !== undefined ? Number(p.promotional_price) : null,
+    effectiveCustomerPrice: p.effective_customer_price !== undefined
+      ? Number(p.effective_customer_price)
+      : Number(p.selling_price ?? p.wholesale_price),
+    activePromotion: adaptActiveCustomerPromotion(p.active_promotion),
     ownerProfit: p.owner_profit !== undefined
       ? Number(p.owner_profit)
       : Number(p.selling_price ?? p.wholesale_price) - Number(p.buying_price ?? 0),
@@ -717,9 +748,13 @@ export function adaptPromotion(p: any): Promotion {
     description: p.description || '',
     startDate: p.start_date,
     endDate: p.end_date,
+    dailyStartTime: p.daily_start_time ? String(p.daily_start_time).slice(0, 5) : null,
+    dailyEndTime: p.daily_end_time ? String(p.daily_end_time).slice(0, 5) : null,
     scope: p.scope,
     productIds: Array.isArray(p.products) ? p.products : [],
     categories: Array.isArray(p.categories) ? p.categories : [],
+    brands: Array.isArray(p.brands) ? p.brands.map(String) : [],
+    tags: Array.isArray(p.tags) ? p.tags.map(String) : [],
     minQuantity: Number(p.min_quantity ?? 1),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tiers: Array.isArray(p.tiers) ? p.tiers.map((t: any) => ({
@@ -728,9 +763,114 @@ export function adaptPromotion(p: any): Promotion {
       maxQty: t.max_qty === null || t.max_qty === undefined ? null : Number(t.max_qty),
       discount: Number(t.discount),
     })) : [],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    rules: Array.isArray(p.rules) ? p.rules.map((r: any, idx: number) => ({
+      id: String(r.id ?? `rule-${idx}`),
+      targetType: (r.target_type || 'product') as PromotionRuleTargetType,
+      productId: r.product ? String(r.product) : null,
+      productName: r.product_name || '',
+      productCode: r.product_code || '',
+      category: r.category || '',
+      brand: r.brand || '',
+      sourceTag: r.source_tag || '',
+      discountType: (r.discount_type || 'fixed-off') as PromotionDiscountType,
+      discountValue: Number(r.discount_value ?? 0),
+      displayOrder: Number(r.display_order ?? idx),
+    })) : [],
     perItem: Boolean(p.per_item),
     audience: p.audience,
+    discountType: (p.discount_type || 'none') as PromotionDiscountType,
+    discountValue: Number(p.discount_value ?? 0),
     active: Boolean(p.active),
+    isLiveNow: p.is_live_now !== undefined ? Boolean(p.is_live_now) : undefined,
+    matchingProductCount: p.matching_product_count !== undefined ? Number(p.matching_product_count) : undefined,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptPromotionTargetingOptions(raw: any): PromotionTargetingOptions {
+  return {
+    categories: Array.isArray(raw?.categories) ? raw.categories : [],
+    brands: Array.isArray(raw?.brands) ? raw.brands.map(String) : [],
+    tags: Array.isArray(raw?.tags) ? raw.tags.map(String) : [],
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function adaptChallengeProgress(raw: any) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    periodKey: String(raw.period_key ?? ''),
+    currentValue: Number(raw.current_value ?? 0),
+    targetValue: Number(raw.target_value ?? 1),
+    percent: Number(raw.percent ?? 0),
+    remaining: Number(raw.remaining ?? 0),
+    achieved: Boolean(raw.achieved),
+    completionsCount: Number(raw.completions_count ?? 0),
+    bonusPointsAwarded: Number(raw.bonus_points_awarded ?? 0),
+    achievementId: raw.achievement_id ? String(raw.achievement_id) : null,
+    prizeStatus: (raw.prize_status || 'none') as ChallengeAchievement['prizeStatus'],
+    rewardSummary: String(raw.reward_summary ?? ''),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptSalesChallenge(c: any): SalesChallenge {
+  return {
+    id: String(c.id),
+    name: String(c.name ?? ''),
+    description: String(c.description ?? ''),
+    timeframe: (c.timeframe || 'weekly') as SalesChallenge['timeframe'],
+    startDate: String(c.start_date ?? ''),
+    endDate: c.end_date ? String(c.end_date) : null,
+    scope: (c.scope || 'all') as SalesChallenge['scope'],
+    productIds: Array.isArray(c.products) ? c.products.map(String) : [],
+    categories: Array.isArray(c.categories) ? c.categories : [],
+    brands: Array.isArray(c.brands) ? c.brands.map(String) : [],
+    tags: Array.isArray(c.tags) ? c.tags.map(String) : [],
+    targetQuantity: Number(c.target_quantity ?? 1),
+    rewardType: (c.reward_type || 'bonus-points') as SalesChallenge['rewardType'],
+    bonusPoints: Number(c.bonus_points ?? 0),
+    pointsMultiplier: Number(c.points_multiplier ?? 1),
+    prizeNote: String(c.prize_note ?? ''),
+    active: Boolean(c.active),
+    rewardSummary: String(c.reward_summary ?? ''),
+    myProgress: adaptChallengeProgress(c.my_progress),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    resellerProgress: Array.isArray(c.reseller_progress) ? c.reseller_progress.map((row: any) => ({
+      resellerId: String(row.reseller_id ?? ''),
+      resellerName: String(row.reseller_name ?? ''),
+      periodKey: String(row.period_key ?? ''),
+      currentValue: Number(row.current_value ?? 0),
+      targetValue: Number(row.target_value ?? 1),
+      percent: Number(row.percent ?? 0),
+      remaining: Number(row.remaining ?? 0),
+      achieved: Boolean(row.achieved),
+      completionsCount: Number(row.completions_count ?? 0),
+      bonusPointsAwarded: Number(row.bonus_points_awarded ?? 0),
+      achievementId: row.achievement_id ? String(row.achievement_id) : null,
+      prizeStatus: (row.prize_status || 'none') as ChallengeAchievement['prizeStatus'],
+      rewardSummary: String(row.reward_summary ?? ''),
+    })) : [],
+    createdAt: String(c.created_at ?? ''),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptChallengeAchievement(a: any): ChallengeAchievement {
+  return {
+    id: String(a.id),
+    challengeId: String(a.challenge ?? ''),
+    challengeName: String(a.challenge_name ?? ''),
+    resellerId: String(a.reseller ?? ''),
+    resellerName: String(a.reseller_name ?? ''),
+    periodKey: String(a.period_key ?? ''),
+    progressQuantity: Number(a.progress_quantity ?? 0),
+    bonusPointsAwarded: Number(a.bonus_points_awarded ?? 0),
+    prizeStatus: (a.prize_status || 'none') as ChallengeAchievement['prizeStatus'],
+    prizeNoteSnapshot: String(a.prize_note_snapshot ?? ''),
+    unlockedAt: String(a.unlocked_at ?? ''),
+    fulfilledAt: a.fulfilled_at ? String(a.fulfilled_at) : null,
   };
 }
 

@@ -110,6 +110,21 @@ Before implementing changes, the existing backend apps and frontend workspace we
    - Added [ScheduledPostsDialog.tsx](src/components/ScheduledPostsDialog.tsx) and a **Scheduled posts** queue button + live queue banner on [ProductsPage.tsx](src/pages/owner/ProductsPage.tsx) (`Queued`, `Sent`, `Failed`, `All` tabs) allowing owners/staff to **Edit** (photo selection, destination/channel, date/time, caption), **Post now** / **Retry now**, **Cancel** pending/failed posts before they go live, and trigger **Check due & refresh**.
    - Added **Default Product Posting Channel** (`@username` / `-100...`), **Channel name**, and **Check bot channel permissions** in [SettingsPage.tsx](src/pages/owner/SettingsPage.tsx).
 
+### G. Phase 4: Customizable Promotions, Happy Hour Discounts & Challenge Rules Engine
+
+1. **Product Source Tags, Promotion Rules & Happy Hour Windows (`inventory`, `promotions`):**
+   - Added optional `tags` (`JSONField`, with quick-pick source tags `Turkey Perfumes`, `Arabic Perfumes`, `Original Perfumes`, `Ibraq Perfumes`, `Outsourced Watches` plus custom tags in [ProductTagsInput.tsx](src/components/ProductTagsInput.tsx)) alongside `brand` and `category` on `Product`.
+   - Extended `Promotion` (`customer-discount` alongside `reseller-incentive` and `owner-price-reduction`) with scopes `single-product`, `products`, `categories` (Category / Brand / Source Tag), and `custom-bundle` (`PromotionRule` child rows supporting different targets and discounts inside one campaign), discount types (`fixed-off`, `percent-off`, `override-price`), and optional daily time-of-day Happy Hour windows (`daily_start_time`, `daily_end_time`, e.g., `10:45`–`11:30`).
+   - Shared pure target-matching & discount helpers live in [matching.py](backend/apps/promotions/matching.py) and [services.py](backend/apps/promotions/services.py) (`resolve_active_customer_promo_for_product`, `evaluate_customer_discount_for_sale`).
+2. **Live Customer Pricing Across Views, Orders & Telegram Captions:**
+   - `ProductSerializer` exposes `promotional_price`, `effective_customer_price`, and `active_promotion` dynamically without mutating base prices; displayed consistently via [PromoPriceTag.tsx](src/components/PromoPriceTag.tsx) in **Products**, **Find Products**, **In-Shop Sales**, **Record Sale**, and **Reseller Home**.
+   - `_evaluate_sale_item_financials` in [services.py](backend/apps/sales/services.py) automatically applies live customer/Happy Hour discounts across reseller sales, in-shop assisted sales, and direct shop sales, recording `PromotionApplication` snapshots cleanly.
+   - `format_default_product_post_caption` ([posting.py](backend/apps/integrations/posting.py)), `formatProductPhotoCaption` ([orderCaption.ts](src/lib/orderCaption.ts)), and `buildAutoProductPostCaption` ([TelegramPostSection.tsx](src/components/TelegramPostSection.tsx)) automatically surface active Happy Hour / promo pricing in Telegram post captions without ever exposing internal buying costs.
+3. **Reseller Sales Challenges & Bonus Engine (`rewards`):**
+   - Added `SalesChallenge` (`weekly`, `daily`, and `single-order` timeframes; `all`, `single-product`, `products`, and `categories` / Brand / Source-Tag scopes; `bonus-points`, `multiplier` e.g. `2x`, and physical/custom `prize` rewards) and `ChallengeAchievement` (unique per `(challenge, reseller, period_key)`) plus `PointTransaction.Kind.CHALLENGE`.
+   - [challenges.py](backend/apps/rewards/challenges.py) automatically updates progress and awards incremental points on completed sales (`evaluate_challenges_for_completed_sale`), reconciles bonuses safely on returns (`reverse_challenges_for_sale`), and emits pending prize alerts / fulfillment actions (`fulfill_challenge_prize`).
+   - Owners manage promotions and challenges under [PromotionsPage.tsx](src/pages/owner/PromotionsPage.tsx) + [ChallengesManager.tsx](src/components/ChallengesManager.tsx) and fulfill prizes in **Promotions** or [PointsPage.tsx](src/pages/owner/PointsPage.tsx); resellers view live progress bars via [ChallengeProgressCard.tsx](src/components/ChallengeProgressCard.tsx) in [ResellerHomePage.tsx](src/pages/reseller/ResellerHomePage.tsx) and [ResellerPointsPage.tsx](src/pages/reseller/ResellerPointsPage.tsx).
+
 ---
 
 ## 3. Database & API Changes
@@ -127,6 +142,9 @@ Before implementing changes, the existing backend apps and frontend workspace we
 | `inventory` | `ProductOptionChoice.price`, `allow_custom_price` + safe migration adding Small/Large Watch Box (`300`/`450 ETB`) defaults | `backend/apps/inventory/migrations/0004_productoptionchoice_allow_custom_price_and_more.py` |
 | `inventory` | Enforce `is_required=True` on existing `Watch Packaging` groups | `backend/apps/inventory/migrations/0005_watch_packaging_required.py` |
 | `inventory` | `Product.buying_price`, `selling_price`, `assigned_resellers`, `is_reseller_exclusive` + `selling_price` backfill | `backend/apps/inventory/migrations/0006_product_assigned_resellers_product_buying_price_and_more.py` |
+| `inventory` | `Product.tags` (source/collection tags JSONField) | `backend/apps/inventory/migrations/0007_product_tags.py` |
+| `promotions` | `Promotion` customer discount, brands/tags, Happy Hour time window + `PromotionRule` | `backend/apps/promotions/migrations/0003_promotion_brands_promotion_daily_end_time_and_more.py` |
+| `rewards` | `PointTransaction.Kind.CHALLENGE`, `SalesChallenge`, `ChallengeAchievement` | `backend/apps/rewards/migrations/0003_alter_pointtransaction_kind_saleschallenge_and_more.py` |
 | `orders` | `Order.sales_channel`, nullable `Order.reseller`, `Order.assisted_by`, `Order.customer_reference`, `OrderItem.selected_options`, `OrderItem.packaging_notes` | `backend/apps/orders/migrations/0002_order_assisted_by_order_customer_reference_and_more.py` |
 | `orders` | `OrderItem.packaging_fee` | `backend/apps/orders/migrations/0003_orderitem_packaging_fee.py` |
 | `sales` | `Sale.order` converted to `ForeignKey`, nullable `Sale.reseller`, `sales_channel`, `assisted_by`, `customer_reference`, `additional_expense`, `expense_note`, `selected_options`, `packaging_notes` | `backend/apps/sales/migrations/0002_sale_additional_expense_sale_assisted_by_and_more.py` |
@@ -161,6 +179,10 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `POST /api/v1/integrations/telegram/scheduled-posts/{id}/send-now/` — immediately publishes or retries a pending/failed post.
   - `POST /api/v1/integrations/telegram/scheduled-posts/{id}/cancel/` — cancels a pending/failed post cleanly without altering the product.
   - `POST /api/v1/integrations/telegram/scheduled-posts/process-due/` — processes all currently due pending scheduled posts on demand.
+- **Promotions Targeting, Happy Hour & Sales Challenges (`/api/v1/promotions/`, `/api/v1/challenges/`, `/api/v1/challenge-achievements/`):**
+  - `GET /api/v1/promotions/targeting-options/` — returns available categories, brands, and source/collection tags cleanly.
+  - `GET / POST / PATCH / DELETE /api/v1/challenges/` — owner configures weekly, daily, or single-order targets and reward rules (`bonus-points`, `multiplier`, `prize`); resellers read live progress bars (`my_progress`); owners inspect team progress (`reseller_progress`).
+  - `POST /api/v1/challenge-achievements/{id}/fulfill/` (`IsOwner`) — marks physical/custom challenge prizes as fulfilled and notifies the reseller.
 - **User & Profile Updates:**
   - `PATCH /api/v1/auth/me/` accepts `bank_name`, `bank_account_number`, `bank_account_name`.
   - `GET /api/v1/users/?role=reseller` allows `IsBranchStaffOrAbove` read-only lookup for referring resellers while `ResellerProfileSerializer` hides bank details from non-owners.
@@ -197,19 +219,19 @@ Before implementing changes, the existing backend apps and frontend workspace we
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final backend edit:
   - `No changes detected` (0 pending model migrations).
-  - **`39 passed, 39 warnings in 404.99s`** (`0 failed`, `0 skipped`) across all 9 test modules (existing suites + `backend/tests/test_production_enhancements.py`), including `test_phase3_telegram_posting_and_scheduling_workflows` covering channel Settings + verification, `403` reseller guard, immediate send, `409` sent-post immutability on edit/cancel, past-time `400` validation, future scheduling, edit/reschedule, due execution idempotency + notification, cancel, failed post persistence, and `send-now` retry.
+  - **`41 passed, 41 warnings in 42.61s`** (`0` failed, `0` skipped) across all 9 test modules (existing suites + `backend/tests/test_production_enhancements.py`), including `test_phase4_customer_promotions_happy_hour_and_custom_bundles` and `test_phase4_sales_challenges_weekly_daily_single_order_and_prizes` covering tag/brand/category discounts, Happy Hour time-window enforcement + Telegram caption rendering, direct/reseller checkout discounts, multi-rule custom bundles, weekly/daily/single-order targets, `2x` multiplier incremental accounting, prize fulfillment, and return point reconciliation.
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final frontend edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0`.
   - `eslint .`: exited `0` (`0 errors, 11 warnings` — pre-existing `react-refresh/only-export-components` helper/hook warnings).
-  - `vite build`: built in `24.95s` (`dist/assets/index-DTmSSPSM.js 597.57 kB`, `dist/assets/index-D2VsVMpN.css 42.50 kB`).
+  - `vite build`: built in `16.54s` (`dist/assets/index-DWcrQnUP.js 647.18 kB`, `dist/assets/index-CUWfsUcz.css 42.67 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
 - Viewports & Modes Verified: Desktop (`1280x820`) and Telegram Mini App Mobile Dark Mode (`390x740` and `360x740`)
-- Observed Result (`status: "ALL_PASSED"` across all 22 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
+- Observed Result (`status: "ALL_PASSED"` across all 24 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
   - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays Small/Large Watch Box and Perfume/Glasses/Gift templates without horizontal overflow).
   - `productPricingAndResellerTag`: `PASSED` (editing **Fossil Grant Chronograph** displays live `Owner profit` `1,500 ETB` when setting `buying_price = 3,000 ETB` and tags `Primary: Selam Bekele`).
   - `productStockInHistory`: `PASSED` (opening `View & History`, logging `+2 pcs` stock-in increments total stock-in from `8 pcs` to `10 pcs` with zero overflow at `1280px`).
@@ -224,13 +246,15 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge, `OWNER PROFIT`, and `1,500 ETB` cleanly).
   - `ownerConfirmedOrdersStandardized`: `PASSED` (**Orders & Reservations → Confirmed orders** displays item photo, customer phone, pickup/delivery address, Copy, and Photo actions without overflow at `1280px` and `360px`).
   - `ownerInventoryProfitAndUnitHistory`: `PASSED` (**Inventory** shows `OWNER PROFIT` & `1,500 ETB`, and clicking `History` opens **Unit Sales History (1 piece)** with `Walkin Test Customer`, `Selam Bekele`, and `Realized Owner Profit: 1,500 ETB`, verified at `1280px` and `360px`).
+  - `ownerPromotionsAndChallenges`: `PASSED` (owner **Promotions & Challenges** creates single-product `-400 ETB` customer promo on `Noir Oud` (`Live now`) and `Daily 2 Items Sprint` (`+25 pts`), verified at `1280px` and `360px` without overflow).
   - `resellerBankSave`: `PASSED` (Telegram Dark Mode `390px` **Profile** saves bank details via `PATCH /api/v1/auth/me/`).
   - `ownerUsernameRedirect`: `PASSED` (clicking **Send to Owner (@Aben14i)** invokes `openTelegramLink("https://t.me/Aben14i?text=...")` and marks report `Submitted via @Aben14i`).
   - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** shows `5625 - 4500 - 650 = 475` in the preview alongside saved bank account details).
   - `deliveryAreaAutoFee`: `PASSED` (`390px` **Record Sale** Step 1 removes `"Who pays the delivery fee?"`, selects `Piassa`, auto-populates `150 ETB`, and updates `Total to collect from customer` to `6,000 ETB`).
   - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** enforces required Watch Packaging, updates Estimated earnings dynamically from `1,350 ETB` to `1,050 ETB` for `Small Watch Box`, and requires `Customer name *` and `Customer phone *` before Step 3 review).
   - `resellerOrderCreatedCardAndPhotoDialog`: `PASSED` (submitting a reseller delivery order at `390px` renders the standardized **Order ORD-... created!** card with photo, customer phone, delivery address `Bole Atlas, House 22`, **Copy Order Caption**, and opens `SendPhotoDialog` pre-filled with the exact order caption).
-  - `resellerProductSendPhoto`: `PASSED` (`390px` **Find Products** shows **Send photo to customer** cleanly without overflow).
+  - `resellerProductSendPhoto`: `PASSED` (`390px` **Find Products** shows **Send photo to customer** and active promo pricing `2,000 ETB` alongside strikethrough `2,400 ETB` on `Noir Oud` without overflow).
+  - `resellerPromoPricingAndChallenges`: `PASSED` (`390px` Telegram Dark Mode **My Points** & **Home** render **Active Sales Challenges** (`Daily 2 Items Sprint`, `1 / 2 items` progress bar) and **Live promotions** cleanly with zero horizontal overflow).
   - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Orders** & **Sales** display standardized cards with item photo, phone, delivery address, **Copy Order Caption**, `In-shop assisted sale`, `Assisted by Kidus Haile`, `5,625 ETB`, commission `475 ETB`, `+3 pts`, `Large Watch Box`, and `Gift wrapped`).
 
 *Note:* Live delivery to real external Telegram Bot API servers / Telegram client app was verified via mocked `Telegram.WebApp` / Telegram HTTP responses in pytest and Settings integration rather than dispatching live messages to a production Telegram chat during automated runs.

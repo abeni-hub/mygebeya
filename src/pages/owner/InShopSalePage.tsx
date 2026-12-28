@@ -23,6 +23,7 @@ import {
 import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
 import { PackagingOptionsPicker } from '@/components/PackagingOptionsPicker';
+import { PromoBadge, PromoPriceText } from '@/components/PromoPriceTag';
 import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
 import { OrderDeliveryChannelBadge, StandardOrderCard } from '@/components/StandardOrderCard';
 import {
@@ -33,7 +34,7 @@ import {
   type PackagingSelectionState,
 } from '@/lib/packaging';
 import { resolveOrderCaption, resolveProductPhotoUrl } from '@/lib/orderCaption';
-import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
+import { cardThumbUrl, matchesProductQuery, productEffectiveCustomerPriceOf, productTitle } from '@/lib/product';
 import { ResellerAssignmentBadges } from './ProductsPage';
 import { cn, formatETB } from '@/lib/format';
 import {
@@ -157,12 +158,15 @@ export default function InShopSalePage() {
         const nextQty = p.stockMode === 'exact' ? Math.min(avail, existing.quantity + 1) : existing.quantity + 1;
         return prev.map((line) => (line.product.id === p.id ? { ...line, quantity: nextQty } : line));
       }
+      const defaultUnit = p.activePromotion
+        ? productEffectiveCustomerPriceOf(p)
+        : Math.round(p.wholesalePrice * 1.25);
       return [
         ...prev,
         {
           product: p,
           quantity: 1,
-          unitPrice: Math.round(p.wholesalePrice * 1.25),
+          unitPrice: defaultUnit,
           additionalExpense: 0,
           expenseNote: '',
           packaging: createEmptyPackagingState(),
@@ -191,7 +195,7 @@ export default function InShopSalePage() {
   const cartTotals = useMemo(() => {
     const gross = cart.reduce((s, l) => s + l.unitPrice * l.quantity, 0);
     const packagingTotal = cart.reduce((s, l) => s + computePackagingTotal(l.product, productOptionGroups, l.packaging), 0);
-    const wholesale = cart.reduce((s, l) => s + l.product.wholesalePrice * l.quantity, 0);
+    const wholesale = cart.reduce((s, l) => s + productEffectiveCustomerPriceOf(l.product) * l.quantity, 0);
     const deductions = cart.reduce((s, l) => s + (l.additionalExpense || 0), 0);
     const feeValue = deliveryMethod === 'delivery' ? deliveryFee : 0;
     const customerDeliveryCharge = deliveryMethod === 'delivery' && deliveryFeeMethod !== 'included' ? feeValue : 0;
@@ -479,6 +483,7 @@ export default function InShopSalePage() {
                         <p className="font-semibold text-sm text-ink leading-snug break-words">{productTitle(p)}</p>
                         <div className="flex flex-wrap gap-1 mt-1">
                           <AvailabilityBadge status={isAvailable ? 'available' : 'sold-out'} />
+                          {p.activePromotion && <PromoBadge promo={p.activePromotion} />}
                           {p.category && <Badge tone="gray">{p.category}</Badge>}
                           <ResellerAssignmentBadges p={p} />
                         </div>
@@ -488,8 +493,8 @@ export default function InShopSalePage() {
 
                     <div className="grid grid-cols-3 gap-2 pt-2 border-t border-edge text-xs">
                       <div>
-                        <span className="text-ink-muted block">Wholesale</span>
-                        <span className="font-semibold text-ink tabular-nums">{formatETB(p.wholesalePrice)}</span>
+                        <span className="text-ink-muted block">{p.activePromotion ? 'Promo price' : 'Wholesale'}</span>
+                        <PromoPriceText basePrice={p.wholesalePrice} promo={p.activePromotion} size="sm" />
                       </div>
                       <div>
                         <span className="text-ink-muted block">Branch stock</span>
@@ -562,18 +567,22 @@ export default function InShopSalePage() {
                   const avail = branchAvailableOf(line.product);
                   const maxQty = line.product.stockMode === 'exact' ? Math.max(1, avail) : 99;
                   const linePkgTotal = computePackagingTotal(line.product, productOptionGroups, line.packaging);
+                  const lineWholesale = productEffectiveCustomerPriceOf(line.product);
                   const lineProfit =
                     salesChannel === 'direct-shop'
                       ? 0
-                      : (line.unitPrice - line.product.wholesalePrice) * line.quantity - (line.additionalExpense || 0) - linePkgTotal;
+                      : (line.unitPrice - lineWholesale) * line.quantity - (line.additionalExpense || 0) - linePkgTotal;
                   return (
                     <div key={line.product.id} className="rounded-xl border border-edge bg-surface p-3 space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="font-semibold text-sm text-ink break-words">{line.product.name}</p>
                           <p className="text-xs text-ink-muted">
-                            Wholesale {formatETB(line.product.wholesalePrice)} · {line.product.points} pts/unit
+                            {line.product.activePromotion ? 'Promo base' : 'Wholesale'} {formatETB(lineWholesale)} · {line.product.points} pts/unit
                           </p>
+                          {line.product.activePromotion && (
+                            <div className="mt-1"><PromoBadge promo={line.product.activePromotion} /></div>
+                          )}
                         </div>
                         <button
                           type="button"

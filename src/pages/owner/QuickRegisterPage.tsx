@@ -4,6 +4,7 @@ import { useStore } from '@/lib/store';
 import { PageHeader, SectionCard } from '@/components/ui';
 import { Field } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
+import { ProductTagsInput } from '@/components/ProductTagsInput';
 import {
   buildAutoProductPostCaption,
   createInitialTelegramPostState,
@@ -29,6 +30,8 @@ export default function QuickRegisterPage() {
   const savedChannelId = (settings.telegramPostingChannelId || telegramDeliveryStatus?.channelId || '').trim();
   const [form, setForm] = useState({ ...BLANK });
   const [photos, setPhotos] = useState<ProductPhoto[]>([]);
+  const [brand, setBrand] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [assignedResellerIds, setAssignedResellerIds] = useState<string[]>([]);
   const [isResellerExclusive, setIsResellerExclusive] = useState(false);
@@ -70,6 +73,8 @@ export default function QuickRegisterPage() {
   const reset = () => {
     setForm({ ...BLANK });
     setPhotos([]);
+    setBrand('');
+    setTags([]);
     setAssignedResellerIds([]);
     setIsResellerExclusive(false);
     setCaptionCustomized(false);
@@ -96,6 +101,8 @@ export default function QuickRegisterPage() {
       name: form.name.trim(),
       code: generateProductCode(form.name.trim()),
       description: form.description.trim() || 'Registered quickly at the branch.',
+      brand: brand.trim() || undefined,
+      tags,
       photos,
       buyingPrice,
       sellingPrice,
@@ -188,6 +195,12 @@ export default function QuickRegisterPage() {
             <Field label="Short description (optional)">
               <textarea className="input min-h-[70px] py-2" value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="One or two lines resellers can read to customers..." />
             </Field>
+            <ProductTagsInput
+              brand={brand}
+              onBrandChange={setBrand}
+              tags={tags}
+              onTagsChange={setTags}
+            />
           </div>
         </SectionCard>
 

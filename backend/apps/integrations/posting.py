@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -11,6 +12,7 @@ from apps.notifications.models import Notification
 from apps.notifications.services import emit_notification
 from apps.orders.services import _fmt_caption_etb
 from apps.organizations.models import OrganizationSettings
+from apps.promotions.services import resolve_active_customer_promo_for_product
 from .models import ScheduledTelegramPost
 from .telegram import send_telegram_photo_detailed
 
@@ -31,10 +33,25 @@ def normalize_telegram_target(raw: str) -> str:
 
 
 def format_default_product_post_caption(product: Product) -> str:
-    """Format a customer-ready Telegram post caption (uses selling price only)."""
+    """Format a customer-ready Telegram post caption (uses active promo or selling price only)."""
+    promo = resolve_active_customer_promo_for_product(product=product)
+    if promo:
+        disc_price = Decimal(promo['discounted_price'])
+        orig_price = Decimal(promo['original_price'])
+        savings = Decimal(promo['savings_amount'])
+        if promo.get('is_happy_hour') and promo.get('daily_start_time') and promo.get('daily_end_time'):
+            window = f" ({promo['daily_start_time']}–{promo['daily_end_time']})"
+            price_line = f"🔥 Happy Hour{window}: {_fmt_caption_etb(disc_price)}"
+        else:
+            price_line = f"🏷️ Promo Price: {_fmt_caption_etb(disc_price)}"
+        if orig_price > disc_price and savings > Decimal('0.00'):
+            price_line += f" (was {_fmt_caption_etb(orig_price)} · Save {_fmt_caption_etb(savings)})"
+    else:
+        price_line = f'💰 Price: {_fmt_caption_etb(product.effective_selling_price)}'
+
     lines = [
         f'🛍️ {product.name} ({product.code})',
-        f'💰 Price: {_fmt_caption_etb(product.effective_selling_price)}',
+        price_line,
     ]
     if (product.description or '').strip():
         lines.append(product.description.strip()[:400])

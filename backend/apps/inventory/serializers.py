@@ -1,6 +1,9 @@
 from decimal import Decimal
 from rest_framework import serializers
 from apps.accounts.models import User
+from apps.promotions.matching import normalize_str_list
+from apps.promotions.models import Promotion
+from apps.promotions.services import resolve_active_customer_promo_for_product
 from .models import (
     BranchStock,
     Product,
@@ -111,6 +114,9 @@ class ProductSerializer(serializers.ModelSerializer):
     )
     assigned_reseller_details = serializers.SerializerMethodField()
     assigned_to_me = serializers.SerializerMethodField()
+    promotional_price = serializers.SerializerMethodField()
+    effective_customer_price = serializers.SerializerMethodField()
+    active_promotion = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -125,9 +131,13 @@ class ProductSerializer(serializers.ModelSerializer):
             'manufacturer_model_number',
             'description',
             'category',
+            'tags',
             'buying_price',
             'selling_price',
             'wholesale_price',
+            'promotional_price',
+            'effective_customer_price',
+            'active_promotion',
             'owner_profit',
             'points',
             'stock_mode',
@@ -157,6 +167,30 @@ class ProductSerializer(serializers.ModelSerializer):
 
     def get_owner_profit(self, obj: Product) -> str:
         return f'{obj.owner_profit:.2f}'
+
+    def _active_customer_promo(self, obj: Product) -> dict | None:
+        cache = self.context.setdefault('_promo_cache', {})
+        key = str(obj.id)
+        if key not in cache:
+            preloaded = self.context.get('active_customer_promos')
+            cache[key] = resolve_active_customer_promo_for_product(
+                product=obj,
+                promos=preloaded,
+            )
+        return cache[key]
+
+    def get_active_promotion(self, obj: Product):
+        return self._active_customer_promo(obj)
+
+    def get_promotional_price(self, obj: Product):
+        promo = self._active_customer_promo(obj)
+        return promo['discounted_price'] if promo else None
+
+    def get_effective_customer_price(self, obj: Product) -> str:
+        promo = self._active_customer_promo(obj)
+        if promo:
+            return promo['discounted_price']
+        return f'{obj.effective_selling_price:.2f}'
 
     def get_assigned_reseller_details(self, obj: Product) -> list[dict]:
         request = self.context.get('request')
@@ -204,6 +238,10 @@ class ProductSerializer(serializers.ModelSerializer):
             attrs['wholesale_price'] = attrs['selling_price']
         elif 'wholesale_price' in attrs and 'selling_price' not in attrs:
             attrs['selling_price'] = attrs['wholesale_price']
+        if 'tags' in attrs:
+            attrs['tags'] = normalize_str_list(attrs['tags'])
+        if 'brand' in attrs and attrs['brand'] is not None:
+            attrs['brand'] = attrs['brand'].strip()
         return attrs
 
     def to_representation(self, instance):
@@ -234,9 +272,13 @@ class ProductListSerializer(ProductSerializer):
             'barcode',
             'description',
             'category',
+            'tags',
             'buying_price',
             'selling_price',
             'wholesale_price',
+            'promotional_price',
+            'effective_customer_price',
+            'active_promotion',
             'owner_profit',
             'points',
             'stock_mode',
@@ -269,6 +311,7 @@ class ProductListSerializer(ProductSerializer):
 class ProductCreateInputSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     category = serializers.ChoiceField(choices=Product.Category.choices, required=False, allow_blank=True, default='')
+    tags = serializers.ListField(child=serializers.CharField(max_length=120), required=False, default=list)
     buying_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
     selling_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), required=False)
     wholesale_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'), required=False)

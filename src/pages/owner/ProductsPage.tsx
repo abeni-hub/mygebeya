@@ -33,6 +33,7 @@ import {
 import { Badge, AvailabilityBadge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
 import { ProductOptionsDialog } from '@/components/ProductOptionsDialog';
+import { PromoBadge, PromoPriceText } from '@/components/PromoPriceTag';
 import { ScheduledPostsDialog } from '@/components/ScheduledPostsDialog';
 import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
 import { ProductFormDialog } from './ProductForm';
@@ -639,9 +640,13 @@ export default function ProductsPage() {
                     <ProductIdentity p={p} />
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       <AvailabilityBadge status={p.status} />
+                      {p.activePromotion && <PromoBadge promo={p.activePromotion} />}
                       {p.stockMode === 'exact' && p.quantity !== null && p.quantity > 0 && p.quantity <= 2 && (
                         <Badge tone="amber">{p.quantity === 1 ? 'Last piece' : `${p.quantity} left`}</Badge>
                       )}
+                      {(p.tags ?? []).map((t) => (
+                        <Badge key={t} tone="gray">{t}</Badge>
+                      ))}
                       <ResellerAssignmentBadges p={p} />
                     </div>
                   </div>
@@ -653,8 +658,8 @@ export default function ProductsPage() {
                     <p className="font-semibold text-xs sm:text-sm tabular-nums truncate">{formatETB(buying)}</p>
                   </div>
                   <div className="min-w-0">
-                    <p className="type-caption truncate">Selling</p>
-                    <p className="font-semibold text-xs sm:text-sm tabular-nums truncate">{formatETB(selling)}</p>
+                    <p className="type-caption truncate">{p.activePromotion ? 'Promo price' : 'Selling'}</p>
+                    <PromoPriceText basePrice={selling} promo={p.activePromotion} size="sm" />
                   </div>
                   <div className="min-w-0">
                     <p className="type-caption truncate">Owner profit</p>

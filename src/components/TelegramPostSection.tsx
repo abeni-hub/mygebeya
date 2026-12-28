@@ -5,7 +5,11 @@ import { Badge } from './Badges';
 import { useStore } from '@/lib/store';
 import { formatCaptionETB } from '@/lib/orderCaption';
 import { cn } from '@/lib/format';
-import type { ProductTelegramPostInput, TelegramPostDestination } from '@/types';
+import type {
+  ActiveCustomerPromotion,
+  ProductTelegramPostInput,
+  TelegramPostDestination,
+} from '@/types';
 
 export function defaultTomorrowScheduleLocal(): string {
   const d = new Date();
@@ -25,13 +29,27 @@ export function buildAutoProductPostCaption(input: {
   sellingPrice: number;
   description?: string;
   quantity?: number | null;
+  activePromotion?: ActiveCustomerPromotion | null;
 }): string {
   const title = input.name.trim() || 'New Product';
   const codePart = input.code ? ` (${input.code})` : '';
-  const priceLine =
-    input.sellingPrice > 0
-      ? `💰 Price: ${formatCaptionETB(input.sellingPrice)}`
-      : '💰 Price: Contact for price';
+  const promo = input.activePromotion;
+  let priceLine: string;
+  if (promo && promo.discountedPrice >= 0) {
+    if (promo.isHappyHour && promo.dailyStartTime && promo.dailyEndTime) {
+      priceLine = `🔥 Happy Hour (${promo.dailyStartTime}–${promo.dailyEndTime}): ${formatCaptionETB(promo.discountedPrice)}`;
+    } else {
+      priceLine = `🏷️ Promo Price: ${formatCaptionETB(promo.discountedPrice)}`;
+    }
+    if (promo.originalPrice > promo.discountedPrice && promo.savingsAmount > 0) {
+      priceLine += ` (was ${formatCaptionETB(promo.originalPrice)} · Save ${formatCaptionETB(promo.savingsAmount)})`;
+    }
+  } else {
+    priceLine =
+      input.sellingPrice > 0
+        ? `💰 Price: ${formatCaptionETB(input.sellingPrice)}`
+        : '💰 Price: Contact for price';
+  }
   const lines = [`🛍️ ${title}${codePart}`, priceLine];
   if (input.description?.trim()) {
     lines.push(input.description.trim());

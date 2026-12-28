@@ -3,6 +3,8 @@ import { Lock, Users } from 'lucide-react';
 import { PRODUCT_CATEGORIES, type Product, type ProductCategory, type ProductTelegramPostInput } from '@/types';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
+import { ProductTagsInput } from '@/components/ProductTagsInput';
+import { PromoBadge } from '@/components/PromoPriceTag';
 import {
   buildAutoProductPostCaption,
   createInitialTelegramPostState,
@@ -33,6 +35,8 @@ export function ProductFormDialog({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<string>('');
+  const [brand, setBrand] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
   const [buyingPriceInput, setBuyingPriceInput] = useState('0');
   const [sellingPriceInput, setSellingPriceInput] = useState('');
   const [pointsInput, setPointsInput] = useState('0');
@@ -57,6 +61,8 @@ export function ProductFormDialog({
       setName(initial.name);
       setDescription(initial.description ?? '');
       setCategory(initial.category ?? '');
+      setBrand(initial.brand ?? '');
+      setTags(initial.tags ?? []);
       const bp = productBuyingPriceOf(initial);
       const sp = productSellingPriceOf(initial);
       setBuyingPriceInput(String(bp));
@@ -74,6 +80,7 @@ export function ProductFormDialog({
             sellingPrice: sp,
             description: initial.description,
             quantity: initial.stockMode === 'exact' ? initial.quantity : null,
+            activePromotion: initial.activePromotion,
           }),
         ),
       );
@@ -81,6 +88,8 @@ export function ProductFormDialog({
       setName('');
       setDescription('');
       setCategory('');
+      setBrand('');
+      setTags([]);
       setBuyingPriceInput('0');
       setSellingPriceInput('');
       setPointsInput('0');
@@ -101,6 +110,7 @@ export function ProductFormDialog({
     sellingPrice: Number.isFinite(parsedSelling) && parsedSelling > 0 ? parsedSelling : 0,
     description,
     quantity: initial ? (initial.stockMode === 'exact' ? initial.quantity : null) : null,
+    activePromotion: initial?.activePromotion,
   });
 
   useEffect(() => {
@@ -150,6 +160,8 @@ export function ProductFormDialog({
       code: initial?.code ?? generateProductCode(trimmedName),
       description: description.trim(),
       category: (category || undefined) as ProductCategory | undefined,
+      brand: brand.trim() || undefined,
+      tags,
       photos: normalizedPhotos,
       buyingPrice: parsedBuying,
       sellingPrice: parsedSelling,
@@ -224,6 +236,22 @@ export function ProductFormDialog({
             ))}
           </select>
         </Field>
+
+        <ProductTagsInput
+          brand={brand}
+          onBrandChange={setBrand}
+          tags={tags}
+          onTagsChange={setTags}
+        />
+
+        {initial?.activePromotion && (
+          <div className="rounded-xl border border-accent-border bg-accent-soft px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <PromoBadge promo={initial.activePromotion} />
+            <span className="font-semibold text-accent tabular-nums">
+              Active customer price: {formatETB(initial.activePromotion.discountedPrice)}
+            </span>
+          </div>
+        )}
 
         <Field label="Description (optional)">
           <textarea

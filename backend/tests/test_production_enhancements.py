@@ -1538,3 +1538,412 @@ def test_phase3_telegram_posting_and_scheduling_workflows(
         retried = api_client.post(f"/api/v1/integrations/telegram/scheduled-posts/{failed_post.data['id']}/send-now/")
     assert retried.status_code == 200
     assert retried.data['status'] == 'sent'
+
+
+@pytest.mark.django_db
+def test_phase4_customer_promotions_happy_hour_and_custom_bundles(api_client, org, owner_user, reseller_one, branches):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from apps.integrations.posting import format_default_product_post_caption
+
+    branch = branches['main']
+    arabic_perfume, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Khamrah Qahwa Perfume',
+        category='Perfumes',
+        brand='Lattafa',
+        tags=['Arabic Perfumes'],
+        buying_price=2000,
+        selling_price=5000,
+        wholesale_price=5000,
+        points=4,
+        branch=branch,
+        initial_quantity=10,
+    )
+    turkey_perfume, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Bargello No.56',
+        category='Perfumes',
+        brand='Bargello',
+        tags=['Turkey Perfumes'],
+        buying_price=1500,
+        selling_price=4000,
+        wholesale_price=4000,
+        points=3,
+        branch=branch,
+        initial_quantity=10,
+    )
+    original_perfume, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Sauvage EDP',
+        category='Perfumes',
+        brand='Dior',
+        tags=['Original Perfumes'],
+        buying_price=6000,
+        selling_price=9000,
+        wholesale_price=9000,
+        points=6,
+        branch=branch,
+        initial_quantity=10,
+    )
+    outsourced_watch, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Outsourced Datejust',
+        category='Watches',
+        brand='Outsourced',
+        tags=['Outsourced Watches'],
+        buying_price=3000,
+        selling_price=6000,
+        wholesale_price=6000,
+        points=5,
+        branch=branch,
+        initial_quantity=10,
+    )
+
+    today = timezone.localdate()
+    tz = ZoneInfo('Africa/Addis_Ababa')
+
+    # Reseller cannot manage promotions or Happy Hour rules (403)
+    api_client.force_authenticate(user=reseller_one)
+    assert api_client.post('/api/v1/promotions/', {
+        'name': 'Forbidden',
+        'start_date': str(today),
+        'end_date': str(today),
+        'scope': 'categories',
+        'tags': ['Arabic Perfumes'],
+        'audience': 'customer-discount',
+        'discount_type': 'percent-off',
+        'discount_value': '10.00',
+    }, format='json').status_code == 403
+
+    api_client.force_authenticate(user=owner_user)
+
+    # Targeting options endpoint exposes categories, brands, and source tags
+    opts = api_client.get('/api/v1/promotions/targeting-options/')
+    assert opts.status_code == 200
+    assert 'Arabic Perfumes' in opts.data['tags']
+    assert 'Turkey Perfumes' in opts.data['tags']
+    assert 'Lattafa' in opts.data['brands']
+
+    # Half-defined Happy Hour time window rejected cleanly (400)
+    assert api_client.post('/api/v1/promotions/', {
+        'name': 'Invalid window',
+        'start_date': str(today),
+        'end_date': str(today),
+        'daily_start_time': '10:45',
+        'scope': 'single-product',
+        'products': [str(arabic_perfume.id)],
+        'audience': 'customer-discount',
+        'discount_type': 'fixed-off',
+        'discount_value': '500.00',
+    }, format='json').status_code == 400
+
+    # 1. Source-tag percentage discount: All Arabic Perfumes -10% (5000 -> 4500)
+    tag_promo = api_client.post('/api/v1/promotions/', {
+        'name': 'Arabic Perfumes -10%',
+        'start_date': str(today - timedelta(days=1)),
+        'end_date': str(today + timedelta(days=3)),
+        'scope': 'categories',
+        'tags': ['Arabic Perfumes'],
+        'audience': 'customer-discount',
+        'discount_type': 'percent-off',
+        'discount_value': '10.00',
+        'active': True,
+    }, format='json')
+    assert tag_promo.status_code == 201
+    assert tag_promo.data['matching_product_count'] == 1
+
+    # 2. Happy Hour time-windowed flat override price on Outsourced Watches (10:45-11:30 -> Flat 4500 ETB)
+    hh_promo = api_client.post('/api/v1/promotions/', {
+        'name': 'Watch Flash Hour',
+        'start_date': str(today - timedelta(days=1)),
+        'end_date': str(today + timedelta(days=3)),
+        'daily_start_time': '10:45',
+        'daily_end_time': '11:30',
+        'scope': 'categories',
+        'tags': ['Outsourced Watches'],
+        'audience': 'customer-discount',
+        'discount_type': 'override-price',
+        'discount_value': '4500.00',
+        'active': True,
+    }, format='json')
+    assert hh_promo.status_code == 201
+
+    # Outside window (10:44): watch stays 6000.00, while Arabic Perfume gets -10% -> 4500.00
+    before_hh = datetime(today.year, today.month, today.day, 10, 44, tzinfo=tz)
+    with patch('apps.promotions.services.timezone.localtime', return_value=before_hh):
+        prod_list = api_client.get('/api/v1/products/').data['results']
+        by_id = {p['id']: p for p in prod_list}
+        assert by_id[str(arabic_perfume.id)]['effective_customer_price'] == '4500.00'
+        assert by_id[str(turkey_perfume.id)]['effective_customer_price'] == '4000.00'
+        assert by_id[str(outsourced_watch.id)]['effective_customer_price'] == '6000.00'
+        assert by_id[str(outsourced_watch.id)]['active_promotion'] is None
+
+    # Inside Happy Hour (11:00): Outsourced Watch drops to 4500.00 AND Telegram caption reflects Happy Hour
+    inside_hh = datetime(today.year, today.month, today.day, 11, 0, tzinfo=tz)
+    with patch('apps.promotions.services.timezone.localtime', return_value=inside_hh):
+        hh_watch = api_client.get(f'/api/v1/products/{outsourced_watch.id}/').data
+        assert hh_watch['promotional_price'] == '4500.00'
+        assert hh_watch['effective_customer_price'] == '4500.00'
+        assert hh_watch['active_promotion']['is_happy_hour'] is True
+        assert hh_watch['active_promotion']['savings_amount'] == '1500.00'
+
+        tg_caption = format_default_product_post_caption(outsourced_watch)
+        assert 'Happy Hour (10:45–11:30): 4,500 ETB' in tg_caption
+        assert 'was 6,000 ETB · Save 1,500 ETB' in tg_caption
+        assert '3,000' not in tg_caption  # buying price never leaked
+
+        # Direct Shop Sale inside Happy Hour applies discounted selling price (4500) and owner profit (4500 - 3000 = 1500)
+        direct_sale = api_client.post('/api/v1/sales/in-shop-checkout/', {
+            'sales_channel': 'direct-shop',
+            'branch': str(branch.id),
+            'customer_name': 'Happy Hour Walkin',
+            'customer_phone': '+251911223344',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'items': [{'product': str(outsourced_watch.id), 'quantity': 1, 'unit_price': '4500.00'}],
+        }, format='json')
+        assert direct_sale.status_code == 201
+        hh_sale = direct_sale.data['sales'][0]
+        assert hh_sale['selling_price'] == '4500.00'
+        assert hh_sale['promotion_discount'] == '1500.00'
+        assert hh_sale['owner_profit'] == '1500.00'
+
+    # Pause Happy Hour promo and test multi-product custom bundle with per-rule discounts
+    assert api_client.patch(
+        f"/api/v1/promotions/{hh_promo.data['id']}/",
+        {'active': False},
+        format='json',
+    ).status_code == 200
+
+    bundle = api_client.post('/api/v1/promotions/', {
+        'name': 'Custom Eid Perfume Bundle',
+        'start_date': str(today - timedelta(days=1)),
+        'end_date': str(today + timedelta(days=5)),
+        'scope': 'custom-bundle',
+        'audience': 'customer-discount',
+        'active': True,
+        'rules': [
+            {
+                'target_type': 'product',
+                'product': str(original_perfume.id),
+                'discount_type': 'fixed-off',
+                'discount_value': '2500.00',
+            },
+            {
+                'target_type': 'tag',
+                'source_tag': 'Turkey Perfumes',
+                'discount_type': 'fixed-off',
+                'discount_value': '500.00',
+            },
+        ],
+    }, format='json')
+    assert bundle.status_code == 201
+    assert bundle.data['matching_product_count'] == 2
+
+    bundle_prods = {p['id']: p for p in api_client.get('/api/v1/products/').data['results']}
+    assert bundle_prods[str(original_perfume.id)]['effective_customer_price'] == '6500.00'  # 9000 - 2500
+    assert bundle_prods[str(turkey_perfume.id)]['effective_customer_price'] == '3500.00'    # 4000 - 500
+    assert bundle_prods[str(outsourced_watch.id)]['effective_customer_price'] == '6000.00'  # paused
+
+    # Reseller selling Turkey Perfume uses promo wholesale base (3500); customer pays 3700 -> earning 200
+    api_client.force_authenticate(user=reseller_one)
+    res_sale = api_client.post('/api/v1/sales/', {
+        'product': str(turkey_perfume.id),
+        'branch': str(branch.id),
+        'quantity': 1,
+        'unit_price': '3700.00',
+        'customer_name': 'Promo Buyer',
+        'customer_phone': '+251911554433',
+        'delivery_method': 'pickup',
+        'complete_immediately': True,
+    }, format='json')
+    assert res_sale.status_code == 201
+    assert res_sale.data['wholesale_price'] == '3500.00'
+    assert res_sale.data['owner_due'] == '3500.00'
+    assert res_sale.data['reseller_earning'] == '200.00'
+    assert res_sale.data['promotion_discount'] == '500.00'
+
+
+@pytest.mark.django_db
+def test_phase4_sales_challenges_weekly_daily_single_order_and_prizes(api_client, org, owner_user, reseller_one, branches):
+    branch = branches['main']
+    arabic_perfume, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Asad Arabic Eau',
+        category='Perfumes',
+        tags=['Arabic Perfumes'],
+        selling_price=4200,
+        points=4,
+        branch=branch,
+        initial_quantity=20,
+    )
+    watch, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Tissot PRX',
+        category='Watches',
+        selling_price=5500,
+        points=3,
+        branch=branch,
+        initial_quantity=20,
+    )
+    today = timezone.localdate()
+
+    # Reseller cannot create challenges (403)
+    api_client.force_authenticate(user=reseller_one)
+    assert api_client.post('/api/v1/challenges/', {
+        'name': 'Forbidden',
+        'timeframe': 'daily',
+        'start_date': str(today),
+        'scope': 'all',
+        'target_quantity': 2,
+        'reward_type': 'bonus-points',
+        'bonus_points': 10,
+    }, format='json').status_code == 403
+
+    api_client.force_authenticate(user=owner_user)
+    c_weekly_arabic = api_client.post('/api/v1/challenges/', {
+        'name': 'Sell 3 Arabic Perfumes Weekly',
+        'timeframe': 'weekly',
+        'start_date': str(today - timedelta(days=1)),
+        'end_date': str(today + timedelta(days=7)),
+        'scope': 'categories',
+        'tags': ['Arabic Perfumes'],
+        'target_quantity': 3,
+        'reward_type': 'bonus-points',
+        'bonus_points': 50,
+        'active': True,
+    }, format='json').data
+
+    c_daily = api_client.post('/api/v1/challenges/', {
+        'name': 'Daily 4 Items Hustle',
+        'timeframe': 'daily',
+        'start_date': str(today),
+        'scope': 'all',
+        'target_quantity': 4,
+        'reward_type': 'bonus-points',
+        'bonus_points': 15,
+        'active': True,
+    }, format='json').data
+
+    c_single_prize = api_client.post('/api/v1/challenges/', {
+        'name': '3+ Items Single Order Prize',
+        'timeframe': 'single-order',
+        'start_date': str(today),
+        'scope': 'all',
+        'target_quantity': 3,
+        'reward_type': 'prize',
+        'prize_note': 'Free watch',
+        'bonus_points': 20,
+        'active': True,
+    }, format='json').data
+
+    c_watch_mult = api_client.post('/api/v1/challenges/', {
+        'name': '2x Watch Points Week',
+        'timeframe': 'weekly',
+        'start_date': str(today - timedelta(days=1)),
+        'scope': 'categories',
+        'categories': ['Watches'],
+        'target_quantity': 2,
+        'reward_type': 'multiplier',
+        'points_multiplier': '2.00',
+        'active': True,
+    }, format='json').data
+
+    # Reseller completes Sale 1: 2x Arabic Perfumes (+8 base pts; weekly Arabic 2/3, daily 2/4)
+    api_client.force_authenticate(user=reseller_one)
+    s1 = api_client.post('/api/v1/sales/', {
+        'product': str(arabic_perfume.id),
+        'branch': str(branch.id),
+        'quantity': 2,
+        'unit_price': '5000.00',
+        'customer_name': 'Buyer One',
+        'customer_phone': '+251911600001',
+        'delivery_method': 'pickup',
+        'complete_immediately': True,
+    }, format='json')
+    assert s1.status_code == 201
+    assert api_client.get('/api/v1/points/balance/').data['balance'] == 8
+
+    ch_map = {c['id']: c for c in api_client.get('/api/v1/challenges/').data['results']}
+    assert ch_map[c_weekly_arabic['id']]['my_progress']['current_value'] == 2
+    assert ch_map[c_weekly_arabic['id']]['my_progress']['remaining'] == 1
+    assert ch_map[c_weekly_arabic['id']]['my_progress']['achieved'] is False
+    assert ch_map[c_daily['id']]['my_progress']['current_value'] == 2
+
+    # Reseller completes Sale 2: 2x Watches -> unlocks Watch 2x (+6 extra) AND Daily 4 items (+15)
+    # Total balance: 8 + 6 + 6 + 15 = 35
+    s2 = api_client.post('/api/v1/sales/', {
+        'product': str(watch.id),
+        'branch': str(branch.id),
+        'quantity': 2,
+        'unit_price': '6800.00',
+        'customer_name': 'Buyer Two',
+        'customer_phone': '+251911600002',
+        'delivery_method': 'pickup',
+        'complete_immediately': True,
+    }, format='json')
+    assert s2.status_code == 201
+    assert api_client.get('/api/v1/points/balance/').data['balance'] == 35
+
+    # Reseller completes Sale 3: 3x Arabic Perfumes in a single order ->
+    # +12 base pts + Weekly Arabic bonus (+50, once) + Single-order prize bonus (+20 & pending Free watch)
+    # Balance: 35 + 12 + 50 + 20 = 117
+    s3 = api_client.post('/api/v1/sales/', {
+        'product': str(arabic_perfume.id),
+        'branch': str(branch.id),
+        'quantity': 3,
+        'unit_price': '5000.00',
+        'customer_name': 'Buyer Three',
+        'customer_phone': '+251911600003',
+        'delivery_method': 'pickup',
+        'complete_immediately': True,
+    }, format='json')
+    assert s3.status_code == 201
+    assert api_client.get('/api/v1/points/balance/').data['balance'] == 117
+
+    # Reseller completes Sale 4: 1 more Watch -> Watch 2x awards ONLY incremental +3 extra (3 base + 3 extra = 6)
+    # Weekly Arabic & Daily do NOT re-award -> Balance: 117 + 6 = 123
+    s4 = api_client.post('/api/v1/sales/', {
+        'product': str(watch.id),
+        'branch': str(branch.id),
+        'quantity': 1,
+        'unit_price': '6800.00',
+        'customer_name': 'Buyer Four',
+        'customer_phone': '+251911600004',
+        'delivery_method': 'pickup',
+        'complete_immediately': True,
+    }, format='json')
+    assert s4.status_code == 201
+    assert api_client.get('/api/v1/points/balance/').data['balance'] == 123
+
+    ch_after = {c['id']: c for c in api_client.get('/api/v1/challenges/').data['results']}
+    assert ch_after[c_weekly_arabic['id']]['my_progress']['achieved'] is True
+    assert ch_after[c_weekly_arabic['id']]['my_progress']['bonus_points_awarded'] == 50
+    assert ch_after[c_watch_mult['id']]['my_progress']['bonus_points_awarded'] == 9
+    assert ch_after[c_single_prize['id']]['my_progress']['prize_status'] == 'pending'
+
+    # Owner fulfills pending custom prize ("Free watch"), duplicate returns 409
+    ach_id = ch_after[c_single_prize['id']]['my_progress']['achievement_id']
+    api_client.force_authenticate(user=owner_user)
+    fulfill = api_client.post(f'/api/v1/challenge-achievements/{ach_id}/fulfill/')
+    assert fulfill.status_code == 200
+    assert fulfill.data['prize_status'] == 'fulfilled'
+    assert api_client.post(f'/api/v1/challenge-achievements/{ach_id}/fulfill/').status_code == 409
+
+    # Return Sale 4 (1 watch) -> reverses 3 base points AND incremental 3 multiplier bonus points -> 123 - 6 = 117
+    ret = api_client.post(f"/api/v1/sales/{s4.data['id']}/return/", {
+        'quantity': 1,
+        'reason': 'Customer changed mind',
+        'physical_returned': True,
+    }, format='json')
+    assert ret.status_code == 201
+    api_client.force_authenticate(user=reseller_one)
+    assert api_client.get('/api/v1/points/balance/').data['balance'] == 117
+

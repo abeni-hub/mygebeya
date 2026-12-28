@@ -231,13 +231,30 @@ export function formatProductPhotoCaption(
     customerAddress?: string;
   },
 ): string {
+  const basePrice = product.sellingPrice ?? product.wholesalePrice;
+  const promo = product.activePromotion;
   const displayPrice =
     opts?.customPrice !== undefined && opts.customPrice > 0
       ? opts.customPrice
-      : product.sellingPrice ?? product.wholesalePrice;
+      : promo
+      ? promo.discountedPrice
+      : basePrice;
+
+  let priceLine = `💰 Price: ${formatCaptionETB(displayPrice)}`;
+  if (!opts?.customPrice && promo) {
+    if (promo.isHappyHour && promo.dailyStartTime && promo.dailyEndTime) {
+      priceLine = `🔥 Happy Hour (${promo.dailyStartTime}–${promo.dailyEndTime}): ${formatCaptionETB(promo.discountedPrice)}`;
+    } else {
+      priceLine = `🏷️ Promo Price: ${formatCaptionETB(promo.discountedPrice)}`;
+    }
+    if (promo.originalPrice > promo.discountedPrice && promo.savingsAmount > 0) {
+      priceLine += ` (was ${formatCaptionETB(promo.originalPrice)} · Save ${formatCaptionETB(promo.savingsAmount)})`;
+    }
+  }
+
   const lines: string[] = [
     `🛍️ ${productTitle(product)} (${product.code})`,
-    `💰 Price: ${formatCaptionETB(displayPrice)}`,
+    priceLine,
   ];
   if (product.description?.trim()) {
     lines.push(product.description.trim());

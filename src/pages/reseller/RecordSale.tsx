@@ -5,6 +5,7 @@ import { Dialog, Field } from '@/components/Dialog';
 import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { PageHeader, SearchInput, Select } from '@/components/ui';
 import { PackagingOptionsPicker } from '@/components/PackagingOptionsPicker';
+import { PromoBadge, PromoPriceText } from '@/components/PromoPriceTag';
 import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
 import { CopyOrderCaptionButton, StandardOrderCard } from '@/components/StandardOrderCard';
 import {
@@ -16,7 +17,7 @@ import {
 } from '@/lib/packaging';
 import { formatOrderCaption, resolveProductPhotoUrl, resolveSaleCaption } from '@/lib/orderCaption';
 import { cn, formatETB } from '@/lib/format';
-import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
+import { cardThumbUrl, matchesProductQuery, productEffectiveCustomerPriceOf, productTitle } from '@/lib/product';
 import type { DeliveryFeeMethod, DeliveryFeePayer, Product, Sale } from '@/types';
 
 // Standalone wizard page
@@ -90,7 +91,10 @@ function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-ink truncate">{productTitle(p)}</p>
                 <p className="text-[11px] text-ink-muted font-mono">{p.code}</p>
-                <p className="type-caption">Wholesale {formatETB(p.wholesalePrice)} · {p.points} pts</p>
+                <p className="type-caption">
+                  {p.activePromotion ? 'Promo' : 'Wholesale'} {formatETB(productEffectiveCustomerPriceOf(p))} · {p.points} pts
+                </p>
+                {p.activePromotion && <div className="mt-1"><PromoBadge promo={p.activePromotion} /></div>}
                 {p.assignedToMe && (
                   <Badge tone={p.isResellerExclusive ? 'violet' : 'blue'} className="mt-1">
                     {p.isResellerExclusive ? 'Exclusive to you' : 'Assigned to you'}
@@ -121,7 +125,10 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
     '';
   const [branchId, setBranchId] = useState(defaultBranchId);
   const [quantity, setQuantity] = useState(1);
-  const [unitPrice, setUnitPrice] = useState(Math.round(product.wholesalePrice * 1.3));
+  const effectiveBaseCost = productEffectiveCustomerPriceOf(product);
+  const [unitPrice, setUnitPrice] = useState(
+    product.activePromotion ? effectiveBaseCost : Math.round(product.wholesalePrice * 1.3),
+  );
   const [packaging, setPackaging] = useState<PackagingSelectionState>(() => createEmptyPackagingState());
   const [additionalExpense, setAdditionalExpense] = useState(0);
   const [expenseNote, setExpenseNote] = useState('');
@@ -158,7 +165,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
   const deliveryFeeApplied = method === 'delivery' ? fee : 0;
   const customerDeliveryCharge = method === 'delivery' && feeMethod !== 'included' ? deliveryFeeApplied : 0;
   const feeOnReseller = method === 'delivery' && feeMethod === 'included' ? deliveryFeeApplied : 0;
-  const earnings = total - product.wholesalePrice * quantity - feeOnReseller - additionalExpense - packagingTotal;
+  const earnings = total - effectiveBaseCost * quantity - feeOnReseller - additionalExpense - packagingTotal;
   const zone = zones.find((z) => z.id === zoneId);
 
   const branchAvailable = product.branchStock.find((b) => b.branchId === branchId)?.quantity;
@@ -167,8 +174,8 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
   const next = () => {
     setError('');
     if (step === 0) {
-      if (unitPrice < product.wholesalePrice) {
-        return setError(`Selling price is below your wholesale cost of ${formatETB(product.wholesalePrice)}.`);
+      if (unitPrice < effectiveBaseCost) {
+        return setError(`Selling price is below your product cost of ${formatETB(effectiveBaseCost)}.`);
       }
       const optErr = validatePackagingSelections(product, productOptionGroups, packaging);
       if (optErr) return setError(optErr);
@@ -357,7 +364,12 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             <div className="flex-1 min-w-0">
               <p className="font-semibold text-ink text-sm truncate">{productTitle(product)}</p>
               <p className="text-[11px] text-ink-muted font-mono">{product.code}</p>
-              <p className="type-caption">Your cost: {formatETB(product.wholesalePrice)} per unit</p>
+              <div className="type-caption flex flex-wrap items-center gap-1.5">
+                <span>Your cost:</span>
+                <PromoPriceText basePrice={product.wholesalePrice} promo={product.activePromotion} size="sm" />
+                <span>per unit</span>
+              </div>
+              {product.activePromotion && <div className="mt-1"><PromoBadge promo={product.activePromotion} /></div>}
             </div>
             <div className="shrink-0"><AvailabilityBadge status={product.status} /></div>
           </div>
@@ -401,7 +413,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
           </div>
           <div className="rounded-lg bg-accent-soft border border-accent-border p-3.5 text-sm space-y-1">
             <div className="flex justify-between text-ink font-semibold"><span>Total sale</span><span>{formatETB(total)}</span></div>
-            <div className="flex justify-between text-ink-secondary"><span>Your product cost</span><span>{formatETB(product.wholesalePrice * quantity)}</span></div>
+            <div className="flex justify-between text-ink-secondary"><span>Your product cost</span><span>{formatETB(effectiveBaseCost * quantity)}</span></div>
             {packagingTotal > 0 && (
               <div className="flex justify-between text-ink-secondary"><span>Packaging &amp; box cost</span><span>−{formatETB(packagingTotal)}</span></div>
             )}
@@ -535,7 +547,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             <Row label="Product code" value={product.code} />
             <Row label="Customer price" value={`${formatETB(unitPrice)} / unit`} />
             <Row label="Total sale" value={formatETB(total)} strong />
-            <Row label="Your cost" value={formatETB(product.wholesalePrice * quantity)} />
+            <Row label="Your cost" value={formatETB(effectiveBaseCost * quantity)} />
             {packagingTotal > 0 && <Row label="Packaging & box deduction" value={`−${formatETB(packagingTotal)}`} />}
             {additionalExpense > 0 && <Row label="Deduction" value={`−${formatETB(additionalExpense)}${expenseNote ? ` (${expenseNote})` : ''}`} />}
             {Object.values(packaging.choices).some((arr) => arr.length > 0) && (

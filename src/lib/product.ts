@@ -1,4 +1,4 @@
-import type { Product } from '@/types';
+import type { Product, SalesChallenge } from '@/types';
 
 export function generateProductCode(hint?: string): string {
   const letters = (hint || '')
@@ -33,17 +33,38 @@ export function cardThumbUrl(p: Pick<Product, 'photos'>): string | undefined {
   return ph ? ph.thumbnailUrl || ph.url : undefined;
 }
 
+export const PRESET_SOURCE_TAGS = [
+  'Turkey Perfumes',
+  'Arabic Perfumes',
+  'Original Perfumes',
+  'Ibraq Perfumes',
+  'Outsourced Watches',
+] as const;
+
 export function matchesProductQuery(p: Product, rawQuery: string): boolean {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return true;
   const resellerNames = (p.assignedResellerDetails ?? []).map((r) => r.name);
-  return [p.name, p.description, p.code, p.brand, p.model, p.variant, p.category, p.barcode, ...resellerNames]
+  const tagList = p.tags ?? [];
+  return [p.name, p.description, p.code, p.brand, p.model, p.variant, p.category, p.barcode, ...tagList, ...resellerNames]
     .filter(Boolean)
     .some((field) => field!.toLowerCase().includes(q));
 }
 
 export function productSellingPriceOf(p: Pick<Product, 'sellingPrice' | 'wholesalePrice'>): number {
   return p.sellingPrice !== undefined && p.sellingPrice > 0 ? p.sellingPrice : p.wholesalePrice;
+}
+
+export function productEffectiveCustomerPriceOf(
+  p: Pick<Product, 'sellingPrice' | 'wholesalePrice' | 'effectiveCustomerPrice' | 'activePromotion'>,
+): number {
+  if (p.effectiveCustomerPrice !== undefined && p.effectiveCustomerPrice >= 0) {
+    return p.effectiveCustomerPrice;
+  }
+  if (p.activePromotion) {
+    return p.activePromotion.discountedPrice;
+  }
+  return productSellingPriceOf(p);
 }
 
 export function productBuyingPriceOf(p: Pick<Product, 'buyingPrice'>): number {
@@ -62,6 +83,19 @@ export function matchesResellerFilter(p: Product, filterValue: string): boolean 
   if (filterValue === 'tagged') return ids.length > 0;
   if (filterValue === 'exclusive') return Boolean(p.isResellerExclusive);
   return ids.includes(filterValue);
+}
+
+export function challengeTargetLabel(c: SalesChallenge): string {
+  const parts: string[] = [];
+  if (c.categories.length > 0) parts.push(...c.categories);
+  if (c.brands.length > 0) parts.push(...c.brands);
+  if (c.tags.length > 0) parts.push(...c.tags);
+  if (c.scope === 'all') parts.push('any items');
+  else if (c.scope === 'single-product' || c.scope === 'products') {
+    parts.push(`${c.productIds.length || 1} selected item${c.productIds.length === 1 ? '' : 's'}`);
+  }
+  const subject = parts.length > 0 ? parts.join(', ') : 'qualifying items';
+  return `Sell ${c.targetQuantity} ${subject}`;
 }
 
 export const SAMPLE_PHOTOS = [

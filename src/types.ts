@@ -30,6 +30,21 @@ export interface AssignedResellerSummary {
   phone?: string;
 }
 
+export interface ActiveCustomerPromotion {
+  id: string;
+  name: string;
+  scope: PromotionScope;
+  discountType: PromotionDiscountType;
+  discountValue: number;
+  originalPrice: number;
+  discountedPrice: number;
+  savingsAmount: number;
+  isHappyHour: boolean;
+  dailyStartTime: string | null;
+  dailyEndTime: string | null;
+  ruleLabel: string;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -40,10 +55,14 @@ export interface Product {
   barcode?: string;
   description: string;
   category?: ProductCategory;
+  tags?: string[];
   photos: ProductPhoto[];
   buyingPrice?: number; // ETB, owner cost per unit (private to owner/staff)
   sellingPrice?: number; // ETB, owner selling price per unit
   wholesalePrice: number; // ETB, what the reseller pays the owner
+  promotionalPrice?: number | null; // active customer promo / Happy Hour price
+  effectiveCustomerPrice?: number; // active promotional price if live, otherwise sellingPrice
+  activePromotion?: ActiveCustomerPromotion | null;
   ownerProfit?: number; // ETB, strictly (sellingPrice - buyingPrice) per unit
   points: number; // reward points earned per unit sold
   quantity: number | null; // total across branches; null when stock mode is availability-only
@@ -394,8 +413,10 @@ export interface SettlementPayment {
   note: string;
 }
 
-export type PromotionScope = 'products' | 'categories';
-export type PromotionAudience = 'reseller-incentive' | 'owner-price-reduction';
+export type PromotionScope = 'single-product' | 'products' | 'categories' | 'custom-bundle';
+export type PromotionAudience = 'customer-discount' | 'reseller-incentive' | 'owner-price-reduction';
+export type PromotionDiscountType = 'none' | 'fixed-off' | 'percent-off' | 'override-price';
+export type PromotionRuleTargetType = 'product' | 'category' | 'brand' | 'tag';
 
 export interface DiscountTier {
   id: string;
@@ -404,20 +425,112 @@ export interface DiscountTier {
   discount: number;
 }
 
+export interface PromotionRule {
+  id: string;
+  targetType: PromotionRuleTargetType;
+  productId: string | null;
+  productName?: string;
+  productCode?: string;
+  category: string;
+  brand: string;
+  sourceTag: string;
+  discountType: PromotionDiscountType;
+  discountValue: number;
+  displayOrder?: number;
+}
+
 export interface Promotion {
   id: string;
   name: string;
   description: string;
   startDate: string;
   endDate: string;
+  dailyStartTime?: string | null;
+  dailyEndTime?: string | null;
   scope: PromotionScope;
   productIds: string[];
   categories: ProductCategory[];
+  brands: string[];
+  tags: string[];
   minQuantity: number;
   tiers: DiscountTier[];
+  rules: PromotionRule[];
   perItem: boolean; // true = per item, false = total
   audience: PromotionAudience;
+  discountType: PromotionDiscountType;
+  discountValue: number;
   active: boolean;
+  isLiveNow?: boolean;
+  matchingProductCount?: number;
+}
+
+export interface PromotionTargetingOptions {
+  categories: ProductCategory[];
+  brands: string[];
+  tags: string[];
+}
+
+export type ChallengeTimeframe = 'weekly' | 'daily' | 'single-order';
+export type ChallengeScope = 'all' | 'single-product' | 'products' | 'categories';
+export type ChallengeRewardType = 'bonus-points' | 'multiplier' | 'prize';
+export type ChallengePrizeStatus = 'none' | 'pending' | 'fulfilled';
+
+export interface ChallengeProgress {
+  periodKey: string;
+  currentValue: number;
+  targetValue: number;
+  percent: number;
+  remaining: number;
+  achieved: boolean;
+  completionsCount: number;
+  bonusPointsAwarded: number;
+  achievementId: string | null;
+  prizeStatus: ChallengePrizeStatus;
+  rewardSummary: string;
+}
+
+export interface ChallengeLeaderboardEntry extends ChallengeProgress {
+  resellerId: string;
+  resellerName: string;
+}
+
+export interface SalesChallenge {
+  id: string;
+  name: string;
+  description: string;
+  timeframe: ChallengeTimeframe;
+  startDate: string;
+  endDate: string | null;
+  scope: ChallengeScope;
+  productIds: string[];
+  categories: ProductCategory[];
+  brands: string[];
+  tags: string[];
+  targetQuantity: number;
+  rewardType: ChallengeRewardType;
+  bonusPoints: number;
+  pointsMultiplier: number;
+  prizeNote: string;
+  active: boolean;
+  rewardSummary: string;
+  myProgress: ChallengeProgress | null;
+  resellerProgress: ChallengeLeaderboardEntry[];
+  createdAt: string;
+}
+
+export interface ChallengeAchievement {
+  id: string;
+  challengeId: string;
+  challengeName: string;
+  resellerId: string;
+  resellerName: string;
+  periodKey: string;
+  progressQuantity: number;
+  bonusPointsAwarded: number;
+  prizeStatus: ChallengePrizeStatus;
+  prizeNoteSnapshot: string;
+  unlockedAt: string;
+  fulfilledAt: string | null;
 }
 
 export interface PointsLedgerEntry {

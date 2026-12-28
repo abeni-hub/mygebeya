@@ -4,10 +4,11 @@ import { useStore } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, Skeleton } from '@/components/ui';
 import { AvailabilityBadge, Badge } from '@/components/Badges';
 import { Dialog, FormActions } from '@/components/Dialog';
+import { PromoBadge, PromoPriceText } from '@/components/PromoPriceTag';
 import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
 import { ProductSaleDialog } from './RecordSale';
-import { cardThumbUrl, matchesProductQuery, productTitle } from '@/lib/product';
-import { cn, formatETB, formatDate } from '@/lib/format';
+import { cardThumbUrl, matchesProductQuery, productEffectiveCustomerPriceOf, productTitle } from '@/lib/product';
+import { cn, formatDate } from '@/lib/format';
 import type { Product } from '@/types';
 
 export function BranchAvailability({ product, compact }: { product: Product; compact?: boolean }) {
@@ -112,11 +113,12 @@ export default function FindProductsPage() {
         return availability === 'all' || p.status === availability;
       });
     if (sort === 'recent') list = list.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    if (sort === 'price-asc') list = list.slice().sort((a, b) => a.wholesalePrice - b.wholesalePrice);
-    if (sort === 'price-desc') list = list.slice().sort((a, b) => b.wholesalePrice - a.wholesalePrice);
+    if (sort === 'price-asc') list = list.slice().sort((a, b) => productEffectiveCustomerPriceOf(a) - productEffectiveCustomerPriceOf(b));
+    if (sort === 'price-desc') list = list.slice().sort((a, b) => productEffectiveCustomerPriceOf(b) - productEffectiveCustomerPriceOf(a));
     if (sort === 'points') list = list.slice().sort((a, b) => b.points - a.points);
     return list;
   }, [products, query, availability, sort]);
+  const livePromoProducts = useMemo(() => products.filter((p) => Boolean(p.activePromotion)), [products]);
 
   const submitReservation = async (quantity: number, customerName: string, customerPhone: string, note: string) => {
     if (!reserving) return;
@@ -126,7 +128,18 @@ export default function FindProductsPage() {
 
   return (
     <div>
-      <PageHeader title="Find Products" description="Browse the shop's catalog with wholesale prices and reward points." />
+      <PageHeader title="Find Products" description="Browse the shop's catalog with live promo prices, wholesale prices, and reward points." />
+
+      {livePromoProducts.length > 0 && (
+        <div className="mb-4 rounded-xl border border-accent-border bg-accent-soft px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-ink">
+            <PromoBadge promo={livePromoProducts[0].activePromotion!} />
+            <span>
+              <strong>{livePromoProducts.length}</strong> product{livePromoProducts.length === 1 ? '' : 's'} currently have active promo pricing.
+            </span>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap gap-2 mb-5">
         <SearchInput value={query} onChange={setQuery} placeholder="Search by product name or code..." className="sm:col-span-2 lg:flex-1" />
@@ -207,8 +220,11 @@ export default function FindProductsPage() {
             <p className="text-sm text-ink-secondary leading-relaxed break-words">{detail.description}</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-lg bg-surface-muted border border-edge p-3">
-                <p className="text-xs text-ink-muted">Wholesale price</p>
-                <p className="text-lg font-bold text-accent tabular-nums">{formatETB(detail.wholesalePrice)}</p>
+                <p className="text-xs text-ink-muted">{detail.activePromotion ? 'Active promo price' : 'Wholesale price'}</p>
+                <PromoPriceText basePrice={detail.wholesalePrice} promo={detail.activePromotion} size="lg" />
+                {detail.activePromotion && (
+                  <div className="mt-1.5"><PromoBadge promo={detail.activePromotion} /></div>
+                )}
               </div>
               <div className="rounded-lg bg-surface-muted border border-edge p-3">
                 <p className="text-xs text-ink-muted">Reward points</p>
@@ -293,8 +309,11 @@ export function ProductCard({
         <div className="mt-2"><BranchAvailability product={p} compact /></div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="type-caption">Wholesale</p>
-            <p className="text-base font-bold text-accent tabular-nums">{formatETB(p.wholesalePrice)}</p>
+            <p className="type-caption">{p.activePromotion ? 'Promo price' : 'Wholesale'}</p>
+            <PromoPriceText basePrice={p.wholesalePrice} promo={p.activePromotion} />
+            {p.activePromotion && (
+              <div className="mt-1"><PromoBadge promo={p.activePromotion} /></div>
+            )}
           </div>
           {p.stockMode === 'exact' && p.quantity !== null && p.quantity > 0 && (
             <Badge tone={p.quantity === 1 ? 'amber' : 'gray'}>{p.quantity === 1 ? 'Last piece' : `${p.quantity} units`}</Badge>

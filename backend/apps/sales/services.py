@@ -13,7 +13,15 @@ from apps.inventory.services import sync_product_status, validate_and_snapshot_o
 from apps.notifications.models import Notification
 from apps.notifications.services import emit_notification
 from apps.orders.models import Order, OrderItem
-from apps.promotions.services import evaluate_promotions_for_sale, record_promotion_applications
+from apps.promotions.services import (
+    evaluate_customer_discount_for_sale,
+    evaluate_promotions_for_sale,
+    record_promotion_applications,
+)
+from apps.rewards.challenges import (
+    evaluate_challenges_for_completed_sale,
+    reverse_challenges_for_sale,
+)
 from apps.rewards.services import (
     adjust_points_on_attribution_change,
     award_points_for_sale,
@@ -75,6 +83,72 @@ def calculate_reseller_earning(
     margin = (unit_price - wholesale_price) * quantity
     fee_cost = delivery_fee if delivery_fee_payer == 'reseller' else Decimal('0.00')
     return margin - fee_cost - additional_expense - packaging_fee + reseller_bonus
+
+
+def _evaluate_sale_item_financials(
+    *,
+    organization,
+    product: Product,
+    quantity: int,
+    unit_price: Decimal,
+    delivery_fee: Decimal,
+    delivery_fee_payer: str,
+    reseller,
+    additional_expense: Decimal,
+    total_packaging_fee: Decimal,
+    sale_dt=None,
+) -> dict:
+    base_selling = product.effective_selling_price
+    eff_buying = Decimal(product.buying_price or 0).quantize(Decimal('0.01'))
+    cust_promo = evaluate_customer_discount_for_sale(
+        organization=organization,
+        product=product,
+        quantity=quantity,
+        sale_dt=sale_dt,
+    )
+    eff_selling = cust_promo['discounted_unit_decimal'] if cust_promo else base_selling
+    cust_promo_total = cust_promo['total_discount_decimal'] if cust_promo else Decimal('0.00')
+    owner_profit = calculate_owner_profit(buying_price=eff_buying, selling_price=eff_selling, quantity=quantity)
+    promo_snaps = [cust_promo['snapshot']] if cust_promo else []
+
+    if reseller is not None:
+        reseller_bonus, owner_reduction, tier_snaps = evaluate_promotions_for_sale(
+            organization=organization,
+            product=product,
+            quantity=quantity,
+            reseller=reseller,
+            sale_dt=sale_dt,
+        )
+        promo_snaps.extend(tier_snaps)
+        earning = calculate_reseller_earning(
+            wholesale_price=eff_selling,
+            unit_price=unit_price,
+            quantity=quantity,
+            delivery_fee=delivery_fee,
+            delivery_fee_payer=delivery_fee_payer,
+            reseller_bonus=reseller_bonus,
+            additional_expense=additional_expense,
+            packaging_fee=total_packaging_fee,
+        )
+        owner_due = max(Decimal('0.00'), (eff_selling * quantity) + total_packaging_fee - owner_reduction)
+        points_per_unit = product.points
+        total_promo_discount = (reseller_bonus + owner_reduction + cust_promo_total).quantize(Decimal('0.01'))
+    else:
+        earning = Decimal('0.00')
+        owner_due = max(Decimal('0.00'), (unit_price * quantity) - additional_expense)
+        points_per_unit = 0
+        total_promo_discount = cust_promo_total
+
+    return {
+        'eff_buying': eff_buying,
+        'eff_selling': eff_selling,
+        'owner_profit': owner_profit,
+        'earning': earning,
+        'owner_due': owner_due,
+        'points_per_unit': points_per_unit,
+        'promotion_discount': total_promo_discount,
+        'promotion_snapshot': promo_snaps,
+    }
 
 
 def _tracked_packaging_requirements(selected_options: list[dict] | None, sale_quantity: int) -> dict[str, tuple[Product | None, int]]:
@@ -247,37 +321,23 @@ def create_sale(
             requirements[key] = (t_prod, t_qty)
     _lock_and_commit_branch_stock(branch=branch, requirements=requirements)
 
-    if reseller is not None:
-        reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
-            organization=organization,
-            product=product,
-            quantity=quantity,
-            reseller=reseller,
-        )
-        eff_selling = product.effective_selling_price
-        earning = calculate_reseller_earning(
-            wholesale_price=eff_selling,
-            unit_price=unit_price,
-            quantity=quantity,
-            delivery_fee=delivery_fee,
-            delivery_fee_payer=delivery_fee_payer,
-            reseller_bonus=reseller_bonus,
-            additional_expense=additional_expense,
-            packaging_fee=total_packaging_fee,
-        )
-        owner_due = max(Decimal('0.00'), (eff_selling * quantity) + total_packaging_fee - owner_reduction)
-        points_per_unit = product.points
-    else:
-        eff_selling = product.effective_selling_price
-        reseller_bonus = Decimal('0.00')
-        owner_reduction = Decimal('0.00')
-        promo_snaps = []
-        earning = Decimal('0.00')
-        owner_due = max(Decimal('0.00'), (unit_price * quantity) - additional_expense)
-        points_per_unit = 0
-
-    eff_buying = Decimal(product.buying_price or 0).quantize(Decimal('0.01'))
-    owner_profit = calculate_owner_profit(buying_price=eff_buying, selling_price=eff_selling, quantity=quantity)
+    fin = _evaluate_sale_item_financials(
+        organization=organization,
+        product=product,
+        quantity=quantity,
+        unit_price=unit_price,
+        delivery_fee=delivery_fee,
+        delivery_fee_payer=delivery_fee_payer,
+        reseller=reseller,
+        additional_expense=additional_expense,
+        total_packaging_fee=total_packaging_fee,
+    )
+    eff_selling = fin['eff_selling']
+    eff_buying = fin['eff_buying']
+    owner_profit = fin['owner_profit']
+    earning = fin['earning']
+    owner_due = fin['owner_due']
+    points_per_unit = fin['points_per_unit']
 
     is_pickup_completed = bool(complete_immediately and delivery_method == 'pickup')
     initial_delivery_status = DeliveryRecord.Status.DELIVERED if is_pickup_completed else DeliveryRecord.Status.PENDING
@@ -361,8 +421,8 @@ def create_sale(
         reseller_earning=earning,
         owner_due=owner_due,
         owner_profit=owner_profit,
-        promotion_discount=reseller_bonus + owner_reduction,
-        promotion_snapshot=promo_snaps,
+        promotion_discount=fin['promotion_discount'],
+        promotion_snapshot=fin['promotion_snapshot'],
         status=Sale.Status.PENDING_APPROVAL,
         week_key=week_key_of(),
     )
@@ -427,9 +487,10 @@ def _complete_sale_locked(*, sale: Sale, user, emit_alerts: bool = True) -> Sale
         sold_at=sale.completed_at,
     )
 
-    if sale.promotion_snapshot and sale.reseller_id:
+    if sale.promotion_snapshot:
         record_promotion_applications(sale=sale, snapshots=sale.promotion_snapshot)
     award_points_for_sale(sale=sale, user=user)
+    evaluate_challenges_for_completed_sale(sale=sale, user=user)
     sync_product_status(sale.product)
     log_audit(
         organization=sale.organization,
@@ -578,50 +639,37 @@ def create_in_shop_checkout(
         # Apply delivery fee once per order (first item) so multi-product carts do not multiply fees
         item_delivery_fee = delivery_fee if idx == 0 else Decimal('0.00')
 
+        fin = _evaluate_sale_item_financials(
+            organization=organization,
+            product=product,
+            quantity=qty,
+            unit_price=unit_price,
+            delivery_fee=item_delivery_fee,
+            delivery_fee_payer=delivery_fee_payer,
+            reseller=reseller,
+            additional_expense=additional_expense,
+            total_packaging_fee=item_packaging_fee,
+        )
+        eff_selling = fin['eff_selling']
+        eff_buying = fin['eff_buying']
+        item_owner_profit = fin['owner_profit']
+        earning = fin['earning']
+        owner_due = fin['owner_due']
+        points_per_unit = fin['points_per_unit']
+
         OrderItem.objects.create(
             order=order,
             product=product,
             product_name_snapshot=product.name,
             product_code_snapshot=product.code,
-            wholesale_price_snapshot=product.wholesale_price,
+            wholesale_price_snapshot=eff_selling,
             unit_price=unit_price,
-            points_per_unit_snapshot=product.points if reseller else 0,
+            points_per_unit_snapshot=points_per_unit,
             quantity=qty,
             selected_options=item['option_snaps'],
             packaging_notes=item['packaging_notes'],
             packaging_fee=item_packaging_fee,
         )
-
-        eff_selling = product.effective_selling_price
-        eff_buying = Decimal(product.buying_price or 0).quantize(Decimal('0.01'))
-        item_owner_profit = calculate_owner_profit(buying_price=eff_buying, selling_price=eff_selling, quantity=qty)
-
-        if reseller is not None:
-            reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
-                organization=organization,
-                product=product,
-                quantity=qty,
-                reseller=reseller,
-            )
-            earning = calculate_reseller_earning(
-                wholesale_price=eff_selling,
-                unit_price=unit_price,
-                quantity=qty,
-                delivery_fee=item_delivery_fee,
-                delivery_fee_payer=delivery_fee_payer,
-                reseller_bonus=reseller_bonus,
-                additional_expense=additional_expense,
-                packaging_fee=item_packaging_fee,
-            )
-            owner_due = max(Decimal('0.00'), (eff_selling * qty) + item_packaging_fee - owner_reduction)
-            points_per_unit = product.points
-        else:
-            reseller_bonus = Decimal('0.00')
-            owner_reduction = Decimal('0.00')
-            promo_snaps = []
-            earning = Decimal('0.00')
-            owner_due = max(Decimal('0.00'), (unit_price * qty) - additional_expense)
-            points_per_unit = 0
 
         delivery_rec = DeliveryRecord.objects.create(
             organization=organization,
@@ -670,8 +718,8 @@ def create_in_shop_checkout(
             reseller_earning=earning,
             owner_due=owner_due,
             owner_profit=item_owner_profit,
-            promotion_discount=reseller_bonus + owner_reduction,
-            promotion_snapshot=promo_snaps,
+            promotion_discount=fin['promotion_discount'],
+            promotion_snapshot=fin['promotion_snapshot'],
             status=Sale.Status.PENDING_APPROVAL,
             week_key=week_key_of(),
         )
@@ -1039,6 +1087,7 @@ def record_product_return(
         if was_completed:
             rev_tx = reverse_points_for_sale(sale=sale, quantity_returned=quantity, user=user)
             points_reversed = abs(rev_tx.points) if rev_tx else 0
+            reverse_challenges_for_sale(sale=sale, user=user)
             earnings_reversed = (sale.reseller_earning * quantity) / sale.quantity
 
     sale_return = SaleReturn.objects.create(

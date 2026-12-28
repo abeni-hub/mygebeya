@@ -40,6 +40,7 @@ class Product(TimeStampedUUIDModel):
     manufacturer_model_number = models.CharField(max_length=100, blank=True, default='')
     description = models.TextField(blank=True, default='')
     category = models.CharField(max_length=32, choices=Category.choices, blank=True, default='', db_index=True)
+    tags = models.JSONField(default=list, blank=True)
     buying_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     selling_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     wholesale_price = models.DecimalField(max_digits=12, decimal_places=2)

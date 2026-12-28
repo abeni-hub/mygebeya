@@ -6,8 +6,21 @@ from rest_framework.response import Response
 
 from apps.accounts.models import User
 from apps.common.permissions import HasOrganization, IsOwner
-from .models import PointTransaction, Reward, RewardRedemption
-from .serializers import PointTransactionSerializer, RewardRedemptionSerializer, RewardSerializer
+from .challenges import fulfill_challenge_prize
+from .models import (
+    ChallengeAchievement,
+    PointTransaction,
+    Reward,
+    RewardRedemption,
+    SalesChallenge,
+)
+from .serializers import (
+    ChallengeAchievementSerializer,
+    PointTransactionSerializer,
+    RewardRedemptionSerializer,
+    RewardSerializer,
+    SalesChallengeSerializer,
+)
 from .services import get_point_balance, redeem_reward, transition_reward_redemption
 
 
@@ -113,3 +126,46 @@ class RewardRedemptionViewSet(viewsets.ReadOnlyModelViewSet):
             redemption=self.get_object(), new_status=RewardRedemption.Status.REJECTED, user=request.user
         )
         return Response(RewardRedemptionSerializer(redemption).data)
+
+
+class SalesChallengeViewSet(viewsets.ModelViewSet):
+    serializer_class = SalesChallengeSerializer
+    filterset_fields = ['active', 'timeframe', 'reward_type', 'scope']
+
+    def get_permissions(self):
+        if self.action in ('create', 'update', 'partial_update', 'destroy'):
+            return [IsOwner()]
+        return [HasOrganization()]
+
+    def get_queryset(self):
+        qs = (
+            SalesChallenge.objects.filter(organization=self.request.user.organization)
+            .prefetch_related('products', 'achievements')
+        )
+        if self.request.user.role == 'reseller':
+            qs = qs.filter(active=True)
+        return qs
+
+    def perform_create(self, serializer):
+        serializer.save(organization=self.request.user.organization, created_by=self.request.user)
+
+
+class ChallengeAchievementViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = ChallengeAchievementSerializer
+    filterset_fields = ['challenge', 'reseller', 'prize_status']
+
+    def get_permissions(self):
+        if self.action == 'fulfill':
+            return [IsOwner()]
+        return [HasOrganization()]
+
+    def get_queryset(self):
+        qs = ChallengeAchievement.objects.filter(organization=self.request.user.organization).select_related('challenge', 'reseller')
+        if self.request.user.role == 'reseller':
+            qs = qs.filter(reseller=self.request.user)
+        return qs
+
+    @action(detail=True, methods=['post'])
+    def fulfill(self, request, pk=None):
+        ach = fulfill_challenge_prize(achievement=self.get_object(), user=request.user)
+        return Response(ChallengeAchievementSerializer(ach).data)

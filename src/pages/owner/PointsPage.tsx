@@ -13,10 +13,13 @@ export default function PointsPage() {
     resellers,
     rewards,
     rewardRedemptions,
+    challenges,
+    challengeAchievements,
     settings,
     saveReward,
     deleteReward,
     transitionRedemption,
+    fulfillChallengePrize,
     adjustPoints,
   } = useStore();
 
@@ -98,6 +101,51 @@ export default function PointsPage() {
         <StatCard label="Active balance" value={totalPositive - redeemed} tone="good" icon={<Gift size={16} />} />
         <StatCard label="Top earner" value={perReseller[0]?.name.split(' ')[0] ?? '—'} sub={`${perReseller[0]?.balance ?? 0} points`} tone="good" icon={<Trophy size={16} />} />
       </StatGrid>
+
+      {challenges.filter((c) => c.active).length > 0 && (
+        <SectionCard
+          title="Sales Challenge Targets & Prizes"
+          description="Live challenge progress and unlocked reseller prizes across your team (manage rules under Promotions → Sales Challenges)."
+          className="mb-5"
+        >
+          <div className="space-y-3">
+            {challengeAchievements.filter((a) => a.prizeStatus === 'pending').map((ach) => (
+              <div key={ach.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-border bg-accent-soft px-3.5 py-2.5 text-sm">
+                <div className="min-w-0">
+                  <p className="font-medium text-ink">
+                    {ach.resellerName} unlocked <span className="text-accent">{ach.challengeName}</span>
+                  </p>
+                  <p className="text-xs text-ink-muted">Prize: {ach.prizeNoteSnapshot} ({ach.periodKey})</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  disabled={busyRedeemId === ach.id}
+                  onClick={async () => {
+                    setBusyRedeemId(ach.id);
+                    try { await fulfillChallengePrize(ach.id); } finally { setBusyRedeemId(null); }
+                  }}
+                >
+                  <Check size={14} /> Mark prize fulfilled
+                </button>
+              </div>
+            ))}
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {challenges.filter((c) => c.active).map((ch) => (
+                <div key={ch.id} className="rounded-lg border border-edge bg-surface-muted/40 p-3 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ink truncate">{ch.name}</span>
+                    <Badge tone="violet">{ch.rewardSummary}</Badge>
+                  </div>
+                  <p className="text-ink-muted">
+                    {ch.resellerProgress.filter((r) => r.achieved).length} achieved · {ch.resellerProgress.length} tracking
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </SectionCard>
+      )}
 
       <div className="grid lg:grid-cols-2 gap-5 mb-5">
         <SectionCard title="Reward catalog" description="Active rewards resellers can redeem with points." bodyClassName="p-0">

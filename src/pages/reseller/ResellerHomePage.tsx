@@ -3,6 +3,8 @@ import { CalendarCheck, CheckCircle2, Clock, Gift, Home as HomeIcon, PackageChec
 import { useStore, resellerEarningsOf } from '@/lib/store';
 import { PageHeader, StatCard, StatGrid, SectionCard, EmptyState } from '@/components/ui';
 import { ReservationBadge, DeliveryStatusBadge } from '@/components/Badges';
+import { ChallengeProgressCard } from '@/components/ChallengeProgressCard';
+import { PromoBadge } from '@/components/PromoPriceTag';
 import { formatETB, formatNumber, relativeTime, weekKeyOf, weekRange, formatDate } from '@/lib/format';
 import { cardThumbUrl } from '@/lib/product';
 import { ProductSaleDialog } from './RecordSale';
@@ -10,7 +12,7 @@ import type { Product } from '@/types';
 
 export default function ResellerHomePage({ setPage }: { setPage: (p: string) => void }) {
   const store = useStore();
-  const { products, sales, reservations, pointsLedger, settlements, currentResellerId, initialLoading } = store;
+  const { products, sales, reservations, pointsLedger, settlements, challenges, currentResellerId, initialLoading } = store;
   const me = store.resellers.find((r) => r.id === currentResellerId);
   const [saleProduct, setSaleProduct] = useState<Product | null>(null);
 
@@ -22,6 +24,8 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
   const myReservations = reservations.filter((r) => r.resellerId === currentResellerId);
   const pending = myReservations.filter((r) => r.status === 'pending');
   const available = products.filter((p) => p.status === 'available');
+  const activePromoProducts = available.filter((p) => Boolean(p.activePromotion));
+  const activeChallenges = challenges.filter((c) => c.active);
   const myPoints = pointsLedger.filter((p) => p.resellerId === currentResellerId).reduce((s, p) => s + p.points, 0);
   const thisWeek = weekKeyOf(new Date());
   const myWeekSales = mySales.filter((s) => s.weekKey === thisWeek);
@@ -113,6 +117,44 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
           </ul>
         )}
       </SectionCard>
+
+      {activePromoProducts.length > 0 && (
+        <SectionCard
+          title="Live promotions & Happy Hour"
+          description={`${activePromoProducts.length} product${activePromoProducts.length === 1 ? '' : 's'} currently discounted for customers.`}
+          className="mt-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {activePromoProducts.slice(0, 3).map((p) => (
+                <PromoBadge key={p.id} promo={p.activePromotion!} />
+              ))}
+            </div>
+            <button type="button" className="btn-secondary btn-sm" onClick={() => setPage('find-products')}>
+              View deals
+            </button>
+          </div>
+        </SectionCard>
+      )}
+
+      {activeChallenges.length > 0 && (
+        <SectionCard
+          title="Sales Challenges"
+          description="Track your weekly, daily, and single-order incentive targets."
+          className="mt-5"
+        >
+          <div className="grid md:grid-cols-2 gap-3">
+            {activeChallenges.slice(0, 4).map((ch) => (
+              <ChallengeProgressCard key={ch.id} challenge={ch} />
+            ))}
+          </div>
+          {activeChallenges.length > 4 && (
+            <button type="button" className="btn-secondary btn-sm mt-3" onClick={() => setPage('points')}>
+              View all challenges ({activeChallenges.length})
+            </button>
+          )}
+        </SectionCard>
+      )}
 
       {saleProduct && <ProductSaleDialog product={saleProduct} open={!!saleProduct} onClose={() => setSaleProduct(null)} />}
     </div>

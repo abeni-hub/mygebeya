@@ -3,10 +3,11 @@ import { Gift, Trophy } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, StatCard, StatGrid, SectionCard, EmptyState } from '@/components/ui';
 import { Badge } from '@/components/Badges';
+import { ChallengeProgressCard } from '@/components/ChallengeProgressCard';
 import { formatNumber, relativeTime } from '@/lib/format';
 
 export default function ResellerPointsPage() {
-  const { pointsLedger, rewards, rewardRedemptions, currentResellerId, settings, redeemReward } = useStore();
+  const { pointsLedger, rewards, rewardRedemptions, challenges, currentResellerId, settings, redeemReward } = useStore();
   const [redeemingId, setRedeemingId] = useState<string | null>(null);
   const mine = pointsLedger.filter((p) => p.resellerId === currentResellerId);
   const earned = mine.filter((p) => p.points > 0).reduce((s, p) => s + p.points, 0);
@@ -26,6 +27,20 @@ export default function ResellerPointsPage() {
         <StatCard label="Points redeemed" value={formatNumber(redeemed)} icon={<Gift size={16} />} />
         <StatCard label="Lifetime sales" value={mine.filter((p) => p.points > 0).length} sub="Point entries" icon={<Trophy size={16} />} />
       </StatGrid>
+
+      {challenges.length > 0 && (
+        <SectionCard
+          title="Active Sales Challenges"
+          description="Complete weekly, daily, or single-order targets to unlock bonus points, multipliers, and prizes."
+          className="mb-5"
+        >
+          <div className="grid md:grid-cols-2 gap-3">
+            {challenges.map((c) => (
+              <ChallengeProgressCard key={c.id} challenge={c} />
+            ))}
+          </div>
+        </SectionCard>
+      )}
 
       <div className="grid lg:grid-cols-2 gap-5">
         <SectionCard title="Available rewards" description="Redeem your points for rewards set up by the shop.">

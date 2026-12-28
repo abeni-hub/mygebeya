@@ -11,6 +11,7 @@ import type {
   AppNotification,
   AppSettings,
   Branch,
+  ChallengeAchievement,
   DeliveryRecord,
   DeliveryZone,
   EarningsAdjustment,
@@ -22,12 +23,14 @@ import type {
   ProductOptionGroup,
   ProductTelegramPostInput,
   Promotion,
+  PromotionTargetingOptions,
   Reservation,
   Reseller,
   Reward,
   RewardRedemption,
   Role,
   Sale,
+  SalesChallenge,
   SalesChannel,
   ScheduledTelegramPost,
   Settlement,
@@ -41,6 +44,7 @@ import type {
 import {
   adaptAdjustment,
   adaptBranch,
+  adaptChallengeAchievement,
   adaptDeliveryRecord,
   adaptMovement,
   adaptNotification,
@@ -49,11 +53,13 @@ import {
   adaptProduct,
   adaptProductOptionGroup,
   adaptPromotion,
+  adaptPromotionTargetingOptions,
   adaptReservation,
   adaptReseller,
   adaptReward,
   adaptRewardRedemption,
   adaptSale,
+  adaptSalesChallenge,
   adaptScheduledTelegramPost,
   adaptSettings,
   adaptSettlement,
@@ -155,6 +161,9 @@ interface StoreValue {
   zones: DeliveryZone[];
   deliveryRecords: DeliveryRecord[];
   promotions: Promotion[];
+  promotionTargetingOptions: PromotionTargetingOptions;
+  challenges: SalesChallenge[];
+  challengeAchievements: ChallengeAchievement[];
   notifications: AppNotification[];
   settings: AppSettings;
   branches: Branch[];
@@ -266,9 +275,12 @@ interface StoreValue {
   // zones
   saveZone: (z: DeliveryZone) => Promise<void>;
   deleteZone: (id: string) => Promise<void>;
-  // promotions
+  // promotions & challenges
   savePromotion: (p: Promotion) => Promise<void>;
   deletePromotion: (id: string) => Promise<void>;
+  saveChallenge: (c: SalesChallenge) => Promise<void>;
+  deleteChallenge: (id: string) => Promise<void>;
+  fulfillChallengePrize: (achievementId: string) => Promise<void>;
   // adjustments
   addAdjustment: (a: Omit<EarningsAdjustment, 'id' | 'status'>) => Promise<void>;
   setAdjustmentStatus: (id: string, status: EarningsAdjustment['status']) => Promise<void>;
@@ -366,6 +378,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [zones, setZones] = useState<DeliveryZone[]>([]);
   const [deliveryRecords, setDeliveryRecords] = useState<DeliveryRecord[]>([]);
   const [promotions, setPromotions] = useState<Promotion[]>([]);
+  const [promotionTargetingOptions, setPromotionTargetingOptions] = useState<PromotionTargetingOptions>({
+    categories: ['Watches', 'Perfumes', 'Glasses', 'Accessories', 'Other'],
+    brands: [],
+    tags: ['Turkey Perfumes', 'Arabic Perfumes', 'Original Perfumes', 'Ibraq Perfumes', 'Outsourced Watches'],
+  });
+  const [challenges, setChallenges] = useState<SalesChallenge[]>([]);
+  const [challengeAchievements, setChallengeAchievements] = useState<ChallengeAchievement[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -424,6 +443,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         rawWeeklyReports,
         rawDeliveryStatus,
         rawScheduledPosts,
+        rawPromoMeta,
+        rawChallenges,
+        rawChallengeAchievements,
       ] = await Promise.all([
         fetchAllPages('/products/?include_sold_out=true'),
         fetchAllPages('/branches/'),
@@ -449,6 +471,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           : Promise.resolve([]),
         apiRequest('/integrations/telegram/delivery-status/').catch(() => null),
         canViewInventoryOps ? fetchAllPages('/integrations/telegram/scheduled-posts/').catch(() => []) : Promise.resolve([]),
+        apiRequest('/promotions/targeting-options/').catch(() => null),
+        fetchAllPages('/challenges/').catch(() => []),
+        fetchAllPages('/challenge-achievements/').catch(() => []),
       ]);
 
       const adaptedBranches = rawBranches.map(adaptBranch);
@@ -464,6 +489,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setZones(rawZones.map(adaptZone));
       setDeliveryRecords(rawDeliveries.map(adaptDeliveryRecord));
       setPromotions(rawPromos.map(adaptPromotion));
+      if (rawPromoMeta) setPromotionTargetingOptions(adaptPromotionTargetingOptions(rawPromoMeta));
+      setChallenges(rawChallenges.map(adaptSalesChallenge));
+      setChallengeAchievements(rawChallengeAchievements.map(adaptChallengeAchievement));
       setPointsLedger(rawPoints.map(adaptPointEntry));
       setRewards(rawRewards.map(adaptReward));
       setRewardRedemptions(rawRedemptions.map(adaptRewardRedemption));
@@ -598,6 +626,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             name: p.name,
             description: p.description,
             category: p.category || '',
+            brand: p.brand || '',
+            tags: p.tags ?? [],
             buying_price: effBuying.toFixed(2),
             selling_price: effSelling.toFixed(2),
             wholesale_price: effSelling.toFixed(2),
@@ -669,6 +699,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             name: p.name,
             description: p.description,
             category: p.category || '',
+            brand: p.brand || '',
+            tags: p.tags ?? [],
             buying_price: effBuying.toFixed(2),
             selling_price: effSelling.toFixed(2),
             wholesale_price: effSelling.toFixed(2),
@@ -1382,7 +1414,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }, 'Delivery area removed.');
   }, [refreshData, runMutation]);
 
-  // ---- promotions ----
+  // ---- promotions & challenges ----
   const savePromotion = useCallback(async (p: Promotion) => {
     await runMutation(async () => {
       const isExisting = isUuid(p.id) && promotions.some((x) => x.id === p.id);
@@ -1391,18 +1423,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         description: p.description,
         start_date: p.startDate,
         end_date: p.endDate,
+        daily_start_time: p.dailyStartTime || null,
+        daily_end_time: p.dailyEndTime || null,
         scope: p.scope,
-        products: p.productIds,
-        categories: p.categories,
+        products: p.scope === 'custom-bundle' || p.scope === 'categories' ? [] : p.productIds,
+        categories: p.scope === 'categories' ? p.categories : [],
+        brands: p.scope === 'categories' ? (p.brands ?? []) : [],
+        tags: p.scope === 'categories' ? (p.tags ?? []) : [],
         min_quantity: p.minQuantity,
         per_item: p.perItem,
         audience: p.audience,
+        discount_type: p.discountType,
+        discount_value: (p.discountValue ?? 0).toFixed(2),
         active: p.active,
-        tiers: p.tiers.map((t) => ({
+        tiers: p.audience === 'customer-discount' ? [] : p.tiers.map((t) => ({
           min_qty: t.minQty,
           max_qty: t.maxQty,
           discount: t.discount.toFixed(2),
         })),
+        rules: p.scope === 'custom-bundle' ? p.rules.map((r, idx) => ({
+          target_type: r.targetType,
+          product: r.targetType === 'product' ? r.productId : null,
+          category: r.targetType === 'category' ? r.category : '',
+          brand: r.targetType === 'brand' ? r.brand : '',
+          source_tag: r.targetType === 'tag' ? r.sourceTag : '',
+          discount_type: r.discountType,
+          discount_value: (r.discountValue ?? 0).toFixed(2),
+          display_order: idx,
+        })) : [],
       };
       if (isExisting) {
         await apiRequest(`/promotions/${p.id}/`, { method: 'PATCH', body: JSON.stringify(payload) });
@@ -1418,6 +1466,53 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       await apiRequest(`/promotions/${id}/`, { method: 'DELETE' });
       await refreshData();
     }, 'Promotion deleted.');
+  }, [refreshData, runMutation]);
+
+  const saveChallenge = useCallback(async (c: SalesChallenge) => {
+    await runMutation(async () => {
+      const isExisting = isUuid(c.id) && challenges.some((x) => x.id === c.id);
+      const payload = {
+        name: c.name,
+        description: c.description,
+        timeframe: c.timeframe,
+        start_date: c.startDate,
+        end_date: c.endDate || null,
+        scope: c.scope,
+        products: c.scope === 'single-product' || c.scope === 'products' ? c.productIds : [],
+        categories: c.scope === 'categories' ? c.categories : [],
+        brands: c.scope === 'categories' ? (c.brands ?? []) : [],
+        tags: c.scope === 'categories' ? (c.tags ?? []) : [],
+        target_quantity: c.targetQuantity,
+        reward_type: c.rewardType,
+        bonus_points: c.bonusPoints,
+        points_multiplier: c.pointsMultiplier.toFixed(2),
+        prize_note: c.prizeNote,
+        active: c.active,
+      };
+      if (isExisting) {
+        await apiRequest(`/challenges/${c.id}/`, { method: 'PATCH', body: JSON.stringify(payload) });
+      } else {
+        await apiRequest('/challenges/', { method: 'POST', body: JSON.stringify(payload) });
+      }
+      await refreshData();
+    }, `Challenge "${c.name}" saved.`);
+  }, [challenges, refreshData, runMutation]);
+
+  const deleteChallenge = useCallback(async (id: string) => {
+    await runMutation(async () => {
+      await apiRequest(`/challenges/${id}/`, { method: 'DELETE' });
+      await refreshData();
+    }, 'Challenge removed.');
+  }, [refreshData, runMutation]);
+
+  const fulfillChallengePrize = useCallback(async (achievementId: string) => {
+    await runMutation(async () => {
+      await apiRequest(`/challenge-achievements/${achievementId}/fulfill/`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      await refreshData();
+    }, 'Challenge prize marked fulfilled.');
   }, [refreshData, runMutation]);
 
   // ---- adjustments ----
@@ -1723,6 +1818,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       zones,
       deliveryRecords,
       promotions,
+      promotionTargetingOptions,
+      challenges,
+      challengeAchievements,
       notifications,
       settings,
       branches,
@@ -1778,6 +1876,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       deleteZone,
       savePromotion,
       deletePromotion,
+      saveChallenge,
+      deleteChallenge,
+      fulfillChallengePrize,
       addAdjustment,
       setAdjustmentStatus,
       approveSettlement,
@@ -1804,7 +1905,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [
       currentUser, authChecked, signedOut, login, logout, hydrateFromUser, refreshData,
       products, resellers, reservations, orders, sales, adjustments, pointsLedger, rewards, rewardRedemptions, settlements, zones,
-      deliveryRecords, promotions, notifications, settings, branches, movements, transfers,
+      deliveryRecords, promotions, promotionTargetingOptions, challenges, challengeAchievements, notifications, settings, branches, movements, transfers,
       productOptionGroups, weeklyReports, telegramDeliveryStatus, scheduledTelegramPosts, initialLoading,
       role, currentResellerId, currentBranchId, setRole,
       toasts, pushToast, dismissToast, saveProduct, deleteProduct, loadProductHistory,
@@ -1817,7 +1918,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       generateCommissionReport, submitCommissionReport, reviseCommissionReport, reconcileCommissionReport,
       saveBankDetails, verifyOwnerTelegramGroup, verifyTelegramPostingChannel, verifyOwnerPrivateTelegram,
       addReseller, saveReseller,
-      setResellerStatus, saveZone, deleteZone, savePromotion, deletePromotion, addAdjustment, setAdjustmentStatus,
+      setResellerStatus, saveZone, deleteZone, savePromotion, deletePromotion, saveChallenge, deleteChallenge, fulfillChallengePrize, addAdjustment, setAdjustmentStatus,
       approveSettlement, recordPayment, createSettlement, markNotificationRead, markAllNotificationsRead,
       updateSettings, saveReward, deleteReward, redeemReward, transitionRedemption, adjustPoints,
       toggleTelegramNotifications, unlinkTelegram,

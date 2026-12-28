@@ -4,6 +4,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from apps.promotions.matching import normalize_str_list
 from apps.accounts.models import User
 from apps.audit.services import log_audit
 from apps.branches.models import Branch
@@ -84,6 +85,7 @@ def create_product(
     selling_price: Decimal | None = None,
     buying_price: Decimal = Decimal('0.00'),
     category: str = '',
+    tags=None,
     points: int = 0,
     brand: str = '',
     model: str = '',
@@ -121,6 +123,7 @@ def create_product(
         manufacturer_model_number=manufacturer_model_number,
         description=description,
         category=category,
+        tags=normalize_str_list(tags),
         buying_price=eff_buying,
         selling_price=eff_selling,
         wholesale_price=eff_wholesale,
