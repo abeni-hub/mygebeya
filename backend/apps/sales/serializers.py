@@ -24,6 +24,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'order',
             'order_code',
             'product',
+            'is_manual',
             'product_name_snapshot',
             'product_code_snapshot',
             'product_image_url',
@@ -236,3 +237,40 @@ class SaleReturnInputSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(min_value=1)
     reason = serializers.CharField(required=False, allow_blank=True, default='')
     physical_returned = serializers.BooleanField(default=False)
+
+
+class ManualSaleEntryInputSerializer(serializers.Serializer):
+    reseller = serializers.UUIDField()
+    branch = serializers.UUIDField(required=False, allow_null=True)
+    product_name = serializers.CharField(max_length=255)
+    product_code = serializers.CharField(max_length=40, required=False, allow_blank=True, default='')
+    quantity = serializers.IntegerField(min_value=1, default=1)
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.01'))
+    wholesale_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, allow_null=True)
+    buying_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
+    points_per_unit = serializers.IntegerField(min_value=0, required=False, default=0)
+    customer_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
+    customer_phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
+    customer_address = serializers.CharField(required=False, allow_blank=True, default='')
+    customer_reference = serializers.CharField(required=False, allow_blank=True, default='')
+    delivery_method = serializers.ChoiceField(choices=['pickup', 'delivery'], default='pickup')
+    delivery_fee_method = serializers.ChoiceField(choices=['included', 'separate', 'custom'], default='separate')
+    delivery_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
+    delivery_fee_payer = serializers.ChoiceField(choices=['customer', 'reseller', 'owner'], required=False, default=None, allow_null=True)
+    delivery_zone = serializers.UUIDField(required=False, allow_null=True)
+    additional_expense = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
+    expense_note = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+    packaging_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00'))
+    packaging_notes = serializers.CharField(required=False, allow_blank=True, default='')
+    complete_immediately = serializers.BooleanField(required=False, default=True)
+    sale_date = serializers.DateField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        if attrs.get('delivery_method') == 'delivery':
+            if not (attrs.get('customer_name') or '').strip():
+                raise serializers.ValidationError({'customer_name': 'Customer name is required for delivery.'})
+            if not (attrs.get('customer_phone') or '').strip():
+                raise serializers.ValidationError({'customer_phone': 'Customer phone number is required for delivery.'})
+        if not attrs.get('delivery_fee_payer'):
+            attrs['delivery_fee_payer'] = 'reseller' if attrs.get('delivery_fee_method') == 'included' else 'customer'
+        return attrs

@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Download, MapPin, Package, Pencil, Phone, Send, Truck } from 'lucide-react';
+import { Download, MapPin, Package, Pencil, Phone, Plus, Send, Truck } from 'lucide-react';
 import { useStore, resellerEarningsOf, ownerDueOf, ownerProfitOf, saleTotalOf } from '@/lib/store';
 import { PageHeader, SearchInput, Select, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge, DeliveryStatusBadge } from '@/components/Badges';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
+import { ManualSaleDialog } from '@/components/ManualSaleDialog';
 import { PackagingOptionsList } from '@/components/PackagingOptionsPicker';
 import { SendPhotoDialog, type SendPhotoTarget } from '@/components/SendPhotoDialog';
 import { CopyOrderCaptionButton } from '@/components/StandardOrderCard';
@@ -25,6 +26,7 @@ export default function SalesPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [resellerFilter, setResellerFilter] = useState('all');
   const [detail, setDetail] = useState<Sale | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
   const [photoTarget, setPhotoTarget] = useState<SendPhotoTarget | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [attrTarget, setAttrTarget] = useState<Sale | null>(null);
@@ -134,9 +136,16 @@ export default function SalesPage() {
         title="Sales"
         description="Every sale recorded by your resellers, including delivery progress."
         actions={
-          <button className="btn-secondary" onClick={exportCsv}>
-            <Download size={16} /> Export CSV
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {(role === 'owner' || role === 'stock-operator' || role === 'branch-staff') && (
+              <button type="button" className="btn-primary" onClick={() => setManualOpen(true)}>
+                <Plus size={16} /> Manual sale entry
+              </button>
+            )}
+            <button type="button" className="btn-secondary" onClick={exportCsv}>
+              <Download size={16} /> Export CSV
+            </button>
+          </div>
         }
       />
 
@@ -214,6 +223,7 @@ export default function SalesPage() {
                           <MapPin size={11} className="text-accent shrink-0 mt-0.5" /> <span>{addrDisplay}</span>
                         </p>
                         <div className="flex flex-wrap gap-1 mt-1">
+                          {s.isManual && <Badge tone="violet">Manual / Unposted</Badge>}
                           {s.salesChannel && s.salesChannel !== 'reseller-direct' && (
                             <Badge tone={s.salesChannel === 'in-shop-assisted' ? 'blue' : 'gray'}>
                               {CHANNEL_LABEL[s.salesChannel]}
@@ -312,7 +322,10 @@ export default function SalesPage() {
                             )}
                             <div>
                               <p>{product?.name ?? s.productName ?? '—'}</p>
-                              <p className="text-xs text-ink-muted">×{s.quantity}</p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-xs text-ink-muted">×{s.quantity}</p>
+                                {s.isManual && <Badge tone="violet">Unposted</Badge>}
+                              </div>
                               <PackagingOptionsList options={s.selectedOptions} notes={s.packagingNotes} packagingFee={s.packagingFee} />
                             </div>
                           </div>
@@ -496,6 +509,11 @@ export default function SalesPage() {
         open={!!photoTarget}
         target={photoTarget}
         onClose={() => setPhotoTarget(null)}
+      />
+
+      <ManualSaleDialog
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
       />
 
       <Dialog

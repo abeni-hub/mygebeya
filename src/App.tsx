@@ -23,6 +23,7 @@ import QuickRegisterPage from '@/pages/owner/QuickRegisterPage';
 import InShopSalePage from '@/pages/owner/InShopSalePage';
 import BranchesPage from '@/pages/owner/BranchesPage';
 import NotificationsPage from '@/pages/shared/NotificationsPage';
+import LeaderboardPage from '@/pages/shared/LeaderboardPage';
 import FindProductsPage from '@/pages/reseller/FindProductsPage';
 import { RecordSalePage } from '@/pages/reseller/RecordSale';
 import ResellerHomePage from '@/pages/reseller/ResellerHomePage';
@@ -32,10 +33,10 @@ import ResellerPointsPage from '@/pages/reseller/ResellerPointsPage';
 import WeeklyReportsPage from '@/pages/reseller/WeeklyReportsPage';
 import ProfilePage from '@/pages/reseller/ProfilePage';
 
-const OWNER_PAGES = ['overview', 'in-shop-sale', 'quick-register', 'products', 'inventory', 'branches', 'orders', 'sales', 'resellers', 'delivery', 'promotions', 'points', 'settlements', 'notifications', 'settings'];
-const OPERATOR_PAGES = ['in-shop-sale', 'quick-register', 'products', 'inventory', 'branches', 'orders', 'notifications', 'settings'];
+const OWNER_PAGES = ['overview', 'in-shop-sale', 'quick-register', 'products', 'inventory', 'branches', 'orders', 'sales', 'resellers', 'leaderboard', 'delivery', 'promotions', 'points', 'settlements', 'notifications', 'settings'];
+const OPERATOR_PAGES = ['in-shop-sale', 'quick-register', 'products', 'inventory', 'branches', 'orders', 'leaderboard', 'notifications', 'settings'];
 const STAFF_PAGES = ['in-shop-sale', 'quick-register', 'inventory', 'branches', 'notifications'];
-const RESELLER_PAGES = ['home', 'find-products', 'record-sale', 'activities', 'earnings', 'points', 'weekly-reports', 'notifications', 'profile'];
+const RESELLER_PAGES = ['home', 'find-products', 'record-sale', 'activities', 'earnings', 'points', 'leaderboard', 'weekly-reports', 'notifications', 'profile'];
 
 const HOME_FOR: Record<string, string> = {
   owner: 'overview',
@@ -111,7 +112,8 @@ function Router() {
       case 'inventory': content = <InventoryPage />; break;
       case 'orders': content = <OrdersPage />; break;
       case 'sales': content = <SalesPage />; break;
-      case 'resellers': content = <ResellersPage />; break;
+      case 'resellers': content = <ResellersPage setPage={setPageSafe} />; break;
+      case 'leaderboard': content = <LeaderboardPage />; break;
       case 'delivery': content = <DeliveryPage />; break;
       case 'promotions': content = <PromotionsPage />; break;
       case 'points': content = <PointsPage />; break;
@@ -127,6 +129,7 @@ function Router() {
       case 'activities': content = <ActivitiesPage />; break;
       case 'earnings': content = <EarningsPage />; break;
       case 'points': content = <ResellerPointsPage />; break;
+      case 'leaderboard': content = <LeaderboardPage />; break;
       case 'weekly-reports': content = <WeeklyReportsPage />; break;
       case 'notifications': content = <NotificationsPage audience="reseller" />; break;
       case 'profile': content = <ProfilePage />; break;

@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, Phone, UserPlus, Users, View } from 'lucide-react';
+import { Pencil, Phone, Plus, Trophy, UserPlus, Users, View } from 'lucide-react';
 import { useStore, saleTotalOf } from '@/lib/store';
 import { PageHeader, SearchInput, EmptyState, StatCard, StatGrid, SectionCard, ResponsiveTable, ResponsiveDataCard } from '@/components/ui';
 import { Badge } from '@/components/Badges';
 import { ConfirmDeleteDialog, Dialog, Field, FormActions } from '@/components/Dialog';
+import { ManualSaleDialog } from '@/components/ManualSaleDialog';
 import { formatETB, formatDate, initials, weekKeyOf } from '@/lib/format';
 import { formatTelegramHandle } from '@/lib/api';
 import { PasswordInput } from '@/components/PasswordInput';
@@ -181,10 +182,11 @@ function ResellerDetailDialog({
   );
 }
 
-export default function ResellersPage() {
+export default function ResellersPage({ setPage }: { setPage?: (p: string) => void }) {
   const { resellers, sales, pointsLedger, addReseller, saveReseller, setResellerStatus } = useStore();
   const [query, setQuery] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const [editing, setEditing] = useState<Reseller | null>(null);
   const [detail, setDetail] = useState<Reseller | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<Reseller | null>(null);
@@ -233,9 +235,19 @@ export default function ResellersPage() {
         title="Resellers"
         description="People who sell your products and earn margin plus reward points."
         actions={
-          <button className="btn-primary" onClick={() => { setEditing(null); setDialogOpen(true); }}>
-            <UserPlus size={16} /> Add reseller
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {setPage && (
+              <button type="button" className="btn-secondary" onClick={() => setPage('leaderboard')}>
+                <Trophy size={16} /> Leaderboard
+              </button>
+            )}
+            <button type="button" className="btn-secondary" onClick={() => setManualOpen(true)}>
+              <Plus size={16} /> Manual sale
+            </button>
+            <button type="button" className="btn-primary" onClick={() => { setEditing(null); setDialogOpen(true); }}>
+              <UserPlus size={16} /> Add reseller
+            </button>
+          </div>
         }
       />
 
@@ -383,6 +395,7 @@ export default function ResellersPage() {
       {dialogOpen && (
         <ResellerDialog initial={editing} onClose={() => { setDialogOpen(false); setEditing(null); }} onSave={handleSave} />
       )}
+      <ManualSaleDialog open={manualOpen} onClose={() => setManualOpen(false)} />
       <ResellerDetailDialog
         reseller={detail}
         onClose={() => setDetail(null)}

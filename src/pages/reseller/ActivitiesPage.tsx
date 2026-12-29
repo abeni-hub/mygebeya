@@ -163,6 +163,8 @@ export default function ActivitiesPage() {
                   channelBadge={
                     s.salesChannel === 'in-shop-assisted' ? (
                       <Badge tone="blue">In-shop assisted sale</Badge>
+                    ) : s.isManual ? (
+                      <Badge tone="violet">Manual / Unposted</Badge>
                     ) : undefined
                   }
                   statusBadge={

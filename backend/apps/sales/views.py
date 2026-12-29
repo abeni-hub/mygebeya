@@ -11,9 +11,11 @@ from apps.delivery.models import DeliveryZone
 from apps.inventory.models import Product
 from apps.orders.models import Order
 from apps.orders.serializers import AttributionCorrectionSerializer, OrderSerializer
+from .leaderboard import build_reseller_leaderboard
 from .models import Sale
 from .serializers import (
     InShopCheckoutInputSerializer,
+    ManualSaleEntryInputSerializer,
     SaleCreateInputSerializer,
     SaleDeliveryStatusInputSerializer,
     SaleReturnInputSerializer,
@@ -24,6 +26,7 @@ from .services import (
     complete_sale,
     correct_sale_attribution,
     create_in_shop_checkout,
+    create_manual_sale,
     create_sale,
     mark_delivery_failed,
     record_product_return,
@@ -174,6 +177,77 @@ class SaleViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             },
             status=status.HTTP_201_CREATED,
         )
+
+    @action(detail=False, methods=['get'])
+    def leaderboard(self, request):
+        period = request.query_params.get('period', 'week')
+        sort_by = request.query_params.get('sort_by', 'revenue')
+        data = build_reseller_leaderboard(
+            organization=request.user.organization,
+            period=period,
+            sort_by=sort_by,
+            requesting_user=request.user,
+        )
+        return Response(data)
+
+    @action(detail=False, methods=['post'], url_path='manual-entry', permission_classes=[IsBranchStaffOrAbove])
+    def manual_entry(self, request):
+        serializer = ManualSaleEntryInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        reseller = get_object_or_404(
+            User,
+            id=data['reseller'],
+            organization=request.user.organization,
+            role=User.Role.RESELLER,
+        )
+        if data.get('branch'):
+            branch = get_object_or_404(Branch, id=data['branch'], organization=request.user.organization)
+        else:
+            branch = (
+                Branch.objects.filter(organization=request.user.organization, active=True)
+                .order_by('created_at')
+                .first()
+            )
+            if branch is None:
+                return Response({'detail': 'Create a branch first before logging sales.'}, status=status.HTTP_400_BAD_REQUEST)
+        zone = None
+        if data.get('delivery_zone'):
+            zone = get_object_or_404(DeliveryZone, id=data['delivery_zone'], organization=request.user.organization)
+
+        delivery_fee = data['delivery_fee']
+        if data['delivery_method'] == 'delivery' and zone is not None and 'delivery_fee' not in request.data:
+            delivery_fee = zone.estimated_fee
+
+        sale = create_manual_sale(
+            organization=request.user.organization,
+            recorded_by=request.user,
+            reseller=reseller,
+            branch=branch,
+            product_name=data['product_name'],
+            product_code=data.get('product_code', ''),
+            quantity=data['quantity'],
+            unit_price=data['unit_price'],
+            wholesale_price=data.get('wholesale_price'),
+            buying_price=data.get('buying_price', Decimal('0.00')),
+            points_per_unit=data.get('points_per_unit', 0),
+            customer_name=data.get('customer_name', ''),
+            customer_phone=data.get('customer_phone', ''),
+            customer_address=data.get('customer_address', ''),
+            customer_reference=data.get('customer_reference', ''),
+            delivery_method=data['delivery_method'],
+            delivery_fee_method=data['delivery_fee_method'],
+            delivery_fee=delivery_fee,
+            delivery_fee_payer=data['delivery_fee_payer'],
+            delivery_zone=zone,
+            additional_expense=data.get('additional_expense', Decimal('0.00')),
+            expense_note=data.get('expense_note', ''),
+            packaging_fee=data.get('packaging_fee', Decimal('0.00')),
+            packaging_notes=data.get('packaging_notes', ''),
+            complete_immediately=data.get('complete_immediately', True),
+            sale_date=data.get('sale_date'),
+        )
+        return Response(SaleSerializer(sale, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], url_path='correct-attribution', permission_classes=[IsOwner])
     def correct_attribution(self, request, pk=None):

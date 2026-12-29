@@ -85,7 +85,7 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
                   <li key={s.id} className="flex flex-wrap sm:flex-nowrap items-center gap-3 px-4 sm:px-5 py-3">
                     {thumbUrl && <img src={thumbUrl} alt={product?.name ?? ''} className="w-10 h-10 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />}
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-ink truncate">{product?.name ?? s.productId} ×{s.quantity}</p>
+                      <p className="text-sm font-medium text-ink truncate">{product?.name ?? s.productName ?? 'Manual sale'} ×{s.quantity}</p>
                       <p className="text-xs text-ink-muted">{s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)}</p>
                     </div>
                     <div className="text-right shrink-0 ml-auto">

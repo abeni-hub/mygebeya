@@ -1,3 +1,4 @@
+from datetime import datetime, time
 from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
@@ -6,7 +7,8 @@ from apps.accounts.models import User
 from apps.audit.services import log_audit
 from apps.branches.models import Branch
 from apps.common.exceptions import ConflictError, DomainError, InsufficientStockError
-from apps.common.utils import week_key_of
+from apps.common.utils import generate_code, week_key_of
+from apps.rewards.models import PointTransaction
 from apps.delivery.models import DeliveryRecord, DeliveryZone
 from apps.inventory.models import BranchStock, Product, StockMovement
 from apps.inventory.services import sync_product_status, validate_and_snapshot_options
@@ -213,7 +215,7 @@ def _lock_and_commit_branch_stock(
 
 def _deduct_stock_for_completed_sale(*, sale: Sale, user) -> None:
     requirements: dict[str, tuple[Product, int, str]] = {}
-    if sale.product.stock_mode == Product.StockMode.EXACT:
+    if sale.product_id and sale.product.stock_mode == Product.StockMode.EXACT:
         requirements[str(sale.product_id)] = (sale.product, sale.quantity, f'Sale {sale.code} completed')
 
     pkg_reqs = _tracked_packaging_requirements(sale.selected_options, sale.quantity)
@@ -457,7 +459,7 @@ def create_sale(
     return sale
 
 
-def _complete_sale_locked(*, sale: Sale, user, emit_alerts: bool = True) -> Sale:
+def _complete_sale_locked(*, sale: Sale, user, emit_alerts: bool = True, completed_at_override=None) -> Sale:
     sale = Sale.objects.select_for_update().get(id=sale.id)
     if sale.status == Sale.Status.COMPLETED:
         raise ConflictError('Sale has already been completed.')
@@ -470,11 +472,14 @@ def _complete_sale_locked(*, sale: Sale, user, emit_alerts: bool = True) -> Sale
         sale.delivery_record.status = DeliveryRecord.Status.DELIVERED
         sale.delivery_record.save(update_fields=['status', 'updated_at'])
 
+    eff_completed = completed_at_override or timezone.now()
+    eff_week_key = week_key_of(timezone.localtime(eff_completed).date())
     sale.status = Sale.Status.COMPLETED
     sale.delivery_status = DeliveryRecord.Status.DELIVERED
     sale.points_earned = (sale.points_per_unit * sale.quantity) if sale.reseller_id else 0
-    sale.completed_at = timezone.now()
-    sale.save(update_fields=['status', 'delivery_status', 'points_earned', 'completed_at', 'updated_at'])
+    sale.completed_at = eff_completed
+    sale.week_key = eff_week_key
+    sale.save(update_fields=['status', 'delivery_status', 'points_earned', 'completed_at', 'week_key', 'updated_at'])
     if sale.order_id:
         sibling_incomplete = Sale.objects.filter(order_id=sale.order_id).exclude(status=Sale.Status.COMPLETED).exists()
         order_fields: dict = {'delivery_status': DeliveryRecord.Status.DELIVERED}
@@ -489,9 +494,12 @@ def _complete_sale_locked(*, sale: Sale, user, emit_alerts: bool = True) -> Sale
 
     if sale.promotion_snapshot:
         record_promotion_applications(sale=sale, snapshots=sale.promotion_snapshot)
-    award_points_for_sale(sale=sale, user=user)
+    pt_tx = award_points_for_sale(sale=sale, user=user)
+    if pt_tx is not None and completed_at_override is not None:
+        PointTransaction.objects.filter(id=pt_tx.id).update(created_at=completed_at_override)
     evaluate_challenges_for_completed_sale(sale=sale, user=user)
-    sync_product_status(sale.product)
+    if sale.product_id:
+        sync_product_status(sale.product)
     log_audit(
         organization=sale.organization,
         user=user,
@@ -793,13 +801,18 @@ def _apply_attribution_to_locked_sale(
     if new_reseller is not None:
         if new_reseller.organization_id != sale.organization_id or new_reseller.role != User.Role.RESELLER:
             raise DomainError('Selected reseller must belong to this organization.')
-        reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
-            organization=sale.organization,
-            product=sale.product,
-            quantity=sale.quantity,
-            sale_date=sale.created_at.date(),
-            reseller=new_reseller,
-        )
+        if sale.product_id:
+            reseller_bonus, owner_reduction, promo_snaps = evaluate_promotions_for_sale(
+                organization=sale.organization,
+                product=sale.product,
+                quantity=sale.quantity,
+                sale_date=sale.created_at.date(),
+                reseller=new_reseller,
+            )
+            new_points_per_unit = sale.product.points
+        else:
+            reseller_bonus, owner_reduction, promo_snaps = Decimal('0.00'), Decimal('0.00'), []
+            new_points_per_unit = sale.points_per_unit
         new_earning = calculate_reseller_earning(
             wholesale_price=sale.wholesale_price,
             unit_price=sale.unit_price,
@@ -811,7 +824,6 @@ def _apply_attribution_to_locked_sale(
             packaging_fee=sale.packaging_fee,
         )
         new_owner_due = max(Decimal('0.00'), (sale.wholesale_price * sale.quantity) + sale.packaging_fee - owner_reduction)
-        new_points_per_unit = sale.product.points
         new_points_earned = new_points_per_unit * sale.quantity if sale.status == Sale.Status.COMPLETED else 0
         promo_discount = reseller_bonus + owner_reduction
     else:
@@ -1028,7 +1040,7 @@ def record_product_return(
     earnings_reversed = Decimal('0.00')
 
     if physical_returned:
-        if sale.product.stock_mode == Product.StockMode.EXACT:
+        if sale.product_id and sale.product.stock_mode == Product.StockMode.EXACT:
             bs = BranchStock.objects.select_for_update().get(product=sale.product, branch=sale.branch)
             prev = bs.physical_quantity
             if was_completed:
@@ -1082,7 +1094,8 @@ def record_product_return(
         )
         if returned_unit_ids:
             SaleUnit.objects.filter(id__in=returned_unit_ids).update(status=SaleUnit.Status.RETURNED)
-        sync_product_status(sale.product)
+        if sale.product_id:
+            sync_product_status(sale.product)
 
         if was_completed:
             rev_tx = reverse_points_for_sale(sale=sale, quantity_returned=quantity, user=user)
@@ -1112,3 +1125,203 @@ def record_product_return(
         reason=reason,
     )
     return sale_return
+
+
+@transaction.atomic
+def create_manual_sale(
+    *,
+    organization,
+    recorded_by,
+    reseller: User,
+    branch: Branch,
+    product_name: str,
+    product_code: str = '',
+    quantity: int = 1,
+    unit_price: Decimal,
+    wholesale_price: Decimal | None = None,
+    buying_price: Decimal = Decimal('0.00'),
+    points_per_unit: int = 0,
+    customer_name: str = '',
+    customer_phone: str = '',
+    customer_address: str = '',
+    customer_reference: str = '',
+    delivery_method: str = 'pickup',
+    delivery_fee_method: str = 'separate',
+    delivery_fee: Decimal = Decimal('0.00'),
+    delivery_fee_payer: str = 'customer',
+    delivery_zone: DeliveryZone | None = None,
+    additional_expense: Decimal = Decimal('0.00'),
+    expense_note: str = '',
+    packaging_fee: Decimal = Decimal('0.00'),
+    packaging_notes: str = '',
+    complete_immediately: bool = True,
+    sale_date=None,
+) -> Sale:
+    """Log an unposted product sale directly to a reseller without requiring a prior inventory product."""
+    if branch.organization_id != organization.id:
+        raise DomainError('Selected branch must belong to your organization.')
+    if reseller.organization_id != organization.id or reseller.role != User.Role.RESELLER:
+        raise DomainError('Selected reseller must belong to your organization.')
+    clean_name = (product_name or '').strip()
+    if not clean_name:
+        raise DomainError('Product name is required for a manual sale entry.')
+    if quantity <= 0:
+        raise DomainError('Quantity must be positive.')
+
+    eff_unit = Decimal(str(unit_price)).quantize(Decimal('0.01'))
+    eff_selling = Decimal(str(wholesale_price if wholesale_price is not None else eff_unit)).quantize(Decimal('0.01'))
+    eff_buying = Decimal(str(buying_price or 0)).quantize(Decimal('0.01'))
+    eff_pkg = max(Decimal('0.00'), Decimal(str(packaging_fee or 0))).quantize(Decimal('0.01'))
+    eff_extra = max(Decimal('0.00'), Decimal(str(additional_expense or 0))).quantize(Decimal('0.01'))
+    eff_del_fee = max(Decimal('0.00'), Decimal(str(delivery_fee or 0))).quantize(Decimal('0.01'))
+    eff_points = max(0, int(points_per_unit or 0))
+    eff_code = (product_code or '').strip() or generate_code('MAN', clean_name)
+
+    earning = calculate_reseller_earning(
+        wholesale_price=eff_selling,
+        unit_price=eff_unit,
+        quantity=quantity,
+        delivery_fee=eff_del_fee,
+        delivery_fee_payer=delivery_fee_payer,
+        reseller_bonus=Decimal('0.00'),
+        additional_expense=eff_extra,
+        packaging_fee=eff_pkg,
+    )
+    owner_due = max(Decimal('0.00'), (eff_selling * quantity) + eff_pkg)
+    owner_profit = calculate_owner_profit(buying_price=eff_buying, selling_price=eff_selling, quantity=quantity)
+
+    completed_dt = None
+    target_week_key = week_key_of()
+    if sale_date is not None:
+        tz = timezone.get_current_timezone()
+        completed_dt = timezone.make_aware(datetime.combine(sale_date, time(12, 0)), tz)
+        target_week_key = week_key_of(sale_date)
+
+    eff_cust_name = (customer_name or '').strip() or 'Walk-in customer'
+    initial_del_status = DeliveryRecord.Status.DELIVERED if complete_immediately else DeliveryRecord.Status.PENDING
+
+    order = Order.objects.create(
+        organization=organization,
+        reseller=reseller,
+        assisted_by=recorded_by,
+        sales_channel=Order.SalesChannel.RESELLER_DIRECT,
+        branch=branch,
+        customer_name=eff_cust_name,
+        customer_phone=(customer_phone or '').strip(),
+        customer_address=(customer_address or '').strip(),
+        customer_reference=(customer_reference or '').strip(),
+        order_status=Order.OrderStatus.COMPLETED if complete_immediately else Order.OrderStatus.CONFIRMED,
+        delivery_status=initial_del_status,
+        payment_status=Order.PaymentStatus.PAID if complete_immediately else Order.PaymentStatus.UNPAID,
+    )
+    OrderItem.objects.create(
+        order=order,
+        product=None,
+        product_name_snapshot=clean_name,
+        product_code_snapshot=eff_code,
+        wholesale_price_snapshot=eff_selling,
+        unit_price=eff_unit,
+        points_per_unit_snapshot=eff_points,
+        quantity=quantity,
+        selected_options=[],
+        packaging_notes=(packaging_notes or '').strip(),
+        packaging_fee=eff_pkg,
+    )
+    delivery_rec = DeliveryRecord.objects.create(
+        organization=organization,
+        order=order,
+        method=delivery_method,
+        fee_method=delivery_fee_method,
+        estimated_fee=eff_del_fee,
+        fee_payer=delivery_fee_payer,
+        expense_bearer=delivery_fee_payer,
+        zone=delivery_zone,
+        customer_phone=(customer_phone or '').strip(),
+        customer_address=(customer_address or '').strip(),
+        status=initial_del_status,
+    )
+
+    sale = Sale.objects.create(
+        organization=organization,
+        order=order,
+        product=None,
+        is_manual=True,
+        branch=branch,
+        reseller=reseller,
+        assisted_by=recorded_by,
+        sales_channel=Sale.SalesChannel.RESELLER_DIRECT,
+        delivery_record=delivery_rec,
+        customer_name=eff_cust_name,
+        customer_phone=(customer_phone or '').strip(),
+        customer_reference=(customer_reference or '').strip(),
+        quantity=quantity,
+        product_name_snapshot=clean_name,
+        product_code_snapshot=eff_code,
+        buying_price=eff_buying,
+        selling_price=eff_selling,
+        wholesale_price=eff_selling,
+        unit_price=eff_unit,
+        points_per_unit=eff_points,
+        selected_options=[],
+        packaging_notes=(packaging_notes or '').strip(),
+        packaging_fee=eff_pkg,
+        delivery_method=delivery_method,
+        delivery_fee_method=delivery_fee_method,
+        delivery_fee=eff_del_fee,
+        delivery_fee_payer=delivery_fee_payer,
+        delivery_zone=delivery_zone,
+        delivery_status=delivery_rec.status,
+        additional_expense=eff_extra,
+        expense_note=(expense_note or '').strip(),
+        reseller_earning=earning,
+        owner_due=owner_due,
+        owner_profit=owner_profit,
+        promotion_discount=Decimal('0.00'),
+        promotion_snapshot=[],
+        status=Sale.Status.PENDING_APPROVAL,
+        week_key=target_week_key,
+    )
+    _create_sale_units(sale)
+
+    if completed_dt is not None:
+        Sale.objects.filter(id=sale.id).update(created_at=completed_dt)
+        Order.objects.filter(id=order.id).update(created_at=completed_dt)
+        sale.refresh_from_db()
+
+    if complete_immediately:
+        sale = _complete_sale_locked(
+            sale=sale,
+            user=recorded_by,
+            emit_alerts=False,
+            completed_at_override=completed_dt,
+        )
+
+    log_audit(
+        organization=organization,
+        user=recorded_by,
+        branch=branch,
+        action='sale.manual_entry',
+        entity_type='Sale',
+        entity_id=str(sale.id),
+        after_data={
+            'sale_code': sale.code,
+            'product_name': clean_name,
+            'reseller_id': str(reseller.id),
+            'quantity': quantity,
+            'unit_price': str(eff_unit),
+            'points_earned': sale.points_earned,
+        },
+    )
+    emit_notification(
+        organization=organization,
+        audience=Notification.Audience.RESELLER,
+        reseller=reseller,
+        title='Manual sale logged to your account',
+        body=(
+            f'{recorded_by.full_name} logged {quantity}x {clean_name} ({eff_unit:.0f} ETB each). '
+            + (f'Completed with +{sale.points_earned} pts.' if complete_immediately else 'Recorded as pending delivery.')
+        ),
+        kind=Notification.Kind.SUCCESS,
+    )
+    return sale
+

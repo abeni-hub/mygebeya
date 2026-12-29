@@ -16,6 +16,9 @@ import type {
   DeliveryZone,
   EarningsAdjustment,
   InShopCheckoutInput,
+  LeaderboardPeriod,
+  LeaderboardSortBy,
+  ManualSaleEntryInput,
   Order,
   PointsLedgerEntry,
   Product,
@@ -26,6 +29,7 @@ import type {
   PromotionTargetingOptions,
   Reservation,
   Reseller,
+  ResellerLeaderboardData,
   Reward,
   RewardRedemption,
   Role,
@@ -71,6 +75,8 @@ import {
   clearTokens,
   fetchAllPages,
   fetchProductHistory,
+  fetchResellerLeaderboard,
+  submitManualSaleEntry,
   getAccessToken,
   getRefreshToken,
   loginWithPassword,
@@ -164,6 +170,7 @@ interface StoreValue {
   promotionTargetingOptions: PromotionTargetingOptions;
   challenges: SalesChallenge[];
   challengeAchievements: ChallengeAchievement[];
+  leaderboard: ResellerLeaderboardData | null;
   notifications: AppNotification[];
   settings: AppSettings;
   branches: Branch[];
@@ -242,6 +249,8 @@ interface StoreValue {
   setReservationStatus: (id: string, status: Reservation['status']) => Promise<void>;
   // sale & in-shop actions
   recordSale: (input: NewSaleInput) => Promise<Sale>;
+  recordManualSale: (input: ManualSaleEntryInput) => Promise<Sale>;
+  loadLeaderboard: (period?: LeaderboardPeriod, sortBy?: LeaderboardSortBy) => Promise<ResellerLeaderboardData>;
   recordInShopCheckout: (input: InShopCheckoutInput) => Promise<{ order: Order; sales: Sale[] }>;
   correctSaleAttribution: (saleId: string, payload: { salesChannel: SalesChannel; resellerId: string | null; reason: string }) => Promise<Sale>;
   correctOrderAttribution: (orderId: string, payload: { salesChannel: SalesChannel; resellerId: string | null; reason: string }) => Promise<Order>;
@@ -385,6 +394,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   });
   const [challenges, setChallenges] = useState<SalesChallenge[]>([]);
   const [challengeAchievements, setChallengeAchievements] = useState<ChallengeAchievement[]>([]);
+  const [leaderboard, setLeaderboard] = useState<ResellerLeaderboardData | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -446,6 +456,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         rawPromoMeta,
         rawChallenges,
         rawChallengeAchievements,
+        rawLeaderboard,
       ] = await Promise.all([
         fetchAllPages('/products/?include_sold_out=true'),
         fetchAllPages('/branches/'),
@@ -474,6 +485,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         apiRequest('/promotions/targeting-options/').catch(() => null),
         fetchAllPages('/challenges/').catch(() => []),
         fetchAllPages('/challenge-achievements/').catch(() => []),
+        fetchResellerLeaderboard('week', 'revenue').catch(() => null),
       ]);
 
       const adaptedBranches = rawBranches.map(adaptBranch);
@@ -492,6 +504,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (rawPromoMeta) setPromotionTargetingOptions(adaptPromotionTargetingOptions(rawPromoMeta));
       setChallenges(rawChallenges.map(adaptSalesChallenge));
       setChallengeAchievements(rawChallengeAchievements.map(adaptChallengeAchievement));
+      if (rawLeaderboard) setLeaderboard(rawLeaderboard);
       setPointsLedger(rawPoints.map(adaptPointEntry));
       setRewards(rawRewards.map(adaptReward));
       setRewardRedemptions(rawRedemptions.map(adaptRewardRedemption));
@@ -1036,6 +1049,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return adaptSale(created);
     }, 'Sale recorded.');
   }, [branches, currentBranchId, products, refreshData, runMutation]);
+
+  const recordManualSale = useCallback(async (input: ManualSaleEntryInput): Promise<Sale> => {
+    return runMutation(async () => {
+      const created = await submitManualSaleEntry(input);
+      await refreshData();
+      return adaptSale(created);
+    }, `Manual sale for "${input.productName.trim()}" logged.`);
+  }, [refreshData, runMutation]);
+
+  const loadLeaderboard = useCallback(async (
+    period: LeaderboardPeriod = 'week',
+    sortBy: LeaderboardSortBy = 'revenue',
+  ): Promise<ResellerLeaderboardData> => {
+    const data = await fetchResellerLeaderboard(period, sortBy);
+    setLeaderboard(data);
+    return data;
+  }, []);
 
   const recordInShopCheckout = useCallback(async (input: InShopCheckoutInput): Promise<{ order: Order; sales: Sale[] }> => {
     return runMutation(async () => {
@@ -1821,6 +1851,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       promotionTargetingOptions,
       challenges,
       challengeAchievements,
+      leaderboard,
       notifications,
       settings,
       branches,
@@ -1856,6 +1887,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       requestReservation,
       setReservationStatus,
       recordSale,
+      recordManualSale,
+      loadLeaderboard,
       recordInShopCheckout,
       correctSaleAttribution,
       correctOrderAttribution,
@@ -1905,7 +1938,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [
       currentUser, authChecked, signedOut, login, logout, hydrateFromUser, refreshData,
       products, resellers, reservations, orders, sales, adjustments, pointsLedger, rewards, rewardRedemptions, settlements, zones,
-      deliveryRecords, promotions, promotionTargetingOptions, challenges, challengeAchievements, notifications, settings, branches, movements, transfers,
+      deliveryRecords, promotions, promotionTargetingOptions, challenges, challengeAchievements, leaderboard, notifications, settings, branches, movements, transfers,
       productOptionGroups, weeklyReports, telegramDeliveryStatus, scheduledTelegramPosts, initialLoading,
       role, currentResellerId, currentBranchId, setRole,
       toasts, pushToast, dismissToast, saveProduct, deleteProduct, loadProductHistory,
@@ -1913,7 +1946,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updateStock,
       saveOptionGroup, deleteOptionGroup, seedDefaultOptionGroups,
       requestReservation,
-      setReservationStatus, recordSale, recordInShopCheckout, correctSaleAttribution, correctOrderAttribution,
+      setReservationStatus, recordSale, recordManualSale, loadLeaderboard, recordInShopCheckout, correctSaleAttribution, correctOrderAttribution,
       updateSaleDelivery, setOrderStatus,
       generateCommissionReport, submitCommissionReport, reviseCommissionReport, reconcileCommissionReport,
       saveBankDetails, verifyOwnerTelegramGroup, verifyTelegramPostingChannel, verifyOwnerPrivateTelegram,

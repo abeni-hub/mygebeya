@@ -8,6 +8,9 @@ import type {
   DeliveryRecord,
   DeliveryZone,
   EarningsAdjustment,
+  LeaderboardPeriod,
+  LeaderboardSortBy,
+  ManualSaleEntryInput,
   Order,
   PointsLedgerEntry,
   Product,
@@ -21,6 +24,7 @@ import type {
   PromotionTargetingOptions,
   Reservation,
   Reseller,
+  ResellerLeaderboardData,
   Reward,
   RewardRedemption,
   Role,
@@ -666,7 +670,8 @@ export function adaptSale(s: any): Sale {
     code: s.code || undefined,
     orderId: s.order || null,
     orderCode: s.order_code || undefined,
-    productId: s.product,
+    productId: s.product ? String(s.product) : '',
+    isManual: Boolean(s.is_manual),
     productName: s.product_name_snapshot || undefined,
     productImageUrl: s.product_image_url || '',
     productThumbnailUrl: s.product_thumbnail_url || '',
@@ -1250,4 +1255,92 @@ export function adaptProductHistory(raw: any): ProductHistoryData {
 export async function fetchProductHistory(productId: string): Promise<ProductHistoryData> {
   const raw = await apiRequest(`/products/${productId}/history/`);
   return adaptProductHistory(raw);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function adaptLeaderboard(raw: any): ResellerLeaderboardData {
+  const s = raw?.summary ?? {};
+  const top = s?.top_performer;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const entries = Array.isArray(raw?.results) ? raw.results.map((r: any) => ({
+    rank: Number(r.rank ?? 0),
+    resellerId: String(r.reseller_id ?? ''),
+    resellerName: String(r.reseller_name ?? ''),
+    town: String(r.town ?? ''),
+    phone: String(r.phone ?? ''),
+    isActive: Boolean(r.is_active),
+    isMe: Boolean(r.is_me),
+    salesCount: Number(r.sales_count ?? 0),
+    itemsSold: Number(r.items_sold ?? 0),
+    totalRevenue: Number(r.total_revenue ?? 0),
+    totalCommission: r.total_commission !== null && r.total_commission !== undefined ? Number(r.total_commission) : null,
+    pointsEarned: Number(r.points_earned ?? 0),
+    currentBalance: Number(r.current_balance ?? 0),
+    manualSalesCount: Number(r.manual_sales_count ?? 0),
+  })) : [];
+
+  return {
+    period: (raw?.period || 'week') as LeaderboardPeriod,
+    periodLabel: String(raw?.period_label ?? 'This week'),
+    sortBy: (raw?.sort_by || 'revenue') as LeaderboardSortBy,
+    summary: {
+      activeResellers: Number(s.active_resellers ?? 0),
+      rankedResellers: Number(s.ranked_resellers ?? entries.length),
+      totalSalesCount: Number(s.total_sales_count ?? 0),
+      totalItemsSold: Number(s.total_items_sold ?? 0),
+      totalRevenue: Number(s.total_revenue ?? 0),
+      totalPointsEarned: Number(s.total_points_earned ?? 0),
+      topPerformer: top
+        ? {
+            resellerId: String(top.reseller_id ?? ''),
+            resellerName: String(top.reseller_name ?? ''),
+            totalRevenue: Number(top.total_revenue ?? 0),
+            salesCount: Number(top.sales_count ?? 0),
+            itemsSold: Number(top.items_sold ?? 0),
+            pointsEarned: Number(top.points_earned ?? 0),
+          }
+        : null,
+    },
+    results: entries,
+  };
+}
+
+export async function fetchResellerLeaderboard(
+  period: LeaderboardPeriod = 'week',
+  sortBy: LeaderboardSortBy = 'revenue',
+): Promise<ResellerLeaderboardData> {
+  const raw = await apiRequest(`/sales/leaderboard/?period=${encodeURIComponent(period)}&sort_by=${encodeURIComponent(sortBy)}`);
+  return adaptLeaderboard(raw);
+}
+
+export async function submitManualSaleEntry(input: ManualSaleEntryInput) {
+  return apiRequest('/sales/manual-entry/', {
+    method: 'POST',
+    body: JSON.stringify({
+      reseller: input.resellerId,
+      ...(input.branchId ? { branch: input.branchId } : {}),
+      product_name: input.productName.trim(),
+      product_code: input.productCode?.trim() || '',
+      quantity: input.quantity,
+      unit_price: input.unitPrice.toFixed(2),
+      ...(input.wholesalePrice !== undefined ? { wholesale_price: input.wholesalePrice.toFixed(2) } : {}),
+      buying_price: (input.buyingPrice ?? 0).toFixed(2),
+      points_per_unit: Math.max(0, Math.round(input.pointsPerUnit)),
+      customer_name: input.customerName?.trim() || '',
+      customer_phone: input.customerPhone?.trim() || '',
+      customer_address: input.customerAddress?.trim() || '',
+      customer_reference: input.customerReference?.trim() || '',
+      delivery_method: input.deliveryMethod,
+      delivery_fee_method: input.deliveryFeeMethod,
+      delivery_fee: input.deliveryFee.toFixed(2),
+      delivery_fee_payer: input.deliveryFeePayer,
+      ...(input.zoneId ? { delivery_zone: input.zoneId } : {}),
+      additional_expense: (input.additionalExpense ?? 0).toFixed(2),
+      expense_note: input.expenseNote?.trim() || '',
+      packaging_fee: (input.packagingFee ?? 0).toFixed(2),
+      packaging_notes: input.packagingNotes?.trim() || '',
+      complete_immediately: input.completeImmediately,
+      ...(input.saleDate ? { sale_date: input.saleDate } : {}),
+    }),
+  });
 }

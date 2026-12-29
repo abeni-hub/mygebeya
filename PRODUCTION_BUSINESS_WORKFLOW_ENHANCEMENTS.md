@@ -125,6 +125,17 @@ Before implementing changes, the existing backend apps and frontend workspace we
    - [challenges.py](backend/apps/rewards/challenges.py) automatically updates progress and awards incremental points on completed sales (`evaluate_challenges_for_completed_sale`), reconciles bonuses safely on returns (`reverse_challenges_for_sale`), and emits pending prize alerts / fulfillment actions (`fulfill_challenge_prize`).
    - Owners manage promotions and challenges under [PromotionsPage.tsx](src/pages/owner/PromotionsPage.tsx) + [ChallengesManager.tsx](src/components/ChallengesManager.tsx) and fulfill prizes in **Promotions** or [PointsPage.tsx](src/pages/owner/PointsPage.tsx); resellers view live progress bars via [ChallengeProgressCard.tsx](src/components/ChallengeProgressCard.tsx) in [ResellerHomePage.tsx](src/pages/reseller/ResellerHomePage.tsx) and [ResellerPointsPage.tsx](src/pages/reseller/ResellerPointsPage.tsx).
 
+### H. Phase 5: Reseller Leaderboard & Manual Sales Entry
+
+1. **Reseller Leaderboard (`backend/apps/sales/leaderboard.py` & `src/pages/shared/LeaderboardPage.tsx`):**
+   - Added `build_reseller_leaderboard()` aggregating completed sales (`revenue`, `sales_count`, `items_sold`, `manual_sales_count`) and period-earned points (`PointTransaction` `earn`, `reversal`, `challenge`, `adjustment`) plus current total point balances across `This week`, `This month`, and `All time` windows using `Coalesce(completed_at, created_at)`.
+   - Supports ranking by `revenue`, `sales`, `items`, or `points` (`GET /api/v1/sales/leaderboard/?period=week|month|all&sort_by=revenue|sales|items|points`), and protects peer privacy by redacting other resellers' phone numbers and `total_commission` when viewed by a reseller while highlighting `(You)` via `is_me`.
+   - Built [LeaderboardPage.tsx](src/pages/shared/LeaderboardPage.tsx) with 4 summary `StatCard`s, period pills (`This week`, `This month`, `All time`), sort selector (`Rank resellers by`), search filter, top-3 podium highlight cards, mobile stacked `ResponsiveDataCard`s, desktop `ResponsiveTable`, and `Leaderboard` navigation entries in [AppShell.tsx](src/components/AppShell.tsx) and [App.tsx](src/App.tsx) across owner, operator/staff, and reseller workspaces.
+2. **Manual Sales Entry for Unposted Products (`backend/apps/sales/services.py` & `src/components/ManualSaleDialog.tsx`):**
+   - Made `OrderItem.product`, `Sale.product`, and `SaleUnit.product` nullable (`null=True, blank=True`), added `Sale.is_manual = BooleanField(default=False, db_index=True)`, and guarded `.product` access across stock deduction, completion, attribution correction, returns, and `all`-scope daily/weekly/single-order challenges (`backend/apps/rewards/challenges.py`).
+   - Added `create_manual_sale()` (`POST /api/v1/sales/manual-entry/`, `IsBranchStaffOrAbove`, blocking resellers with `403`) to log unposted product sales directly to a reseller (optionally backdated via `sale_date` and auto-coded `MAN-...`), creating synchronized `Order`, `OrderItem`, `DeliveryRecord`, `Sale`, `SaleUnit`, points ledger entries, `all`-scope challenge credits, `AuditLog(action='sale.manual_entry')`, and reseller notifications while bypassing inventory stock mutations.
+   - Because unposted manual sales persist `product_name_snapshot`, `product_code_snapshot`, `wholesale_price`, `buying_price`, `selling_price`, `reseller_earning`, and `points_earned` on `Sale`, they flow automatically into reseller **My Activities → Sales** ([ActivitiesPage.tsx](src/pages/reseller/ActivitiesPage.tsx)), **Overview** recent sales ([OverviewPage.tsx](src/pages/owner/OverviewPage.tsx)), **Sales** ([SalesPage.tsx](src/pages/owner/SalesPage.tsx)), **Weekly Commission Reports**, **Weekly Settlements**, and the **Reseller Leaderboard**, with **Manual sale entry** triggers added in [ManualSaleDialog.tsx](src/components/ManualSaleDialog.tsx), [SalesPage.tsx](src/pages/owner/SalesPage.tsx), [ResellersPage.tsx](src/pages/owner/ResellersPage.tsx), and [LeaderboardPage.tsx](src/pages/shared/LeaderboardPage.tsx).
+
 ---
 
 ## 3. Database & API Changes
@@ -147,9 +158,11 @@ Before implementing changes, the existing backend apps and frontend workspace we
 | `rewards` | `PointTransaction.Kind.CHALLENGE`, `SalesChallenge`, `ChallengeAchievement` | `backend/apps/rewards/migrations/0003_alter_pointtransaction_kind_saleschallenge_and_more.py` |
 | `orders` | `Order.sales_channel`, nullable `Order.reseller`, `Order.assisted_by`, `Order.customer_reference`, `OrderItem.selected_options`, `OrderItem.packaging_notes` | `backend/apps/orders/migrations/0002_order_assisted_by_order_customer_reference_and_more.py` |
 | `orders` | `OrderItem.packaging_fee` | `backend/apps/orders/migrations/0003_orderitem_packaging_fee.py` |
+| `orders` | Nullable `OrderItem.product` (`null=True, blank=True`) for unposted manual sales | `backend/apps/orders/migrations/0004_alter_orderitem_product.py` |
 | `sales` | `Sale.order` converted to `ForeignKey`, nullable `Sale.reseller`, `sales_channel`, `assisted_by`, `customer_reference`, `additional_expense`, `expense_note`, `selected_options`, `packaging_notes` | `backend/apps/sales/migrations/0002_sale_additional_expense_sale_assisted_by_and_more.py` |
 | `sales` | `Sale.packaging_fee` | `backend/apps/sales/migrations/0003_sale_packaging_fee.py` |
 | `sales` | `Sale.buying_price`, `selling_price`, `owner_profit` + `SaleUnit` model & backfill | `backend/apps/sales/migrations/0004_sale_buying_price_sale_owner_profit_and_more.py` |
+| `sales` | `Sale.is_manual`, nullable `Sale.product` and nullable `SaleUnit.product` for unposted manual sales | `backend/apps/sales/migrations/0005_sale_is_manual_alter_sale_product_and_more.py` |
 | `settlements` | `WeeklyCommissionReport`, `WeeklyCommissionReportItem` with `uniq_commission_report_revision` & `uniq_latest_commission_report` | `backend/apps/settlements/migrations/0002_weeklycommissionreport_weeklycommissionreportitem_and_more.py` |
 | `settlements` | `WeeklyCommissionReport.Destination.OWNER_USERNAME` (`'owner-username'`) | `backend/apps/settlements/migrations/0003_alter_weeklycommissionreport_submission_destination.py` |
 
@@ -160,8 +173,10 @@ Before implementing changes, the existing backend apps and frontend workspace we
 - **Packaging Options (`/api/v1/product-options/`):**
   - `GET / POST / PATCH / DELETE /api/v1/product-options/` (role-filtered: resellers read active groups cleanly; owners manage configuration).
   - `POST /api/v1/product-options/seed-defaults/` (`IsOwner`) — seeds standard Watch, Perfume, Glasses, and Gift Wrapping groups.
-- **In-Shop Checkout & Attribution Correction:**
+- **In-Shop Checkout, Manual Sales, Leaderboard & Attribution Correction:**
   - `POST /api/v1/sales/in-shop-checkout/` (`IsBranchStaffOrAbove`) — atomic single/multi-item order & sale creation.
+  - `POST /api/v1/sales/manual-entry/` (`IsBranchStaffOrAbove`, `403` for resellers) — logs an unposted product sale directly to a reseller (`product=None`, `is_manual=True`) without mutating stock, updating points, `all`-scope challenges, sales history, weekly commission reports, and leaderboard rankings.
+  - `GET /api/v1/sales/leaderboard/` (`HasOrganization`) — ranks organization resellers across `period=week|month|all` and `sort_by=revenue|sales|items|points` with summary counters and peer privacy redaction for reseller callers.
   - `POST /api/v1/sales/{id}/correct-attribution/` (`IsOwner`) — audited sale attribution update.
   - `POST /api/v1/orders/{id}/correct-attribution/` (`IsOwner`) — audited order + linked sales attribution update.
 - **Weekly Commission Reports (`/api/v1/weekly-commission-reports/`):**
@@ -219,19 +234,19 @@ Before implementing changes, the existing backend apps and frontend workspace we
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final backend edit:
   - `No changes detected` (0 pending model migrations).
-  - **`41 passed, 41 warnings in 42.61s`** (`0` failed, `0` skipped) across all 9 test modules (existing suites + `backend/tests/test_production_enhancements.py`), including `test_phase4_customer_promotions_happy_hour_and_custom_bundles` and `test_phase4_sales_challenges_weekly_daily_single_order_and_prizes` covering tag/brand/category discounts, Happy Hour time-window enforcement + Telegram caption rendering, direct/reseller checkout discounts, multi-rule custom bundles, weekly/daily/single-order targets, `2x` multiplier incremental accounting, prize fulfillment, and return point reconciliation.
+  - **`42 passed, 42 warnings in 44.28s`** (`0` failed, `0` skipped) across all 9 test modules (existing suites + `backend/tests/test_production_enhancements.py`), including `test_phase4_customer_promotions_happy_hour_and_custom_bundles`, `test_phase4_sales_challenges_weekly_daily_single_order_and_prizes`, and `test_phase5_manual_sale_entry_and_reseller_leaderboard` (verifying `403` reseller guard, unposted manual sales with `product=None`, points & `all`-scope challenge credits, weekly commission inclusion, timeframe `week`/`month`/`all` and `revenue`/`sales`/`items`/`points` leaderboard rankings, and reseller phone/commission privacy).
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final frontend edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0`.
   - `eslint .`: exited `0` (`0 errors, 11 warnings` — pre-existing `react-refresh/only-export-components` helper/hook warnings).
-  - `vite build`: built in `16.54s` (`dist/assets/index-DWcrQnUP.js 647.18 kB`, `dist/assets/index-CUWfsUcz.css 42.67 kB`).
+  - `vite build`: built in `22.05s` (`dist/assets/index-BBupqFuF.js 670.55 kB`, `dist/assets/index-8cL52-BG.css 42.82 kB`, `dist/index.html 2.14 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
 - Viewports & Modes Verified: Desktop (`1280x820`) and Telegram Mini App Mobile Dark Mode (`390x740` and `360x740`)
-- Observed Result (`status: "ALL_PASSED"` across all 24 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
+- Observed Result (`status: "ALL_PASSED"` across all 27 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
   - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays Small/Large Watch Box and Perfume/Glasses/Gift templates without horizontal overflow).
   - `productPricingAndResellerTag`: `PASSED` (editing **Fossil Grant Chronograph** displays live `Owner profit` `1,500 ETB` when setting `buying_price = 3,000 ETB` and tags `Primary: Selam Bekele`).
   - `productStockInHistory`: `PASSED` (opening `View & History`, logging `+2 pcs` stock-in increments total stock-in from `8 pcs` to `10 pcs` with zero overflow at `1280px`).
@@ -247,6 +262,8 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `ownerConfirmedOrdersStandardized`: `PASSED` (**Orders & Reservations → Confirmed orders** displays item photo, customer phone, pickup/delivery address, Copy, and Photo actions without overflow at `1280px` and `360px`).
   - `ownerInventoryProfitAndUnitHistory`: `PASSED` (**Inventory** shows `OWNER PROFIT` & `1,500 ETB`, and clicking `History` opens **Unit Sales History (1 piece)** with `Walkin Test Customer`, `Selam Bekele`, and `Realized Owner Profit: 1,500 ETB`, verified at `1280px` and `360px`).
   - `ownerPromotionsAndChallenges`: `PASSED` (owner **Promotions & Challenges** creates single-product `-400 ETB` customer promo on `Noir Oud` (`Live now`) and `Daily 2 Items Sprint` (`+25 pts`), verified at `1280px` and `360px` without overflow).
+  - `ownerManualSaleEntry`: `PASSED` (owner **Sales → Manual sale entry** logs unposted product sales `"Unposted Leather Strap"` for Dawit Mengistu and backdated `"Unposted Velvet Pouch"` for Selam Bekele, displaying `Unposted` / `Manual / Unposted` badges with zero overflow at `1280px`).
+  - `ownerLeaderboard`: `PASSED` (owner **Leaderboard** ranks resellers across `This week`, `This month`, and `All time`, updates ranking order via `Rank: Points earned`, and displays `1 unposted` / `1 manual` cleanly at `1280px` and `360px`).
   - `resellerBankSave`: `PASSED` (Telegram Dark Mode `390px` **Profile** saves bank details via `PATCH /api/v1/auth/me/`).
   - `ownerUsernameRedirect`: `PASSED` (clicking **Send to Owner (@Aben14i)** invokes `openTelegramLink("https://t.me/Aben14i?text=...")` and marks report `Submitted via @Aben14i`).
   - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** shows `5625 - 4500 - 650 = 475` in the preview alongside saved bank account details).
@@ -255,7 +272,8 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `resellerOrderCreatedCardAndPhotoDialog`: `PASSED` (submitting a reseller delivery order at `390px` renders the standardized **Order ORD-... created!** card with photo, customer phone, delivery address `Bole Atlas, House 22`, **Copy Order Caption**, and opens `SendPhotoDialog` pre-filled with the exact order caption).
   - `resellerProductSendPhoto`: `PASSED` (`390px` **Find Products** shows **Send photo to customer** and active promo pricing `2,000 ETB` alongside strikethrough `2,400 ETB` on `Noir Oud` without overflow).
   - `resellerPromoPricingAndChallenges`: `PASSED` (`390px` Telegram Dark Mode **My Points** & **Home** render **Active Sales Challenges** (`Daily 2 Items Sprint`, `1 / 2 items` progress bar) and **Live promotions** cleanly with zero horizontal overflow).
-  - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Orders** & **Sales** display standardized cards with item photo, phone, delivery address, **Copy Order Caption**, `In-shop assisted sale`, `Assisted by Kidus Haile`, `5,625 ETB`, commission `475 ETB`, `+3 pts`, `Large Watch Box`, and `Gift wrapped`).
+  - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Orders** & **Sales** display standardized cards with item photo, phone, delivery address, **Copy Order Caption**, `In-shop assisted sale`, `Assisted by Kidus Haile`, `5,625 ETB`, commission `475 ETB`, `+3 pts`, `Large Watch Box`, `Gift wrapped`, plus backdated manual sale `"Unposted Velvet Pouch"` with `Manual / Unposted` badge).
+  - `resellerLeaderboard`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Leaderboard** highlights `(You)` on Selam Bekele across `This week` and `All time`, keeps teammate phone/commission redacted, and shows zero horizontal overflow).
 
 *Note:* Live delivery to real external Telegram Bot API servers / Telegram client app was verified via mocked `Telegram.WebApp` / Telegram HTTP responses in pytest and Settings integration rather than dispatching live messages to a production Telegram chat during automated runs.
 

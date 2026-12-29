@@ -325,6 +325,7 @@ export interface Sale {
   orderId?: string | null;
   orderCode?: string;
   productId: string;
+  isManual?: boolean;
   productName?: string;
   productImageUrl?: string;
   productThumbnailUrl?: string;
@@ -763,4 +764,76 @@ export interface InShopCheckoutInput {
   zoneId: string | null;
   completeImmediately?: boolean;
   items: InShopCheckoutItemInput[];
+}
+
+export type LeaderboardPeriod = 'week' | 'month' | 'all';
+export type LeaderboardSortBy = 'revenue' | 'sales' | 'items' | 'points';
+
+export interface ResellerLeaderboardEntry {
+  rank: number;
+  resellerId: string;
+  resellerName: string;
+  town: string;
+  phone: string;
+  isActive: boolean;
+  isMe: boolean;
+  salesCount: number;
+  itemsSold: number;
+  totalRevenue: number;
+  totalCommission: number | null;
+  pointsEarned: number;
+  currentBalance: number;
+  manualSalesCount: number;
+}
+
+export interface ResellerLeaderboardSummary {
+  activeResellers: number;
+  rankedResellers: number;
+  totalSalesCount: number;
+  totalItemsSold: number;
+  totalRevenue: number;
+  totalPointsEarned: number;
+  topPerformer: {
+    resellerId: string;
+    resellerName: string;
+    totalRevenue: number;
+    salesCount: number;
+    itemsSold: number;
+    pointsEarned: number;
+  } | null;
+}
+
+export interface ResellerLeaderboardData {
+  period: LeaderboardPeriod;
+  periodLabel: string;
+  sortBy: LeaderboardSortBy;
+  summary: ResellerLeaderboardSummary;
+  results: ResellerLeaderboardEntry[];
+}
+
+export interface ManualSaleEntryInput {
+  resellerId: string;
+  branchId?: string;
+  productName: string;
+  productCode?: string;
+  quantity: number;
+  unitPrice: number;
+  wholesalePrice?: number;
+  buyingPrice?: number;
+  pointsPerUnit: number;
+  customerName?: string;
+  customerPhone?: string;
+  customerAddress?: string;
+  customerReference?: string;
+  deliveryMethod: DeliveryMethod;
+  deliveryFeeMethod: DeliveryFeeMethod;
+  deliveryFee: number;
+  deliveryFeePayer: DeliveryFeePayer;
+  zoneId?: string | null;
+  additionalExpense?: number;
+  expenseNote?: string;
+  packagingFee?: number;
+  packagingNotes?: string;
+  completeImmediately: boolean;
+  saleDate?: string;
 }

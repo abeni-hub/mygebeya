@@ -225,8 +225,11 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
                     <div className="w-10 h-10 rounded-lg bg-surface-muted shrink-0" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-ink truncate">{product?.name ?? 'Unknown product'}</p>
-                    <p className="text-xs text-ink-muted">{reseller?.name} · {s.quantity} × {formatETB(s.unitPrice)} · {relativeTime(s.createdAt)}</p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="text-sm font-medium text-ink truncate">{product?.name ?? s.productName ?? 'Manual sale'}</p>
+                      {s.isManual && <Badge tone="amber">Manual</Badge>}
+                    </div>
+                    <p className="text-xs text-ink-muted">{reseller?.name ?? 'Reseller'} · {s.quantity} × {formatETB(s.unitPrice)} · {relativeTime(s.createdAt)}</p>
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-semibold text-ink">{formatETB(saleTotalOf(s))}</p>

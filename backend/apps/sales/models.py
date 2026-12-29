@@ -22,7 +22,10 @@ class Sale(TimeStampedUUIDModel):
     organization = models.ForeignKey('organizations.Organization', on_delete=models.CASCADE, related_name='sales')
     code = models.CharField(max_length=40, unique=True)
     order = models.ForeignKey('orders.Order', on_delete=models.SET_NULL, null=True, blank=True, related_name='sales')
-    product = models.ForeignKey('inventory.Product', on_delete=models.PROTECT, related_name='sales')
+    product = models.ForeignKey(
+        'inventory.Product', on_delete=models.PROTECT, null=True, blank=True, related_name='sales'
+    )
+    is_manual = models.BooleanField(default=False, db_index=True)
     branch = models.ForeignKey('branches.Branch', on_delete=models.PROTECT, related_name='sales')
     reseller = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='sales'
@@ -105,7 +108,9 @@ class SaleUnit(TimeStampedUUIDModel):
         'organizations.Organization', on_delete=models.CASCADE, related_name='sale_units'
     )
     sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name='units')
-    product = models.ForeignKey('inventory.Product', on_delete=models.PROTECT, related_name='sold_units')
+    product = models.ForeignKey(
+        'inventory.Product', on_delete=models.PROTECT, null=True, blank=True, related_name='sold_units'
+    )
     branch = models.ForeignKey('branches.Branch', on_delete=models.PROTECT, related_name='sold_units')
     reseller = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sold_units'

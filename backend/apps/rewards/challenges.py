@@ -41,6 +41,8 @@ def _period_key_for_challenge(challenge: SalesChallenge, ref_date: date, sale=No
 
 
 def _challenge_matches_product(challenge: SalesChallenge, product, prod_ids: set | None = None) -> bool:
+    if product is None:
+        return challenge.scope == SalesChallenge.Scope.ALL
     ids = prod_ids if prod_ids is not None else {p.id for p in challenge.products.all()}
     return product_matches_target(
         product=product,

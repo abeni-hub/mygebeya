@@ -1947,3 +1947,189 @@ def test_phase4_sales_challenges_weekly_daily_single_order_and_prizes(api_client
     api_client.force_authenticate(user=reseller_one)
     assert api_client.get('/api/v1/points/balance/').data['balance'] == 117
 
+
+@pytest.mark.django_db
+def test_phase5_manual_sale_entry_and_reseller_leaderboard(
+    api_client, org, owner_user, stock_operator, reseller_one, reseller_two, branches
+):
+    branch = branches['main']
+    today = timezone.localdate()
+    monday = today - timedelta(days=today.weekday())
+    month_first = today.replace(day=1)
+
+    # Reseller cannot submit manual sale entries (403 Forbidden)
+    api_client.force_authenticate(user=reseller_one)
+    forbidden = api_client.post('/api/v1/sales/manual-entry/', {
+        'reseller': str(reseller_one.id),
+        'product_name': 'Unauthorized Manual Watch',
+        'quantity': 1,
+        'unit_price': '5000.00',
+        'points_per_unit': 5,
+    }, format='json')
+    assert forbidden.status_code == 403
+
+    # Owner creates an "all"-scope daily challenge to verify manual sales increment it
+    api_client.force_authenticate(user=owner_user)
+    daily_challenge = api_client.post('/api/v1/challenges/', {
+        'name': 'Phase 5 Daily Any-Item Push',
+        'timeframe': 'daily',
+        'start_date': str(today),
+        'scope': 'all',
+        'target_quantity': 2,
+        'reward_type': 'bonus-points',
+        'bonus_points': 7,
+        'active': True,
+    }, format='json')
+    assert daily_challenge.status_code == 201
+    challenge_id = daily_challenge.data['id']
+
+    # Owner logs a completed Manual Sale Entry (unposted product) for reseller_one today
+    manual_res = api_client.post('/api/v1/sales/manual-entry/', {
+        'reseller': str(reseller_one.id),
+        'branch': str(branch.id),
+        'product_name': 'Unposted Vintage Watch',
+        'product_code': 'MAN-WATCH-01',
+        'quantity': 3,
+        'unit_price': '4500.00',
+        'wholesale_price': '3200.00',
+        'buying_price': '2500.00',
+        'points_per_unit': 10,
+        'customer_name': 'Walk-in VIP',
+        'customer_phone': '+251911700001',
+        'customer_address': 'Bole',
+        'delivery_method': 'pickup',
+        'complete_immediately': True,
+    }, format='json')
+    assert manual_res.status_code == 201, manual_res.data
+    assert manual_res.data['product'] is None
+    assert manual_res.data['is_manual'] is True
+    assert manual_res.data['product_name_snapshot'] == 'Unposted Vintage Watch'
+    assert manual_res.data['product_code_snapshot'] == 'MAN-WATCH-01'
+
+    sale_obj = Sale.objects.get(id=manual_res.data['id'])
+    assert sale_obj.product is None
+    assert sale_obj.is_manual is True
+    assert sale_obj.order.items.first().product is None
+    assert AuditLog.objects.filter(organization=org, action='sale.manual_entry', entity_id=str(sale_obj.id)).exists()
+
+    # Verify reseller points (+30 base + 7 daily challenge bonus = 37), challenge achievement, sales list & weekly report
+    api_client.force_authenticate(user=reseller_one)
+    assert api_client.get('/api/v1/points/balance/').data['balance'] == 37
+
+    ch_map = {c['id']: c for c in api_client.get('/api/v1/challenges/').data['results']}
+    assert ch_map[challenge_id]['my_progress']['current_value'] == 3
+    assert ch_map[challenge_id]['my_progress']['achieved'] is True
+
+    sales_list = api_client.get('/api/v1/sales/').data['results']
+    assert any(
+        s['id'] == str(sale_obj.id)
+        and s['product'] is None
+        and s['is_manual'] is True
+        and s['product_name_snapshot'] == 'Unposted Vintage Watch'
+        for s in sales_list
+    )
+
+    sunday = monday + timedelta(days=6)
+    weekly_res = api_client.post(
+        '/api/v1/weekly-commission-reports/generate/',
+        {'period_start': monday.isoformat(), 'period_end': sunday.isoformat(), 'refresh': True},
+        format='json',
+    )
+    assert weekly_res.status_code == 200, weekly_res.data
+    assert any(
+        str(item['sale']) == str(sale_obj.id) and 'Unposted Vintage Watch' in item['product_name_snapshot']
+        for item in weekly_res.data['items']
+    )
+    assert Decimal(weekly_res.data['total_commission']) == Decimal('3900.00')
+
+    # Backdated manual sale for reseller_two earlier this month (outside this week if possible)
+    # plus a massive manual sale 45 days ago for all-time leaderboard testing
+    api_client.force_authenticate(user=stock_operator)
+    if month_first < monday:
+        month_res = api_client.post('/api/v1/sales/manual-entry/', {
+            'reseller': str(reseller_two.id),
+            'branch': str(branch.id),
+            'product_name': 'Month-Only Unposted Perfume',
+            'quantity': 1,
+            'unit_price': '5000.00',
+            'wholesale_price': '3500.00',
+            'points_per_unit': 4,
+            'customer_name': 'Month Buyer',
+            'delivery_method': 'pickup',
+            'complete_immediately': True,
+            'sale_date': month_first.isoformat(),
+        }, format='json')
+        assert month_res.status_code == 201, month_res.data
+
+    old_date = today - timedelta(days=45)
+    old_res = api_client.post('/api/v1/sales/manual-entry/', {
+        'reseller': str(reseller_two.id),
+        'branch': str(branch.id),
+        'product_name': 'Legacy Unposted Luxury Bag',
+        'quantity': 1,
+        'unit_price': '50000.00',
+        'wholesale_price': '40000.00',
+        'points_per_unit': 1,
+        'customer_name': 'Legacy Buyer',
+        'delivery_method': 'pickup',
+        'complete_immediately': True,
+        'sale_date': old_date.isoformat(),
+    }, format='json')
+    assert old_res.status_code == 201, old_res.data
+
+    # Leaderboard: This week (reseller_one = #1; reseller_two has 0 weekly revenue)
+    api_client.force_authenticate(user=owner_user)
+    lb_week = api_client.get('/api/v1/sales/leaderboard/?period=week&sort_by=revenue')
+    assert lb_week.status_code == 200
+    assert lb_week.data['results'][0]['reseller_id'] == str(reseller_one.id)
+    assert Decimal(lb_week.data['results'][0]['total_revenue']) == Decimal('13500.00')
+    assert lb_week.data['results'][0]['items_sold'] == 3
+    assert lb_week.data['results'][0]['manual_sales_count'] == 1
+    r2_week = next(e for e in lb_week.data['results'] if e['reseller_id'] == str(reseller_two.id))
+    assert Decimal(r2_week['total_revenue']) == Decimal('0.00')
+    assert r2_week['phone'] == reseller_two.phone
+    assert Decimal(r2_week['total_commission']) == Decimal('0.00')
+
+    # Leaderboard: This month (includes month_first sale when month_first < monday)
+    lb_month = api_client.get('/api/v1/sales/leaderboard/?period=month&sort_by=revenue')
+    assert lb_month.status_code == 200
+    r2_month = next(e for e in lb_month.data['results'] if e['reseller_id'] == str(reseller_two.id))
+    if month_first < monday:
+        assert r2_month['sales_count'] == 1
+        assert Decimal(r2_month['total_revenue']) == Decimal('5000.00')
+    else:
+        assert r2_month['sales_count'] == 0
+
+    # Leaderboard: All time sorted by revenue -> reseller_two #1 (50k+ vs 13.5k); sorted by points/items -> reseller_one #1
+    lb_all_rev = api_client.get('/api/v1/sales/leaderboard/?period=all&sort_by=revenue')
+    assert lb_all_rev.status_code == 200
+    assert lb_all_rev.data['results'][0]['reseller_id'] == str(reseller_two.id)
+
+    lb_all_pts = api_client.get('/api/v1/sales/leaderboard/?period=all&sort_by=points')
+    assert lb_all_pts.status_code == 200
+    assert lb_all_pts.data['results'][0]['reseller_id'] == str(reseller_one.id)
+
+    lb_all_items = api_client.get('/api/v1/sales/leaderboard/?period=all&sort_by=items')
+    assert lb_all_items.status_code == 200
+    assert lb_all_items.data['results'][0]['reseller_id'] == str(reseller_one.id)
+
+    lb_all_sales = api_client.get('/api/v1/sales/leaderboard/?period=all&sort_by=sales')
+    assert lb_all_sales.status_code == 200
+    if month_first < monday:
+        assert lb_all_sales.data['results'][0]['reseller_id'] == str(reseller_two.id)
+        assert lb_all_sales.data['results'][0]['sales_count'] == 2
+
+    # Reseller privacy check: phone & teammate total_commission are redacted for other resellers
+    api_client.force_authenticate(user=reseller_one)
+    lb_reseller = api_client.get('/api/v1/sales/leaderboard/?period=all&sort_by=revenue')
+    assert lb_reseller.status_code == 200
+    me_entry = next(e for e in lb_reseller.data['results'] if e['reseller_id'] == str(reseller_one.id))
+    other_entry = next(e for e in lb_reseller.data['results'] if e['reseller_id'] == str(reseller_two.id))
+    assert me_entry['is_me'] is True
+    assert me_entry['phone'] == reseller_one.phone
+    assert Decimal(me_entry['total_commission']) == Decimal('3900.00')
+    assert other_entry['is_me'] is False
+    assert other_entry['phone'] == ''
+    assert other_entry['total_commission'] is None
+
+
