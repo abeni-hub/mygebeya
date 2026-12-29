@@ -353,6 +353,39 @@ export async function verifyTelegramPrivateChat(): Promise<{
   });
 }
 
+export interface DetectTelegramChatsResponse {
+  discoveredChats: import('@/types').TelegramDiscoveredChat[];
+  verification: TelegramVerifyGroupResult | null;
+  deliveryStatus: TelegramDeliveryStatus;
+}
+
+export async function detectTelegramChats(input?: {
+  chatInput?: string;
+  saveAsDefault?: boolean;
+}): Promise<DetectTelegramChatsResponse> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const res = await apiRequest<any>('/integrations/telegram/detect-chats/', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...(input?.chatInput !== undefined ? { chat_input: input.chatInput } : {}),
+      ...(input?.saveAsDefault ? { save_as_default: true } : {}),
+    }),
+  });
+  return {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    discoveredChats: Array.isArray(res?.discovered_chats) ? res.discovered_chats.map((c: any) => ({
+      chatId: String(c.chat_id ?? ''),
+      chatType: String(c.chat_type ?? 'channel'),
+      title: String(c.title ?? ''),
+      username: String(c.username ?? ''),
+      botStatus: String(c.bot_status ?? ''),
+      canPostMessages: Boolean(c.can_post_messages),
+    })) : [],
+    verification: res?.verification ?? null,
+    deliveryStatus: adaptTelegramDeliveryStatus(res?.delivery_status ?? {}),
+  };
+}
+
 export async function unlinkTelegramAccount(): Promise<void> {
   await apiRequest('/auth/telegram/unlink/', { method: 'POST', body: JSON.stringify({}) });
 }
@@ -1039,6 +1072,15 @@ export function adaptTelegramDeliveryStatus(d: any): TelegramDeliveryStatus {
     ownerLinked: Boolean(d?.owner_linked),
     ownerPrivateReady: Boolean(d?.owner_private_ready),
     ownerInstruction: d?.owner_instruction || '',
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    discoveredChats: Array.isArray(d?.discovered_chats) ? d.discovered_chats.map((c: any) => ({
+      chatId: String(c.chat_id ?? ''),
+      chatType: String(c.chat_type ?? 'channel'),
+      title: String(c.title ?? ''),
+      username: String(c.username ?? ''),
+      botStatus: String(c.bot_status ?? ''),
+      canPostMessages: Boolean(c.can_post_messages),
+    })) : [],
   };
 }
 

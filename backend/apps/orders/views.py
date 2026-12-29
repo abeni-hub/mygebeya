@@ -150,7 +150,7 @@ class OrderViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             organization=request.user.organization,
             reseller=reseller,
             branch=branch,
-            customer_name=data['customer_name'],
+            customer_name=data.get('customer_name', ''),
             customer_phone=data.get('customer_phone', ''),
             customer_address=data.get('customer_address', ''),
             customer_reference=data.get('customer_reference', ''),

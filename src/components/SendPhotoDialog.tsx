@@ -57,6 +57,7 @@ export function SendPhotoDialog({
 
   const [selectedImageId, setSelectedImageId] = useState('');
   const [caption, setCaption] = useState('');
+  const [recipientInput, setRecipientInput] = useState('');
   const [destination, setDestination] = useState<'my-telegram' | 'owner-group' | 'chat'>('my-telegram');
   const [chatHandle, setChatHandle] = useState('');
   const [sharingNative, setSharingNative] = useState(false);
@@ -72,12 +73,12 @@ export function SendPhotoDialog({
       target.defaultCaption?.trim() ||
       (target.product
         ? formatProductPhotoCaption(target.product, {
-            customerName: target.customerName,
             customerPhone: target.customerPhone,
             customerAddress: target.customerAddress,
           })
         : '');
     setCaption(initialCaption);
+    setRecipientInput(target.customerPhone || '');
     setDestination('my-telegram');
     setChatHandle('');
     setCopiedCaption(false);
@@ -90,8 +91,17 @@ export function SendPhotoDialog({
   const activePhoto = photos.find((ph) => ph.id === selectedImageId) ?? photos[0] ?? null;
   const activeUrl = activePhoto?.url || target.fallbackPhotoUrl || '';
   const productLabel = target.product ? productTitle(target.product) : 'Product photo';
-  const customerTgUrl = normalizeTelegramPhoneUrl(target.customerPhone);
+  const rawRecipient = recipientInput.trim();
+  const customerTgUrl = (() => {
+    if (!rawRecipient) return null;
+    if (rawRecipient.startsWith('@')) return `https://t.me/${rawRecipient.slice(1)}`;
+    const byPhone = normalizeTelegramPhoneUrl(rawRecipient);
+    if (byPhone) return byPhone;
+    const clean = rawRecipient.replace(/^https?:\/\/(t|telegram)\.me\//i, '').replace(/^@+/, '').split('/')[0];
+    return clean ? `https://t.me/${clean}` : null;
+  })();
   const canUseGroup = role === 'owner' || role === 'stock-operator' || role === 'branch-staff';
+  const discoveredChannels = (telegramDeliveryStatus?.discoveredChats ?? []).filter((c) => c.canPostMessages);
 
   const handleCopyCaption = async () => {
     const ok = await copyTextToClipboard(caption);
@@ -324,22 +334,32 @@ export function SendPhotoDialog({
           </div>
         </div>
 
-        {/* Customer direct chat shortcut when customer phone is present */}
-        {customerTgUrl && (
-          <div className="rounded-xl border border-accent-border bg-accent-soft p-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-ink">Direct customer chat ({target.customerPhone})</p>
-              <p className="text-xs text-ink-secondary">Copies photo/caption and opens the customer&apos;s Telegram chat.</p>
-            </div>
+        {/* Direct Customer Telegram chat launcher (avoids bot DM chat-not-found limits) */}
+        <div className="rounded-xl border border-accent-border bg-accent-soft p-3 space-y-2.5">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-ink">Send directly to customer in Telegram</p>
+            <p className="text-xs text-ink-secondary">
+              Copies photo &amp; caption cleanly, then opens Telegram so you can send straight to the customer without needing them to start the shop bot.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              className="input h-9 text-sm flex-1"
+              value={recipientInput}
+              onChange={(e) => setRecipientInput(e.target.value)}
+              placeholder="Customer phone (+251 9...) or @username"
+              aria-label="Customer phone or Telegram username"
+            />
             <button
               type="button"
-              className="btn-secondary btn-sm shrink-0"
+              className="btn-secondary btn-sm h-9 shrink-0"
+              disabled={!customerTgUrl}
               onClick={() => void openCustomerTelegramChat()}
             >
               <ExternalLink size={13} /> Open Telegram DM
             </button>
           </div>
-        )}
+        </div>
 
         {/* Telegram Bot delivery destination */}
         {target.product && (
@@ -389,19 +409,46 @@ export function SendPhotoDialog({
                     : 'border-edge text-ink-secondary hover:text-ink',
                 )}
               >
-                Specific @username / channel
-                <span className="block text-[11px] font-normal text-ink-muted mt-0.5">Requires bot access / /start</span>
+                Channel / Bot-linked chat
+                <span className="block text-[11px] font-normal text-ink-muted mt-0.5">Channels or users who ran /start</span>
               </button>
             </div>
             {destination === 'chat' && (
-              <Field label="Target @username, @channel, or Telegram chat ID">
-                <input
-                  className="input h-9 text-sm"
-                  value={chatHandle}
-                  onChange={(e) => setChatHandle(e.target.value)}
-                  placeholder="e.g. @my_channel or @customer_handle"
-                />
-              </Field>
+              <div className="space-y-2">
+                {discoveredChannels.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {discoveredChannels.map((ch) => {
+                      const val = ch.username ? `@${ch.username}` : ch.chatId;
+                      return (
+                        <button
+                          key={ch.chatId}
+                          type="button"
+                          onClick={() => setChatHandle(val)}
+                          className={cn(
+                            'rounded-md border px-2 py-1 text-[11px] transition-colors',
+                            chatHandle === val
+                              ? 'border-accent bg-accent-soft font-semibold text-ink'
+                              : 'border-edge bg-surface-muted text-ink-secondary hover:text-ink',
+                          )}
+                        >
+                          {ch.title} ({val})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <Field
+                  label="Channel @username or bot chat ID"
+                  hint="Public @channels require bot Admin rights. Customers who haven't started the bot should use 'Open Telegram DM' or 'My Telegram chat' above."
+                >
+                  <input
+                    className="input h-9 text-sm"
+                    value={chatHandle}
+                    onChange={(e) => setChatHandle(e.target.value)}
+                    placeholder="e.g. @my_channel or -100..."
+                  />
+                </Field>
+              </div>
             )}
           </div>
         )}

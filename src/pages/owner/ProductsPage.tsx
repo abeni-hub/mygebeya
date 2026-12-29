@@ -450,7 +450,7 @@ export function ProductDetailDialog({
                       <UnitStatusBadge status={u.status} />
                     </div>
                     <div className="text-xs text-ink-secondary space-y-0.5">
-                      <p>Buyer: <strong className="text-ink">{u.buyerName}</strong>{u.buyerPhone ? ` · ${u.buyerPhone}` : ''}</p>
+                      {u.buyerPhone && <p>Phone: <strong className="text-ink tabular-nums">{u.buyerPhone}</strong></p>}
                       <p>Reseller: <strong className="text-ink">{u.resellerName || 'Direct Shop'}</strong> · {u.branchName}</p>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-xs pt-1 border-t border-edge">
@@ -485,8 +485,8 @@ export function ProductDetailDialog({
                           </td>
                           <td className="table-td text-xs whitespace-nowrap">{formatDateTime(u.soldAt || u.createdAt)}</td>
                           <td className="table-td text-xs">
-                            <p className="font-medium text-ink">{u.buyerName}</p>
-                            {u.buyerPhone && <p className="text-ink-muted">{u.buyerPhone}</p>}
+                            <p className="font-medium text-ink tabular-nums">{u.buyerPhone || 'Shop pickup'}</p>
+                            {u.buyerName && <p className="text-[11px] text-ink-muted">{u.buyerName}</p>}
                           </td>
                           <td className="table-td text-xs">
                             <p className="font-medium text-ink">{u.resellerName || 'Direct Shop'}</p>

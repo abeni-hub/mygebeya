@@ -57,7 +57,7 @@ export default function ActivitiesPage() {
                   {thumb && <img src={thumb.url} alt="" className="w-12 h-12 rounded-lg object-cover border border-edge shrink-0" />}
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-ink truncate">{p?.name ?? r.productId} · {r.quantity} unit{r.quantity > 1 ? 's' : ''}</p>
-                    <p className="text-xs text-ink-muted break-words">{r.customerName || 'Customer'} · {r.customerPhone || 'no phone'} · {relativeTime(r.createdAt)}</p>
+                    <p className="text-xs text-ink-muted break-words">{r.customerPhone ? `${r.customerPhone} · ` : ''}{relativeTime(r.createdAt)}</p>
                   </div>
                   <div className="shrink-0 ml-auto"><ReservationBadge status={r.status} /></div>
                 </div>
@@ -150,10 +150,10 @@ export default function ActivitiesPage() {
                     },
                   ]}
                   totalAmount={saleTotalOf(s)}
-                  customerName={s.customerName || 'Walk-in customer'}
                   customerPhone={s.customerPhone}
                   customerAddress={s.customerAddress}
                   deliveryMethod={s.deliveryMethod}
+                  deliveryFeeMethod={s.deliveryFeeMethod}
                   deliveryZoneName={s.deliveryZoneName || zone?.name}
                   deliveryFee={s.deliveryFee}
                   branchName={s.branchName}

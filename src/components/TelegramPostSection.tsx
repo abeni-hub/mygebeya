@@ -1,5 +1,5 @@
-import React from 'react';
-import { CalendarClock, Clock, Send } from 'lucide-react';
+import React, { useState } from 'react';
+import { CalendarClock, CheckCircle2, Clock, Radio, RefreshCw, Send, ShieldAlert } from 'lucide-react';
 import { Field } from './Dialog';
 import { Badge } from './Badges';
 import { useStore } from '@/lib/store';
@@ -101,8 +101,69 @@ export function TelegramPostSection({
   autoCaption: string;
   onResetCaption: () => void;
 }) {
-  const { settings, telegramDeliveryStatus } = useStore();
+  const { settings, telegramDeliveryStatus, role, detectTelegramChats } = useStore();
   const savedChannel = (settings.telegramPostingChannelId || telegramDeliveryStatus?.channelId || '').trim();
+  const discoveredChats = telegramDeliveryStatus?.discoveredChats ?? [];
+  const [detecting, setDetecting] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const runDetect = async (saveInput = false) => {
+    if (detecting) return;
+    setDetecting(true);
+    setVerifyMsg(null);
+    try {
+      const res = await detectTelegramChats({
+        chatInput: saveInput ? value.targetChatId.trim() : undefined,
+        saveAsDefault: saveInput && role === 'owner',
+      });
+      if (res.verification) {
+        const v = res.verification;
+        setVerifyMsg({
+          ok: v.can_send_messages,
+          text: `${v.chat_title ? `${v.chat_title}: ` : ''}${v.detail}`,
+        });
+        if (v.can_send_messages && v.chat_id) {
+          const nextHandle = v.username ? `@${v.username}` : v.chat_id;
+          const nextDest: TelegramPostDestination =
+            v.chat_type === 'group' || v.chat_type === 'supergroup' ? 'owner-group' : 'channel';
+          onChange({
+            ...value,
+            destination: nextDest,
+            targetChatId: nextDest === 'channel' ? nextHandle : v.chat_id,
+          });
+        }
+      } else if (res.discoveredChats.length > 0) {
+        const firstReady = res.discoveredChats.find((c) => c.chatType === 'channel' && c.canPostMessages) ?? res.discoveredChats[0];
+        if (firstReady && !value.targetChatId.trim()) {
+          const handle = firstReady.username ? `@${firstReady.username}` : firstReady.chatId;
+          onChange({
+            ...value,
+            destination: firstReady.chatType === 'channel' ? 'channel' : 'owner-group',
+            targetChatId: firstReady.chatType === 'channel' ? handle : firstReady.chatId,
+          });
+        }
+        setVerifyMsg({
+          ok: true,
+          text: `Detected ${res.discoveredChats.length} Telegram chat${res.discoveredChats.length === 1 ? '' : 's'}. Tap one below to select it.`,
+        });
+      } else {
+        const botHandle = telegramDeliveryStatus?.botUsername
+          ? `@${telegramDeliveryStatus.botUsername.replace(/^@/, '')}`
+          : 'your shop bot';
+        setVerifyMsg({
+          ok: false,
+          text: `No channels or groups detected yet. Add ${botHandle} as Admin to your channel/group (or enter @channel_username / -100... and tap Test & save).`,
+        });
+      }
+    } catch (err) {
+      setVerifyMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to detect Telegram chats.',
+      });
+    } finally {
+      setDetecting(false);
+    }
+  };
 
   const applyQuickSchedule = (kind: 'tomorrow-morning' | 'tomorrow-afternoon' | 'in-one-hour') => {
     const d = new Date();
@@ -154,6 +215,69 @@ export function TelegramPostSection({
 
       {value.enabled && (
         <div className="space-y-3 pt-2 border-t border-edge">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge bg-surface p-2.5">
+            <div className="min-w-0 text-xs text-ink-secondary">
+              <span className="font-semibold text-ink inline-flex items-center gap-1">
+                <Radio size={12} className="text-accent shrink-0" /> Auto-detect &amp; add channel/group
+              </span>
+              <span className="block text-[11px] text-ink-muted">
+                Add the bot as Admin in your channel, then tap Detect chats or test a @handle below.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn-secondary btn-sm shrink-0"
+              disabled={detecting}
+              onClick={() => void runDetect(false)}
+            >
+              <RefreshCw size={12} className={detecting ? 'animate-spin' : ''} />
+              {detecting ? 'Detecting...' : 'Detect chats'}
+            </button>
+          </div>
+
+          {discoveredChats.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {discoveredChats.map((ch) => {
+                const handleOrId = ch.username ? `@${ch.username}` : ch.chatId;
+                const isSelected = value.targetChatId === handleOrId || value.targetChatId === ch.chatId;
+                const nextDest: TelegramPostDestination = ch.chatType === 'channel' ? 'channel' : 'owner-group';
+                return (
+                  <button
+                    key={ch.chatId}
+                    type="button"
+                    onClick={() => {
+                      setVerifyMsg({
+                        ok: ch.canPostMessages,
+                        text: ch.canPostMessages
+                          ? `Selected ${ch.title} (${handleOrId}).`
+                          : `${ch.title}: grant bot Post Messages Admin permission.`,
+                      });
+                      onChange({
+                        ...value,
+                        destination: nextDest,
+                        targetChatId: nextDest === 'channel' ? handleOrId : ch.chatId,
+                      });
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors',
+                      isSelected
+                        ? 'border-accent bg-accent-soft text-ink font-semibold'
+                        : 'border-edge bg-surface text-ink-secondary hover:text-ink',
+                    )}
+                  >
+                    <span>{ch.title}</span>
+                    {ch.username && <span className="font-mono text-[11px] text-ink-muted">@{ch.username}</span>}
+                    {ch.canPostMessages ? (
+                      <CheckCircle2 size={11} className="text-success shrink-0" />
+                    ) : (
+                      <ShieldAlert size={11} className="text-warning shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Destination">
               <select
@@ -161,6 +285,7 @@ export function TelegramPostSection({
                 value={value.destination}
                 onChange={(e) => {
                   const dest = e.target.value as TelegramPostDestination;
+                  setVerifyMsg(null);
                   onChange({
                     ...value,
                     destination: dest,
@@ -177,14 +302,24 @@ export function TelegramPostSection({
             {value.destination === 'channel' ? (
               <Field
                 label="Channel @username or chat ID *"
-                hint={savedChannel ? `Default: ${savedChannel}` : 'Bot must be channel Admin with Post Messages permission.'}
+                hint={savedChannel ? `Default: ${savedChannel}` : 'Supports @channel, t.me/channel, or -100... chat ID.'}
               >
-                <input
-                  className="input h-10 text-sm font-mono"
-                  value={value.targetChatId}
-                  onChange={(e) => onChange({ ...value, targetChatId: e.target.value })}
-                  placeholder="@mygebeya_channel"
-                />
+                <div className="flex gap-2">
+                  <input
+                    className="input h-10 text-sm font-mono flex-1 min-w-0"
+                    value={value.targetChatId}
+                    onChange={(e) => onChange({ ...value, targetChatId: e.target.value })}
+                    placeholder="@mygebeya_channel"
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm h-10 px-3 shrink-0"
+                    disabled={detecting || !value.targetChatId.trim()}
+                    onClick={() => void runDetect(true)}
+                  >
+                    {detecting ? '...' : role === 'owner' ? 'Test & save' : 'Verify'}
+                  </button>
+                </div>
               </Field>
             ) : (
               <Field label="Delivery note">
@@ -196,6 +331,12 @@ export function TelegramPostSection({
               </Field>
             )}
           </div>
+
+          {verifyMsg && (
+            <p className={cn('text-xs font-medium rounded-lg border px-3 py-2', verifyMsg.ok ? 'text-success border-accent-border bg-accent-soft' : 'text-danger border-edge bg-danger-soft')}>
+              {verifyMsg.text}
+            </p>
+          )}
 
           <div className="space-y-2">
             <span className="label">When to post</span>

@@ -125,6 +125,7 @@ class SaleSerializer(serializers.ModelSerializer):
             customer_phone=obj.customer_phone,
             customer_address=self.get_customer_address(obj),
             delivery_method=obj.delivery_method,
+            delivery_fee_method=obj.delivery_fee_method,
             delivery_zone_name=self.get_delivery_zone_name(obj),
             delivery_fee=obj.delivery_fee,
             reseller_name=self.get_reseller_name(obj),
@@ -140,7 +141,7 @@ class SaleCreateInputSerializer(serializers.Serializer):
     branch = serializers.UUIDField()
     quantity = serializers.IntegerField(min_value=1)
     unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00'))
-    customer_name = serializers.CharField(max_length=150)
+    customer_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
     customer_phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
     customer_reference = serializers.CharField(required=False, allow_blank=True, default='')
     delivery_method = serializers.ChoiceField(choices=['pickup', 'delivery'], default='pickup')
@@ -160,8 +161,6 @@ class SaleCreateInputSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if attrs.get('delivery_method') == 'delivery':
-            if not (attrs.get('customer_name') or '').strip():
-                raise serializers.ValidationError({'customer_name': 'Customer name is required for delivery.'})
             if not (attrs.get('customer_phone') or '').strip():
                 raise serializers.ValidationError({'customer_phone': 'Customer phone number is required for delivery.'})
         if not attrs.get('delivery_fee_payer'):
@@ -187,7 +186,7 @@ class InShopCheckoutInputSerializer(serializers.Serializer):
     )
     reseller = serializers.UUIDField(required=False, allow_null=True)
     branch = serializers.UUIDField()
-    customer_name = serializers.CharField(max_length=150)
+    customer_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
     customer_phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
     customer_address = serializers.CharField(required=False, allow_blank=True, default='')
     customer_reference = serializers.CharField(required=False, allow_blank=True, default='')
@@ -201,8 +200,6 @@ class InShopCheckoutInputSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if attrs.get('delivery_method') == 'delivery':
-            if not (attrs.get('customer_name') or '').strip():
-                raise serializers.ValidationError({'customer_name': 'Customer name is required for delivery.'})
             if not (attrs.get('customer_phone') or '').strip():
                 raise serializers.ValidationError({'customer_phone': 'Customer phone number is required for delivery.'})
         if not attrs.get('delivery_fee_payer'):
@@ -267,8 +264,6 @@ class ManualSaleEntryInputSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if attrs.get('delivery_method') == 'delivery':
-            if not (attrs.get('customer_name') or '').strip():
-                raise serializers.ValidationError({'customer_name': 'Customer name is required for delivery.'})
             if not (attrs.get('customer_phone') or '').strip():
                 raise serializers.ValidationError({'customer_phone': 'Customer phone number is required for delivery.'})
         if not attrs.get('delivery_fee_payer'):

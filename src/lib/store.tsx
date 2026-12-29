@@ -89,6 +89,8 @@ import {
   uploadProductPhoto,
   verifyTelegramOwnerGroup,
   verifyTelegramPrivateChat,
+  detectTelegramChats as detectTelegramChatsApi,
+  type DetectTelegramChatsResponse,
   type ApiUser,
 } from '@/lib/api';
 import { uid, weekKeyOf, weekRange } from '@/lib/format';
@@ -104,7 +106,7 @@ export interface NewSaleInput {
   branchId?: string;
   quantity: number;
   unitPrice: number;
-  customerName: string;
+  customerName?: string;
   customerPhone: string;
   customerReference?: string;
   deliveryMethod: 'pickup' | 'delivery';
@@ -277,6 +279,7 @@ interface StoreValue {
   verifyOwnerTelegramGroup: (chatId?: string) => Promise<TelegramVerifyGroupResult>;
   verifyTelegramPostingChannel: (chatId?: string) => Promise<TelegramVerifyGroupResult>;
   verifyOwnerPrivateTelegram: () => Promise<{ ok: boolean; owner_linked: boolean; owner_private_ready: boolean; detail: string }>;
+  detectTelegramChats: (input?: { chatInput?: string; saveAsDefault?: boolean }) => Promise<DetectTelegramChatsResponse>;
   // resellers
   addReseller: (r: Omit<Reseller, 'id' | 'joinedAt' | 'status'> & { password?: string }) => Promise<void>;
   saveReseller: (r: Reseller) => Promise<void>;
@@ -1024,8 +1027,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           branch: branchId,
           quantity: input.quantity,
           unit_price: input.unitPrice.toFixed(2),
-          customer_name: input.customerName,
-          customer_phone: input.customerPhone,
+          customer_name: input.customerName?.trim() || '',
+          customer_phone: input.customerPhone.trim(),
           customer_reference: input.customerReference ?? '',
           delivery_method: input.deliveryMethod,
           delivery_fee_method: input.deliveryFeeMethod,
@@ -1076,8 +1079,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           sales_channel: input.salesChannel,
           reseller: input.salesChannel === 'direct-shop' ? null : input.resellerId,
           branch: input.branchId,
-          customer_name: input.customerName,
-          customer_phone: input.customerPhone,
+          customer_name: input.customerName?.trim() || '',
+          customer_phone: input.customerPhone.trim(),
           customer_address: input.customerAddress,
           customer_reference: input.customerReference,
           delivery_method: input.deliveryMethod,
@@ -1341,6 +1344,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const res = await verifyTelegramPrivateChat();
       const statusRaw = await apiRequest('/integrations/telegram/delivery-status/').catch(() => null);
       if (statusRaw) setTelegramDeliveryStatus(adaptTelegramDeliveryStatus(statusRaw));
+      return res;
+    });
+  }, [runMutation]);
+
+  const detectTelegramChats = useCallback(async (input?: { chatInput?: string; saveAsDefault?: boolean }): Promise<DetectTelegramChatsResponse> => {
+    return runMutation(async () => {
+      const res = await detectTelegramChatsApi(input);
+      setTelegramDeliveryStatus(res.deliveryStatus);
+      setSettings((prev) => ({
+        ...prev,
+        ...(res.deliveryStatus.channelId ? { telegramPostingChannelId: res.deliveryStatus.channelId } : {}),
+        ...(res.deliveryStatus.channelTitle ? { telegramPostingChannelTitle: res.deliveryStatus.channelTitle } : {}),
+        ...(res.deliveryStatus.groupTitle ? { telegramOwnerGroupTitle: res.deliveryStatus.groupTitle } : {}),
+      }));
       return res;
     });
   }, [runMutation]);
@@ -1902,6 +1919,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       verifyOwnerTelegramGroup,
       verifyTelegramPostingChannel,
       verifyOwnerPrivateTelegram,
+      detectTelegramChats,
       addReseller,
       saveReseller,
       setResellerStatus,
@@ -1949,7 +1967,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setReservationStatus, recordSale, recordManualSale, loadLeaderboard, recordInShopCheckout, correctSaleAttribution, correctOrderAttribution,
       updateSaleDelivery, setOrderStatus,
       generateCommissionReport, submitCommissionReport, reviseCommissionReport, reconcileCommissionReport,
-      saveBankDetails, verifyOwnerTelegramGroup, verifyTelegramPostingChannel, verifyOwnerPrivateTelegram,
+      saveBankDetails, verifyOwnerTelegramGroup, verifyTelegramPostingChannel, verifyOwnerPrivateTelegram, detectTelegramChats,
       addReseller, saveReseller,
       setResellerStatus, saveZone, deleteZone, savePromotion, deletePromotion, saveChallenge, deleteChallenge, fulfillChallengePrize, addAdjustment, setAdjustmentStatus,
       approveSettlement, recordPayment, createSettlement, markNotificationRead, markAllNotificationsRead,

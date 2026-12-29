@@ -65,10 +65,10 @@ export function StandardOrderCard({
   itemTitle,
   items,
   totalAmount,
-  customerName,
   customerPhone,
   customerAddress,
   deliveryMethod,
+  deliveryFeeMethod,
   deliveryZoneName,
   deliveryFee,
   branchName,
@@ -88,10 +88,11 @@ export function StandardOrderCard({
   itemTitle: string;
   items?: StandardOrderCardItem[];
   totalAmount: number;
-  customerName: string;
+  customerName?: string;
   customerPhone?: string;
   customerAddress?: string;
   deliveryMethod?: DeliveryMethod;
+  deliveryFeeMethod?: 'included' | 'separate' | 'custom';
   deliveryZoneName?: string;
   deliveryFee?: number;
   branchName?: string;
@@ -110,6 +111,9 @@ export function StandardOrderCard({
   const displayAddress = isDelivery
     ? customerAddress?.trim() || deliveryZoneName?.trim() || 'Address not provided'
     : customerAddress?.trim() || (branchName ? `Shop pickup — ${branchName}` : 'Shop pickup');
+  const pkgTotal = (items ?? []).reduce((s, it) => s + Number(it.packagingFee ?? 0), 0);
+  const feeNum = Number(deliveryFee ?? 0);
+  const collectTotal = totalAmount + (isDelivery && feeNum > 0 && deliveryFeeMethod !== 'included' ? feeNum : 0);
 
   return (
     <div className={cn('rounded-xl border border-edge bg-surface p-3.5 sm:p-4 space-y-3', className)}>
@@ -147,7 +151,7 @@ export function StandardOrderCard({
               )}
             </div>
             <div className="text-right shrink-0">
-              <p className="font-bold text-sm text-ink tabular-nums">{formatCaptionETB(totalAmount)}</p>
+              <p className="font-bold text-sm text-ink tabular-nums">{formatCaptionETB(collectTotal)}</p>
               {statusBadge && <div className="mt-0.5 flex justify-end">{statusBadge}</div>}
             </div>
           </div>
@@ -171,24 +175,41 @@ export function StandardOrderCard({
         </div>
       </div>
 
-      {/* Standardized Customer Phone + Delivery Address Block */}
+      {/* Standardized 4-Point Order Summary Block: Phone (delivery), Price breakdown, Address */}
       <div className="rounded-lg bg-surface-muted/70 border border-edge px-3 py-2.5 space-y-1.5 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold text-ink">{customerName || 'Customer'}</span>
-          <span className="inline-flex items-center gap-1 font-medium text-ink tabular-nums">
+        {customerPhone?.trim() ? (
+          <div className="flex items-center gap-1.5 font-semibold text-ink tabular-nums">
             <Phone size={12} className="text-accent shrink-0" />
-            {customerPhone?.trim() || 'Phone not provided'}
-          </span>
+            <span>{customerPhone.trim()}</span>
+          </div>
+        ) : isDelivery ? (
+          <div className="flex items-center gap-1.5 text-warning font-medium">
+            <Phone size={12} className="shrink-0" />
+            <span>Phone required for delivery</span>
+          </div>
+        ) : null}
+
+        <div className="text-ink-secondary flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+          <span className="font-semibold text-ink">Price: {formatCaptionETB(collectTotal)}</span>
+          {(pkgTotal > 0 || (isDelivery && feeNum > 0)) && (
+            <span className="text-[11px] text-ink-muted">
+              (Item {formatCaptionETB(totalAmount)}
+              {pkgTotal > 0 ? ` · Box/Pkg ${formatCaptionETB(pkgTotal)}` : ''}
+              {isDelivery && feeNum > 0
+                ? deliveryFeeMethod === 'included'
+                  ? ` · Delivery ${formatCaptionETB(feeNum)} incl.`
+                  : ` · Delivery ${formatCaptionETB(feeNum)}`
+                : ''})
+            </span>
+          )}
         </div>
+
         <div className="flex items-start gap-1.5 text-ink-secondary">
           <MapPin size={13} className="text-accent shrink-0 mt-0.5" />
           <span className="break-words">
             {displayAddress}
             {isDelivery && deliveryZoneName && !displayAddress.toLowerCase().includes(deliveryZoneName.toLowerCase())
               ? ` · ${deliveryZoneName}`
-              : ''}
-            {isDelivery && deliveryFee && deliveryFee > 0
-              ? ` (${formatCaptionETB(deliveryFee)} delivery)`
               : ''}
           </span>
         </div>

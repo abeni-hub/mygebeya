@@ -92,7 +92,7 @@ class Order(TimeStampedUUIDModel):
     )
     branch = models.ForeignKey('branches.Branch', on_delete=models.CASCADE, related_name='orders')
     reservation = models.ForeignKey(Reservation, on_delete=models.SET_NULL, null=True, blank=True, related_name='orders')
-    customer_name = models.CharField(max_length=150)
+    customer_name = models.CharField(max_length=150, blank=True, default='')
     customer_phone = models.CharField(max_length=32, blank=True, default='')
     customer_address = models.CharField(max_length=255, blank=True, default='')
     customer_reference = models.TextField(blank=True, default='')

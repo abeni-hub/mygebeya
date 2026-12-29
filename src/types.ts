@@ -602,6 +602,15 @@ export interface AppSettings {
   };
 }
 
+export interface TelegramDiscoveredChat {
+  chatId: string;
+  chatType: 'channel' | 'supergroup' | 'group' | string;
+  title: string;
+  username: string;
+  botStatus: string;
+  canPostMessages: boolean;
+}
+
 export interface TelegramDeliveryStatus {
   botConfigured: boolean;
   botUsername: string;
@@ -614,6 +623,7 @@ export interface TelegramDeliveryStatus {
   ownerLinked: boolean;
   ownerPrivateReady: boolean;
   ownerInstruction: string;
+  discoveredChats?: TelegramDiscoveredChat[];
 }
 
 export type TelegramPostDestination = 'channel' | 'owner-group' | 'my-telegram';
@@ -753,7 +763,7 @@ export interface InShopCheckoutInput {
   salesChannel: SalesChannel;
   resellerId: string | null;
   branchId: string;
-  customerName: string;
+  customerName?: string;
   customerPhone: string;
   customerAddress: string;
   customerReference: string;

@@ -220,7 +220,7 @@ def create_order(
     organization,
     reseller,
     branch: Branch,
-    customer_name: str,
+    customer_name: str = '',
     customer_phone: str = '',
     customer_address: str = '',
     customer_reference: str = '',
@@ -318,12 +318,13 @@ def _format_item_packaging_caption(selected_options: list | None, packaging_note
 
 def build_standard_order_caption(
     *,
-    order_code: str,
+    order_code: str = '',
     items: list[dict],
-    customer_name: str,
+    customer_name: str = '',
     customer_phone: str = '',
     customer_address: str = '',
     delivery_method: str = 'pickup',
+    delivery_fee_method: str = 'separate',
     delivery_zone_name: str = '',
     delivery_fee: Decimal | int | float | str = 0,
     reseller_name: str = '',
@@ -331,73 +332,82 @@ def build_standard_order_caption(
     branch_name: str = '',
     customer_reference: str = '',
 ) -> str:
-    """Format a standardized Telegram-ready caption containing item(s), customer phone, and delivery address."""
-    lines: list[str] = [f'📦 Order {order_code}' if order_code else '📦 Order Summary']
-    total_amount = Decimal('0.00')
+    """Format a standardized Telegram-ready caption containing only item, phone (if set), price breakdown, and address."""
+    lines: list[str] = []
+    item_total = Decimal('0.00')
+    packaging_snippets: list[str] = []
 
     if len(items) <= 1:
         it = items[0] if items else {}
         qty = int(it.get('quantity') or 1)
         unit_price = Decimal(str(it.get('unit_price') or 0))
         line_total = (unit_price * qty).quantize(Decimal('0.01'))
-        total_amount = line_total
+        item_total = line_total
         name = str(it.get('name') or 'Product')
-        code = str(it.get('code') or '')
-        lines.append(f"🛍️ Item: {name}{f' ({code})' if code else ''} ×{qty}")
-        lines.append(f'💰 Price: {_fmt_caption_etb(line_total)}')
+        lines.append(f'🛍️ {name} ×{qty}')
         pkg_text = _format_item_packaging_caption(
             it.get('selected_options'),
             it.get('packaging_notes') or '',
             it.get('packaging_fee') or 0,
         )
         if pkg_text:
-            lines.append(f'🎁 Packaging: {pkg_text}')
+            packaging_snippets.append(pkg_text)
     else:
         lines.append('🛍️ Items:')
         for it in items:
             qty = int(it.get('quantity') or 1)
             unit_price = Decimal(str(it.get('unit_price') or 0))
             line_total = (unit_price * qty).quantize(Decimal('0.01'))
-            total_amount += line_total
+            item_total += line_total
             name = str(it.get('name') or 'Product')
-            lines.append(f'• {name} ×{qty} — {_fmt_caption_etb(line_total)}')
             pkg_text = _format_item_packaging_caption(
                 it.get('selected_options'),
                 it.get('packaging_notes') or '',
                 it.get('packaging_fee') or 0,
             )
+            bullet = f'• {name} ×{qty} — {_fmt_caption_etb(line_total)}'
             if pkg_text:
-                lines.append(f'  🎁 {pkg_text}')
-        lines.append(f'💰 Total: {_fmt_caption_etb(total_amount)}')
+                bullet += f' ({pkg_text})'
+            lines.append(bullet)
 
-    lines.append(f"👤 Customer: {(customer_name or '').strip() or 'Customer'}")
-    lines.append(f"📞 Phone: {(customer_phone or '').strip() or 'Not provided'}")
+    phone_clean = (customer_phone or '').strip()
+    if phone_clean:
+        lines.append(f'📞 Phone: {phone_clean}')
+
+    fee_dec = Decimal(str(delivery_fee or 0)).quantize(Decimal('0.01'))
+    has_delivery_fee = delivery_method == 'delivery' and fee_dec > Decimal('0.00')
+    is_included_del = has_delivery_fee and delivery_fee_method == 'included'
+    collect_total = item_total + (fee_dec if (has_delivery_fee and not is_included_del) else Decimal('0.00'))
+
+    price_parts: list[str] = []
+    if len(items) > 1:
+        if has_delivery_fee or packaging_snippets:
+            price_parts.append(f'Items: {_fmt_caption_etb(item_total)}')
+    elif has_delivery_fee or packaging_snippets:
+        price_parts.append(f'Item: {_fmt_caption_etb(item_total)}')
+
+    if packaging_snippets:
+        price_parts.append(f"Box/Packaging: {' | '.join(packaging_snippets)}")
+    if has_delivery_fee:
+        del_lbl = f'Delivery: {_fmt_caption_etb(fee_dec)} included' if is_included_del else f'Delivery: {_fmt_caption_etb(fee_dec)}'
+        price_parts.append(del_lbl)
+
+    if price_parts:
+        lines.append(f"💰 Price: {_fmt_caption_etb(collect_total)} ({' · '.join(price_parts)})")
+    else:
+        lines.append(f'💰 Price: {_fmt_caption_etb(collect_total)}')
 
     addr_clean = (customer_address or '').strip()
     zone_clean = (delivery_zone_name or '').strip()
-    fee_dec = Decimal(str(delivery_fee or 0)).quantize(Decimal('0.01'))
     if delivery_method == 'delivery':
         base_addr = addr_clean or zone_clean or 'Address not provided'
-        meta: list[str] = []
         if zone_clean and zone_clean.lower() not in base_addr.lower():
-            meta.append(f'Area: {zone_clean}')
-        if fee_dec > Decimal('0.00'):
-            meta.append(f'Delivery: {_fmt_caption_etb(fee_dec)}')
-        addr_line = f"{base_addr} ({' · '.join(meta)})" if meta else base_addr
+            addr_line = f'{base_addr} ({zone_clean})'
+        else:
+            addr_line = base_addr
     else:
         addr_line = addr_clean or (f'Shop pickup — {branch_name}' if branch_name else 'Shop pickup')
-    lines.append(f'📍 Delivery Address: {addr_line}')
-
-    if sales_channel == Order.SalesChannel.DIRECT_SHOP:
-        lines.append('🏬 Channel: Direct Shop Sale')
-    elif reseller_name:
-        suffix = ' (In-Shop Assisted)' if sales_channel == Order.SalesChannel.IN_SHOP_ASSISTED else ''
-        lines.append(f'🤝 Reseller: {reseller_name}{suffix}')
-
-    if branch_name:
-        lines.append(f'🏬 Branch: {branch_name}')
-    if (customer_reference or '').strip():
-        lines.append(f'📝 Note: {customer_reference.strip()}')
+    lines.append(f'📍 Address: {addr_line}')
 
     return '\n'.join(lines)
 

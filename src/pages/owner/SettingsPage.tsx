@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Save, Send, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Radio, RefreshCw, Save, Send, ShieldAlert } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PageHeader, SectionCard, Field } from '@/components/ui';
 import { Badge } from '@/components/Badges';
@@ -15,6 +15,7 @@ export default function SettingsPage() {
     verifyOwnerTelegramGroup,
     verifyTelegramPostingChannel,
     verifyOwnerPrivateTelegram,
+    detectTelegramChats,
     role,
   } = useStore();
   const [form, setForm] = useState<SettingsData>(settings);
@@ -25,6 +26,8 @@ export default function SettingsPage() {
   const [channelVerifyResult, setChannelVerifyResult] = useState<TelegramVerifyGroupResult | null>(null);
   const [verifyingPrivate, setVerifyingPrivate] = useState(false);
   const [privateResult, setPrivateResult] = useState<{ ok: boolean; detail: string } | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detectMsg, setDetectMsg] = useState('');
 
   useEffect(() => {
     setForm(settings);
@@ -86,6 +89,27 @@ export default function SettingsPage() {
       // Toast handled by store
     } finally {
       setVerifyingChannel(false);
+    }
+  };
+
+  const scanTelegramChats = async () => {
+    if (detecting) return;
+    setDetecting(true);
+    setDetectMsg('');
+    try {
+      const res = await detectTelegramChats({
+        chatInput: form.telegramPostingChannelId.trim() || undefined,
+        saveAsDefault: false,
+      });
+      if (res.discoveredChats.length > 0) {
+        setDetectMsg(`Detected ${res.discoveredChats.length} Telegram chat${res.discoveredChats.length === 1 ? '' : 's'}. Pick a Group or Channel below.`);
+      } else {
+        setDetectMsg('No channels or groups detected yet. Add the bot as Admin in your channel/group, then retry or paste its @handle.');
+      }
+    } catch (err) {
+      setDetectMsg(err instanceof Error ? err.message : 'Unable to detect Telegram chats.');
+    } finally {
+      setDetecting(false);
     }
   };
 
@@ -216,6 +240,62 @@ export default function SettingsPage() {
                 <p className={`text-xs font-medium ${privateResult.ok ? 'text-success' : 'text-danger'}`}>
                   {privateResult.detail}
                 </p>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-edge bg-surface-muted p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink flex items-center gap-1.5">
+                    <Radio size={15} className="text-accent shrink-0" /> Auto-detect Telegram channels &amp; groups
+                  </p>
+                  <p className="text-xs text-ink-muted">Add the bot as Admin in your channel or group, then click Detect.</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm shrink-0"
+                  disabled={detecting}
+                  onClick={() => void scanTelegramChats()}
+                >
+                  <RefreshCw size={12} className={detecting ? 'animate-spin' : ''} />
+                  {detecting ? 'Detecting...' : 'Detect chats'}
+                </button>
+              </div>
+              {detectMsg && <p className="text-xs text-ink-secondary">{detectMsg}</p>}
+              {(telegramDeliveryStatus?.discoveredChats ?? []).length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {(telegramDeliveryStatus?.discoveredChats ?? []).map((ch) => {
+                    const isChannel = ch.chatType === 'channel';
+                    const handle = ch.username ? `@${ch.username}` : ch.chatId;
+                    return (
+                      <button
+                        key={ch.chatId}
+                        type="button"
+                        onClick={() => {
+                          if (isChannel) {
+                            setForm((prev) => ({
+                              ...prev,
+                              telegramPostingChannelId: handle,
+                              telegramPostingChannelTitle: ch.title || prev.telegramPostingChannelTitle,
+                            }));
+                          } else {
+                            setForm((prev) => ({
+                              ...prev,
+                              telegramOwnerGroupId: ch.chatId,
+                              telegramOwnerGroupTitle: ch.title || prev.telegramOwnerGroupTitle,
+                            }));
+                          }
+                        }}
+                        className="btn-secondary btn-sm h-auto py-1.5 text-left"
+                      >
+                        <span className="text-xs font-medium text-ink">{ch.title}</span>
+                        <span className="text-[11px] font-mono text-ink-muted">
+                          {isChannel ? `Use Channel (${handle})` : `Use Group (${ch.chatId})`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
 

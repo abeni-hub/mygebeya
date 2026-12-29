@@ -125,13 +125,14 @@ class OrderSerializer(serializers.ModelSerializer):
     def get_assisted_by_name(self, obj) -> str:
         return obj.assisted_by.full_name if obj.assisted_by_id else ''
 
-    def _delivery_meta(self, obj) -> tuple[str, str, Decimal]:
+    def _delivery_meta(self, obj) -> tuple[str, str, Decimal, str]:
         drec = getattr(obj, 'delivery_record', None)
         if drec is not None:
             return (
                 drec.method or ('delivery' if obj.customer_address else 'pickup'),
                 drec.zone.name if drec.zone_id else '',
                 Decimal(drec.estimated_fee or 0),
+                drec.fee_method or 'separate',
             )
         sales_list = list(obj.sales.all()) if hasattr(obj, 'sales') else []
         if sales_list:
@@ -141,8 +142,9 @@ class OrderSerializer(serializers.ModelSerializer):
                 first.delivery_method or ('delivery' if obj.customer_address else 'pickup'),
                 first.delivery_zone.name if first.delivery_zone_id else '',
                 fee_sum,
+                first.delivery_fee_method or 'separate',
             )
-        return ('delivery' if (obj.customer_address or '').strip() else 'pickup', '', Decimal('0.00'))
+        return ('delivery' if (obj.customer_address or '').strip() else 'pickup', '', Decimal('0.00'), 'separate')
 
     def get_item_photo_url(self, obj) -> str:
         items = list(obj.items.all())
@@ -161,7 +163,7 @@ class OrderSerializer(serializers.ModelSerializer):
         return f'{self._delivery_meta(obj)[2]:.2f}'
 
     def get_standard_caption(self, obj) -> str:
-        method, zone_name, fee = self._delivery_meta(obj)
+        method, zone_name, fee, fee_method = self._delivery_meta(obj)
         items_payload = [
             {
                 'name': it.product_name_snapshot,
@@ -181,6 +183,7 @@ class OrderSerializer(serializers.ModelSerializer):
             customer_phone=obj.customer_phone,
             customer_address=obj.customer_address,
             delivery_method=method,
+            delivery_fee_method=fee_method,
             delivery_zone_name=zone_name,
             delivery_fee=fee,
             reseller_name=self.get_reseller_name(obj),
@@ -195,7 +198,7 @@ class OrderCreateSerializer(serializers.Serializer):
     reservation = serializers.UUIDField(required=False, allow_null=True)
     reseller = serializers.UUIDField(required=False, allow_null=True)
     sales_channel = serializers.ChoiceField(choices=Order.SalesChannel.values, required=False, default=Order.SalesChannel.RESELLER_DIRECT)
-    customer_name = serializers.CharField(max_length=150)
+    customer_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
     customer_phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
     customer_address = serializers.CharField(required=False, allow_blank=True, default='')
     customer_reference = serializers.CharField(required=False, allow_blank=True, default='')

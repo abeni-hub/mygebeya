@@ -341,7 +341,6 @@ function ReservationForm({
   onCancel: () => void;
 }) {
   const [quantity, setQuantity] = useState(1);
-  const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -349,11 +348,10 @@ function ReservationForm({
 
   const submit = async () => {
     if (saving) return;
-    if (!name.trim()) return setError('Customer name is required.');
     setError('');
     setSaving(true);
     try {
-      await onSubmit(quantity, name.trim(), phone.trim(), note.trim());
+      await onSubmit(quantity, '', phone.trim(), note.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to send reservation.');
     } finally {
@@ -363,20 +361,16 @@ function ReservationForm({
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-ink-muted">Customer details are optional for a quick inquiry — a name is needed to hold stock.</p>
+      <p className="text-sm text-ink-muted">Reserve available units at the branch for your buyer.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="label">Quantity</label>
           <input className="input" type="number" min={1} value={quantity} onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))} />
         </div>
         <div>
-          <label className="label">Customer name</label>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Abebe Kebede" />
+          <label className="label">Phone (optional)</label>
+          <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+251 9.. ... ..." />
         </div>
-      </div>
-      <div>
-        <label className="label">Customer phone (optional)</label>
-        <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+251 9.. ... ..." />
       </div>
       <div>
         <label className="label">Note (optional)</label>

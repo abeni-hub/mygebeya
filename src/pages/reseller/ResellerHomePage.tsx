@@ -86,7 +86,9 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
                     {thumbUrl && <img src={thumbUrl} alt={product?.name ?? ''} className="w-10 h-10 rounded-lg object-cover border border-edge shrink-0" loading="lazy" decoding="async" />}
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-ink truncate">{product?.name ?? s.productName ?? 'Manual sale'} ×{s.quantity}</p>
-                      <p className="text-xs text-ink-muted">{s.customerName || 'Walk-in customer'} · {relativeTime(s.createdAt)}</p>
+                      <p className="text-xs text-ink-muted">
+                        {s.customerPhone ? `${s.customerPhone} · ` : ''}{relativeTime(s.createdAt)}
+                      </p>
                     </div>
                     <div className="text-right shrink-0 ml-auto">
                       <p className="text-sm font-semibold text-ink">{formatETB(resellerEarningsOf(s))}</p>
@@ -109,7 +111,7 @@ export default function ResellerHomePage({ setPage }: { setPage: (p: string) => 
               <li key={r.id} className="px-4 sm:px-5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-ink truncate">{products.find((p) => p.id === r.productId)?.name ?? r.productId} · {r.quantity} unit{r.quantity > 1 ? 's' : ''}</p>
-                  <p className="text-xs text-ink-muted">{r.customerName} · {relativeTime(r.createdAt)}</p>
+                  <p className="text-xs text-ink-muted">{r.customerPhone ? `${r.customerPhone} · ` : ''}{relativeTime(r.createdAt)}</p>
                 </div>
                 <ReservationBadge status={r.status} />
               </li>

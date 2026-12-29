@@ -269,7 +269,7 @@ def create_sale(
     branch: Branch,
     quantity: int,
     unit_price: Decimal,
-    customer_name: str,
+    customer_name: str = '',
     customer_phone: str = '',
     customer_reference: str = '',
     delivery_method: str = 'pickup',
@@ -539,7 +539,7 @@ def create_in_shop_checkout(
     branch: Branch,
     sales_channel: str,
     reseller=None,
-    customer_name: str,
+    customer_name: str = '',
     customer_phone: str = '',
     customer_address: str = '',
     customer_reference: str = '',
@@ -1197,7 +1197,7 @@ def create_manual_sale(
         completed_dt = timezone.make_aware(datetime.combine(sale_date, time(12, 0)), tz)
         target_week_key = week_key_of(sale_date)
 
-    eff_cust_name = (customer_name or '').strip() or 'Walk-in customer'
+    eff_cust_name = (customer_name or '').strip()
     initial_del_status = DeliveryRecord.Status.DELIVERED if complete_immediately else DeliveryRecord.Status.PENDING
 
     order = Order.objects.create(

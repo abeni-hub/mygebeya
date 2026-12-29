@@ -13,23 +13,23 @@ from apps.notifications.services import emit_notification
 from apps.orders.services import _fmt_caption_etb
 from apps.organizations.models import OrganizationSettings
 from apps.promotions.services import resolve_active_customer_promo_for_product
-from .models import ScheduledTelegramPost
-from .telegram import send_telegram_photo_detailed
+from .models import ScheduledTelegramPost, TelegramDiscoveredChat
+from .telegram import (
+    format_telegram_api_error,
+    normalize_telegram_target_candidates,
+    send_telegram_photo_detailed,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def normalize_telegram_target(raw: str) -> str:
-    val = (raw or '').strip()
-    if not val:
+    candidates, err = normalize_telegram_target_candidates(raw)
+    if err:
+        raise DomainError(err)
+    if not candidates:
         return ''
-    for prefix in ('https://t.me/', 'http://t.me/', 't.me/'):
-        if val.lower().startswith(prefix):
-            val = val[len(prefix):].strip('/')
-            break
-    if val and not val.startswith('@') and not val.lstrip('-').isdigit():
-        val = f'@{val}'
-    return val
+    return candidates[0]
 
 
 def format_default_product_post_caption(product: Product) -> str:
@@ -66,28 +66,57 @@ def format_default_product_post_caption(product: Product) -> str:
     return '\n'.join(lines)
 
 
+def _resolve_discovered_chat_id(*, organization, target: str) -> str:
+    clean = (target or '').strip()
+    if not clean:
+        return ''
+    qs = TelegramDiscoveredChat.objects.filter(organization=organization)
+    if clean.startswith('@'):
+        match = qs.filter(username__iexact=clean.lstrip('@')).first()
+        if match:
+            return match.chat_id
+    match = qs.filter(chat_id=clean).first()
+    if match:
+        return match.chat_id
+    if clean.isdigit() and len(clean) >= 6:
+        match_neg = qs.filter(chat_id=f'-100{clean}').first()
+        if match_neg:
+            return match_neg.chat_id
+    return clean
+
+
 def resolve_post_target_chat_id(*, organization, user, destination: str, explicit_target: str = '') -> str:
     if destination == ScheduledTelegramPost.Destination.CHANNEL:
-        clean = normalize_telegram_target(explicit_target)
-        if clean:
-            return clean
+        raw_val = (explicit_target or '').strip()
+        if raw_val:
+            clean = normalize_telegram_target(raw_val)
+            return _resolve_discovered_chat_id(organization=organization, target=clean)
         org_settings = OrganizationSettings.objects.filter(organization=organization).first()
-        fallback = normalize_telegram_target(org_settings.telegram_posting_channel_id if org_settings else '')
-        if not fallback:
-            raise DomainError('Enter a Telegram @channel / chat ID or save a default posting channel in Settings.')
-        return fallback
+        fallback_raw = (org_settings.telegram_posting_channel_id if org_settings else '').strip()
+        if not fallback_raw:
+            raise DomainError('Enter a Telegram @channel / chat ID, click Detect Chats, or save a default posting channel in Settings.')
+        clean = normalize_telegram_target(fallback_raw)
+        return _resolve_discovered_chat_id(organization=organization, target=clean)
 
     if destination == ScheduledTelegramPost.Destination.OWNER_GROUP:
         explicit = (explicit_target or '').strip()
         if explicit:
-            return explicit
+            clean = normalize_telegram_target(explicit)
+            return _resolve_discovered_chat_id(organization=organization, target=clean)
         org_settings = OrganizationSettings.objects.filter(organization=organization).first()
         group_id = (
             (org_settings.telegram_owner_group_id if org_settings else '')
             or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')
         ).strip()
         if not group_id:
-            raise DomainError('Owner Telegram group chat ID is not configured in Settings.')
+            discovered_grp = (
+                TelegramDiscoveredChat.objects.filter(organization=organization, chat_type__in=['group', 'supergroup'])
+                .order_by('-last_seen_at')
+                .first()
+            )
+            if discovered_grp:
+                return discovered_grp.chat_id
+            raise DomainError('Owner Telegram group chat ID is not configured in Settings (click Detect Chats after adding the bot).')
         return group_id
 
     if destination == ScheduledTelegramPost.Destination.MY_TELEGRAM:
@@ -167,8 +196,25 @@ def dispatch_scheduled_post_by_id(post_id, *, allow_failed: bool = False) -> Sch
             mime_type=img.mime_type,
             caption=caption,
         )
+        if not send_res.get('ok') and str(resolved_target).isdigit() and len(str(resolved_target)) >= 6:
+            retry_target = f'-100{resolved_target}'
+            retry_res = send_telegram_photo_detailed(
+                chat_id=retry_target,
+                photo_url=img.url,
+                storage_key=img.storage_key,
+                mime_type=img.mime_type,
+                caption=caption,
+            )
+            if retry_res.get('ok'):
+                resolved_target = retry_target
+                send_res = retry_res
         if not send_res.get('ok'):
-            error_text = send_res.get('error') or 'Failed to deliver photo to Telegram.'
+            bot_username = getattr(settings, 'TELEGRAM_BOT_USERNAME', '')
+            error_text = format_telegram_api_error(
+                send_res.get('error') or 'Failed to deliver photo to Telegram.',
+                target=str(resolved_target),
+                bot_username=bot_username,
+            )
     except DomainError as exc:
         error_text = str(exc)
     except Exception as exc:

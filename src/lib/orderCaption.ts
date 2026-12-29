@@ -24,10 +24,11 @@ export interface CaptionOrderItemInput {
 export interface StandardOrderCaptionInput {
   orderCode?: string;
   items: CaptionOrderItemInput[];
-  customerName: string;
+  customerName?: string;
   customerPhone?: string;
   customerAddress?: string;
   deliveryMethod?: DeliveryMethod;
+  deliveryFeeMethod?: DeliveryFeeMethod;
   deliveryZoneName?: string;
   deliveryFee?: number;
   resellerName?: string;
@@ -72,66 +73,78 @@ export function formatPackagingSummary(
 }
 
 export function formatOrderCaption(input: StandardOrderCaptionInput): string {
-  const lines: string[] = [input.orderCode ? `📦 Order ${input.orderCode}` : '📦 Order Summary'];
+  const lines: string[] = [];
   const items = input.items.length > 0 ? input.items : [];
+  let itemTotal = 0;
+  const packagingSnippets: string[] = [];
 
   if (items.length <= 1) {
     const it = items[0];
     if (it) {
-      const lineTotal = Number(it.unitPrice || 0) * Math.max(1, it.quantity || 1);
-      lines.push(`🛍️ Item: ${it.name}${it.code ? ` (${it.code})` : ''} ×${it.quantity}`);
-      lines.push(`💰 Price: ${formatCaptionETB(lineTotal)}`);
+      const qty = Math.max(1, it.quantity || 1);
+      itemTotal = Number(it.unitPrice || 0) * qty;
+      lines.push(`🛍️ ${it.name} ×${qty}`);
       const pkgText = formatPackagingSummary(it.selectedOptions, it.packagingNotes, it.packagingFee);
-      if (pkgText) lines.push(`🎁 Packaging: ${pkgText}`);
+      if (pkgText) packagingSnippets.push(pkgText);
     }
   } else {
-    let total = 0;
     lines.push('🛍️ Items:');
     for (const it of items) {
-      const lineTotal = Number(it.unitPrice || 0) * Math.max(1, it.quantity || 1);
-      total += lineTotal;
-      lines.push(`• ${it.name} ×${it.quantity} — ${formatCaptionETB(lineTotal)}`);
+      const qty = Math.max(1, it.quantity || 1);
+      const lineTotal = Number(it.unitPrice || 0) * qty;
+      itemTotal += lineTotal;
       const pkgText = formatPackagingSummary(it.selectedOptions, it.packagingNotes, it.packagingFee);
-      if (pkgText) lines.push(`  🎁 ${pkgText}`);
+      lines.push(`• ${it.name} ×${qty} — ${formatCaptionETB(lineTotal)}${pkgText ? ` (${pkgText})` : ''}`);
     }
-    lines.push(`💰 Total: ${formatCaptionETB(total)}`);
   }
 
-  lines.push(`👤 Customer: ${input.customerName.trim() || 'Customer'}`);
-  lines.push(`📞 Phone: ${input.customerPhone?.trim() || 'Not provided'}`);
+  const phoneClean = input.customerPhone?.trim() || '';
+  if (phoneClean) {
+    lines.push(`📞 Phone: ${phoneClean}`);
+  }
 
+  const feeNum = Number(input.deliveryFee ?? 0);
   const addrClean = input.customerAddress?.trim() || '';
   const zoneClean = input.deliveryZoneName?.trim() || '';
-  const feeNum = Number(input.deliveryFee ?? 0);
   const method = input.deliveryMethod ?? (addrClean ? 'delivery' : 'pickup');
+  const hasDeliveryFee = method === 'delivery' && feeNum > 0;
+  const isIncludedDelivery = hasDeliveryFee && input.deliveryFeeMethod === 'included';
+  const collectTotal = itemTotal + (hasDeliveryFee && !isIncludedDelivery ? feeNum : 0);
+
+  const priceParts: string[] = [];
+  if (items.length > 1) {
+    if (hasDeliveryFee || packagingSnippets.length > 0) {
+      priceParts.push(`Items: ${formatCaptionETB(itemTotal)}`);
+    }
+  } else if (hasDeliveryFee || packagingSnippets.length > 0) {
+    priceParts.push(`Item: ${formatCaptionETB(itemTotal)}`);
+  }
+  if (packagingSnippets.length > 0) {
+    priceParts.push(`Box/Packaging: ${packagingSnippets.join(' | ')}`);
+  }
+  if (hasDeliveryFee) {
+    priceParts.push(
+      isIncludedDelivery
+        ? `Delivery: ${formatCaptionETB(feeNum)} included`
+        : `Delivery: ${formatCaptionETB(feeNum)}`,
+    );
+  }
+  lines.push(
+    priceParts.length > 0
+      ? `💰 Price: ${formatCaptionETB(collectTotal)} (${priceParts.join(' · ')})`
+      : `💰 Price: ${formatCaptionETB(collectTotal)}`,
+  );
 
   if (method === 'delivery') {
     const baseAddr = addrClean || zoneClean || 'Address not provided';
-    const meta: string[] = [];
-    if (zoneClean && !baseAddr.toLowerCase().includes(zoneClean.toLowerCase())) {
-      meta.push(`Area: ${zoneClean}`);
-    }
-    if (feeNum > 0) {
-      meta.push(`Delivery: ${formatCaptionETB(feeNum)}`);
-    }
-    lines.push(`📍 Delivery Address: ${meta.length > 0 ? `${baseAddr} (${meta.join(' · ')})` : baseAddr}`);
+    const addrLine =
+      zoneClean && !baseAddr.toLowerCase().includes(zoneClean.toLowerCase())
+        ? `${baseAddr} (${zoneClean})`
+        : baseAddr;
+    lines.push(`📍 Address: ${addrLine}`);
   } else {
     const pickupAddr = addrClean || (input.branchName ? `Shop pickup — ${input.branchName}` : 'Shop pickup');
-    lines.push(`📍 Delivery Address: ${pickupAddr}`);
-  }
-
-  if (input.salesChannel === 'direct-shop') {
-    lines.push('🏬 Channel: Direct Shop Sale');
-  } else if (input.resellerName?.trim()) {
-    const suffix = input.salesChannel === 'in-shop-assisted' ? ' (In-Shop Assisted)' : '';
-    lines.push(`🤝 Reseller: ${input.resellerName.trim()}${suffix}`);
-  }
-
-  if (input.branchName?.trim()) {
-    lines.push(`🏬 Branch: ${input.branchName.trim()}`);
-  }
-  if (input.customerReference?.trim()) {
-    lines.push(`📝 Note: ${input.customerReference.trim()}`);
+    lines.push(`📍 Address: ${pickupAddr}`);
   }
 
   return lines.join('\n');
@@ -213,6 +226,7 @@ export function resolveSaleCaption(
     customerPhone: sale.customerPhone,
     customerAddress: sale.customerAddress ?? '',
     deliveryMethod: sale.deliveryMethod,
+    deliveryFeeMethod: sale.deliveryFeeMethod,
     deliveryZoneName: sale.deliveryZoneName || zone?.name || '',
     deliveryFee: sale.deliveryFee,
     resellerName: sale.resellerName || reseller?.name || '',
@@ -266,9 +280,8 @@ export function formatProductPhotoCaption(
         : '✅ Currently Available'
       : '❌ Currently Sold Out',
   );
-  if (opts?.customerName?.trim()) lines.push(`👤 Customer: ${opts.customerName.trim()}`);
   if (opts?.customerPhone?.trim()) lines.push(`📞 Phone: ${opts.customerPhone.trim()}`);
-  if (opts?.customerAddress?.trim()) lines.push(`📍 Delivery Address: ${opts.customerAddress.trim()}`);
+  if (opts?.customerAddress?.trim()) lines.push(`📍 Address: ${opts.customerAddress.trim()}`);
   return lines.join('\n');
 }
 

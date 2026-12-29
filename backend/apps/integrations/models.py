@@ -97,3 +97,31 @@ class ScheduledTelegramPost(TimeStampedUUIDModel):
 
     def __str__(self) -> str:
         return f'TGPost({self.product.name} -> {self.destination} [{self.status}])'
+
+
+class TelegramDiscoveredChat(TimeStampedUUIDModel):
+    """Channels and groups where the Telegram bot has been added or verified."""
+
+    organization = models.ForeignKey(
+        'organizations.Organization',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='discovered_telegram_chats',
+    )
+    chat_id = models.CharField(max_length=64, unique=True)
+    chat_type = models.CharField(max_length=24, default='channel')
+    title = models.CharField(max_length=255, blank=True, default='')
+    username = models.CharField(max_length=128, blank=True, default='')
+    bot_status = models.CharField(max_length=32, default='member')
+    can_post_messages = models.BooleanField(default=False)
+    added_by_tg_id = models.BigIntegerField(null=True, blank=True, db_index=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-last_seen_at', 'title']
+
+    def __str__(self) -> str:
+        label = self.title or (f'@{self.username}' if self.username else self.chat_id)
+        return f'{label} ({self.chat_id})'
+

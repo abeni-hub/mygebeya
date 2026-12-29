@@ -24,7 +24,7 @@ from apps.orders.services import _fmt_caption_etb
 from apps.organizations.models import OrganizationSettings
 from apps.sales.models import Sale
 from apps.sales.serializers import SaleSerializer
-from .models import ScheduledTelegramPost, TelegramIdentity, TelegramWebhookEvent
+from .models import ScheduledTelegramPost, TelegramDiscoveredChat, TelegramIdentity, TelegramWebhookEvent
 from .posting import (
     cancel_scheduled_telegram_post,
     create_scheduled_telegram_post,
@@ -40,10 +40,16 @@ from .serializers import (
 )
 from .telegram import (
     build_bot_command_response,
+    format_telegram_api_error,
     inspect_telegram_chat_permissions,
+    list_discovered_chats_for_org,
+    looks_like_phone_number,
+    normalize_telegram_target_candidates,
+    record_discovered_chat_from_update,
     send_telegram_message,
     send_telegram_message_detailed,
     send_telegram_photo_detailed,
+    sync_telegram_chats_for_org,
     verify_telegram_webapp_init_data,
 )
 
@@ -199,12 +205,33 @@ class TelegramWebhookView(APIView):
             return Response({'detail': 'Missing update_id.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Prevent duplicate update processing
+        ev_type = (
+            'my_chat_member' if 'my_chat_member' in update
+            else 'channel_post' if 'channel_post' in update or 'edited_channel_post' in update
+            else 'message' if 'message' in update
+            else 'other'
+        )
         _, created = TelegramWebhookEvent.objects.get_or_create(
             update_id=int(update_id),
-            defaults={'event_type': 'message' if 'message' in update else 'other'},
+            defaults={'event_type': ev_type},
         )
         if not created:
             return Response({'ok': True, 'duplicate': True}, status=status.HTTP_200_OK)
+
+        # Auto-discover channels and groups when bot is added or posts in a channel
+        if 'my_chat_member' in update:
+            mcm = update['my_chat_member'] or {}
+            record_discovered_chat_from_update(
+                chat=mcm.get('chat') or {},
+                bot_member=mcm.get('new_chat_member') or {},
+                from_user=mcm.get('from') or {},
+            )
+            return Response({'ok': True, 'discovered_chat': True}, status=status.HTTP_200_OK)
+
+        channel_post = update.get('channel_post') or update.get('edited_channel_post')
+        if channel_post:
+            record_discovered_chat_from_update(chat=channel_post.get('chat') or {})
+            return Response({'ok': True, 'discovered_channel_post': True}, status=status.HTTP_200_OK)
 
         message = update.get('message')
         if not message:
@@ -217,8 +244,9 @@ class TelegramWebhookView(APIView):
         tg_user_id = from_user.get('id')
         text = message.get('text', '')
 
-        # In group chats only respond to /chatid to assist owner configuration; never leak private org data
+        # In group chats record discovered group and respond to /chatid without leaking org data
         if chat_type != 'private':
+            record_discovered_chat_from_update(chat=chat, from_user=from_user)
             if chat_id and (text or '').strip().split()[0].split('@')[0].lower() == '/chatid':
                 send_telegram_message(
                     chat_id=chat_id,
@@ -229,6 +257,9 @@ class TelegramWebhookView(APIView):
             return Response({'ok': True}, status=status.HTTP_200_OK)
 
         cache.set(f'tg_private_started:{tg_user_id}', int(chat_id), timeout=60 * 60 * 24 * 30)
+        uname = (from_user.get('username') or '').strip().lstrip('@').lower()
+        if uname:
+            cache.set(f'tg_private_started_username:{uname}', int(chat_id), timeout=60 * 60 * 24 * 30)
         identity = TelegramIdentity.objects.select_related('user').filter(telegram_user_id=tg_user_id).first()
         if identity and identity.chat_id != chat_id:
             identity.chat_id = chat_id
@@ -291,6 +322,7 @@ def get_telegram_delivery_status_for_org(organization) -> dict:
         'owner_linked': owner_linked,
         'owner_private_ready': owner_private_ready,
         'owner_instruction': owner_instruction,
+        'discovered_chats': list_discovered_chats_for_org(organization=organization),
     }
 
 
@@ -300,6 +332,39 @@ class TelegramDeliveryStatusView(APIView):
     def get(self, request):
         data = get_telegram_delivery_status_for_org(request.user.organization)
         return Response(data)
+
+
+class TelegramDetectChatsView(APIView):
+    """Detect Telegram channels and groups automatically or verify & save a pasted @handle / chat ID."""
+
+    permission_classes = [IsBranchStaffOrAbove]
+
+    def get(self, request):
+        chats, _ = sync_telegram_chats_for_org(organization=request.user.organization)
+        return Response(
+            {
+                'discovered_chats': chats,
+                'delivery_status': get_telegram_delivery_status_for_org(request.user.organization),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        chat_input = str(request.data.get('chat_input') or '').strip()
+        save_as_default = bool(request.data.get('save_as_default', False)) and request.user.role == User.Role.OWNER
+        chats, verification = sync_telegram_chats_for_org(
+            organization=request.user.organization,
+            explicit_chat_input=chat_input,
+            save_as_default=save_as_default,
+        )
+        return Response(
+            {
+                'discovered_chats': chats,
+                'verification': verification,
+                'delivery_status': get_telegram_delivery_status_for_org(request.user.organization),
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class TelegramVerifyGroupView(APIView):
@@ -321,11 +386,25 @@ class TelegramVerifyGroupView(APIView):
             )
         else:
             target_id = (
-                str(raw_id).strip()
+                normalize_telegram_target(str(raw_id))
                 if raw_id is not None and str(raw_id).strip()
                 else (org_settings.telegram_owner_group_id or getattr(settings, 'TELEGRAM_OWNER_GROUP_ID', '')).strip()
             )
         result = inspect_telegram_chat_permissions(chat_id=target_id)
+        if result.get('chat_id') and result.get('chat_title'):
+            ctype = (result.get('chat_type') or target_kind or 'channel').lower()
+            if ctype in ('channel', 'supergroup', 'group'):
+                TelegramDiscoveredChat.objects.update_or_create(
+                    chat_id=str(result['chat_id']),
+                    defaults={
+                        'organization': org,
+                        'chat_type': ctype,
+                        'title': str(result.get('chat_title') or '')[:255],
+                        'username': str(result.get('username') or '').lstrip('@')[:128],
+                        'bot_status': str(result.get('member_status') or 'administrator')[:32],
+                        'can_post_messages': bool(result.get('can_send_messages')),
+                    },
+                )
         if result.get('ok') and result.get('chat_title') and not raw_id:
             if target_kind == 'channel':
                 if org_settings.telegram_posting_channel_title != result['chat_title']:
@@ -459,11 +538,51 @@ class TelegramSendPhotoView(APIView):
                 raise DomainError('Owner Telegram group chat ID is not configured in Settings.')
         else:
             raw_chat = (request.data.get('chat_id') or '').strip()
-            if not raw_chat:
-                raise DomainError('Provide a Telegram @channel, @username, or chat ID.')
-            if not raw_chat.startswith('@') and not raw_chat.lstrip('-').isdigit():
-                raw_chat = f'@{raw_chat}'
-            target_chat_id = raw_chat
+            candidates, prep_err = normalize_telegram_target_candidates(raw_chat)
+            if prep_err:
+                raise DomainError(prep_err)
+            if not candidates:
+                raise DomainError('Provide a valid Telegram @channel, @username, or chat ID.')
+
+            resolved = None
+            raw_cand = candidates[0]
+            # 1. Resolve matching phone or @username among bot-started/linked users or discovered chats in org
+            if looks_like_phone_number(raw_cand):
+                norm_digits = ''.join(ch for ch in raw_cand if ch.isdigit())
+                tail9 = norm_digits[-9:] if len(norm_digits) >= 9 else ''
+                if tail9:
+                    ident_match = (
+                        TelegramIdentity.objects.filter(
+                            user__organization=request.user.organization,
+                            user__phone__endswith=tail9,
+                        ).first()
+                    )
+                    if ident_match:
+                        resolved = ident_match.chat_id or ident_match.telegram_user_id
+                if resolved is None:
+                    raise DomainError(
+                        format_telegram_api_error('Bad Request: chat not found', target=raw_cand, bot_username=bot_username)
+                    )
+            elif raw_cand.startswith('@'):
+                uname_clean = raw_cand.lstrip('@')
+                ident_match = TelegramIdentity.objects.filter(
+                    user__organization=request.user.organization,
+                    username__iexact=uname_clean,
+                ).first()
+                if ident_match:
+                    resolved = ident_match.chat_id or ident_match.telegram_user_id
+                else:
+                    cached_started = cache.get(f'tg_private_started_username:{uname_clean.lower()}')
+                    if cached_started:
+                        resolved = int(cached_started)
+                    else:
+                        disc = TelegramDiscoveredChat.objects.filter(
+                            organization=request.user.organization,
+                            username__iexact=uname_clean,
+                        ).first()
+                        if disc:
+                            resolved = disc.chat_id
+            target_chat_id = resolved if resolved is not None else raw_cand
 
         caption = (request.data.get('caption') or '').strip()
         if not caption:
@@ -499,9 +618,26 @@ class TelegramSendPhotoView(APIView):
             mime_type=img.mime_type,
             caption=caption,
         )
+        if not result.get('ok') and str(target_chat_id).isdigit() and len(str(target_chat_id)) >= 6:
+            retry_id = f'-100{target_chat_id}'
+            retry_res = send_telegram_photo_detailed(
+                chat_id=retry_id,
+                photo_url=img.url,
+                storage_key=img.storage_key,
+                mime_type=img.mime_type,
+                caption=caption,
+            )
+            if retry_res.get('ok'):
+                target_chat_id = retry_id
+                result = retry_res
         if not result.get('ok'):
+            err_msg = format_telegram_api_error(
+                result.get('error') or 'Failed to send photo via Telegram bot.',
+                target=str(target_chat_id),
+                bot_username=bot_username,
+            )
             return Response(
-                {'detail': result.get('error') or 'Failed to send photo via Telegram bot.'},
+                {'detail': err_msg},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
