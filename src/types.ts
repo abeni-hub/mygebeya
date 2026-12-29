@@ -671,6 +671,9 @@ export interface TelegramVerifyGroupResult {
   can_send_messages: boolean;
   chat_id: string;
   chat_title: string;
+  username?: string;
+  chat_type?: string;
+  member_status?: string;
   bot_username?: string;
   detail: string;
 }

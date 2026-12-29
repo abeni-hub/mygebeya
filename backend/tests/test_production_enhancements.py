@@ -1231,14 +1231,14 @@ def test_phase2_standardized_order_caption_photo_sharing_and_bot_send(
     assert uploaded_img_id or sale_res.data['product_image_url']
     assert sale_res.data['product_image_url']
     for expected in (
-        f"Order {sale_res.data['order_code']}",
-        'Tissot PRX Powermatic 80',
-        '+251911223344',
-        'Atlas Hotel Road, Bldg 4',
-        'Area: Bole Medhanialem',
-        'Delivery: 200 ETB',
+        'Tissot PRX Powermatic 80 ×1',
+        '📞 Phone: +251911223344',
+        '💰 Price: 7,700 ETB (Item: 7,500 ETB · Delivery: 200 ETB)',
+        '📍 Address: Atlas Hotel Road, Bldg 4 (Bole Medhanialem)',
     ):
         assert expected in sale_res.data['standard_caption']
+    for unwanted in ('👤 Customer:', '🤝 Reseller:', '🏬 Channel:', '🏬 Branch:'):
+        assert unwanted not in sale_res.data['standard_caption']
 
     # Order endpoint returns matching item photo URLs, delivery details, and identical standard_caption
     order_res = api_client.get(f"/api/v1/orders/{sale_res.data['order']}/")
@@ -2131,5 +2131,218 @@ def test_phase5_manual_sale_entry_and_reseller_leaderboard(
     assert other_entry['is_me'] is False
     assert other_entry['phone'] == ''
     assert other_entry['total_commission'] is None
+
+
+@pytest.mark.django_db
+def test_telegram_chat_discovery_and_streamlined_order_validation(
+    api_client, org, owner_user, reseller_one, branches, settings, tmp_path
+):
+    from io import BytesIO
+    from PIL import Image
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from apps.delivery.models import DeliveryZone
+    from apps.integrations.models import TelegramDiscoveredChat
+    from apps.organizations.models import OrganizationSettings
+
+    settings.MEDIA_ROOT = str(tmp_path)
+    settings.TELEGRAM_BOT_TOKEN = '999999:CHAT_FIX_TOKEN'
+    settings.TELEGRAM_BOT_USERNAME = 'MyGebeyaFixBot'
+    settings.TELEGRAM_WEBHOOK_SECRET = 'webhook-secret-test-999'
+
+    branch = branches['main']
+    zone = DeliveryZone.objects.create(organization=org, name='Bole', sub_city='Bole', estimated_fee=Decimal('150.00'))
+
+    group = ProductOptionGroup.objects.create(
+        organization=org, name='Watch Packaging', selection_mode='single', is_required=True, categories=['Watches'], active=True
+    )
+    small_box = ProductOptionChoice.objects.create(group=group, label='Small Watch Box', price=Decimal('300.00'), display_order=1)
+
+    watch, _ = create_product(
+        organization=org,
+        user=owner_user,
+        name='Citizen Eco-Drive',
+        category='Watches',
+        buying_price=3500,
+        selling_price=5000,
+        wholesale_price=5000,
+        points=3,
+        branch=branch,
+        initial_quantity=5,
+    )
+    buf = BytesIO()
+    Image.new('RGB', (32, 32), color=(40, 80, 120)).save(buf, format='JPEG')
+    buf.seek(0)
+    api_client.force_authenticate(user=owner_user)
+    api_client.post(
+        '/api/v1/product-images/upload-direct/',
+        {'product': str(watch.id), 'file': SimpleUploadedFile('citizen.jpg', buf.getvalue(), content_type='image/jpeg'), 'is_primary': 'true'},
+        format='multipart',
+    )
+
+    # 1. Pickup sale requires NEITHER customer_name NOR customer_phone across Reseller, In-Shop, and Manual flows
+    api_client.force_authenticate(user=reseller_one)
+    pickup_res = api_client.post('/api/v1/sales/', {
+        'product': str(watch.id),
+        'branch': str(branch.id),
+        'quantity': 1,
+        'unit_price': '6200.00',
+        'delivery_method': 'pickup',
+        'complete_immediately': True,
+        'selected_options': [{'group_id': str(group.id), 'choice_id': str(small_box.id)}],
+    }, format='json')
+    assert pickup_res.status_code == 201, pickup_res.data
+    assert pickup_res.data['customer_name'] == ''
+    assert pickup_res.data['customer_phone'] == ''
+    assert '📞 Phone:' not in pickup_res.data['standard_caption']
+    assert 'Citizen Eco-Drive ×1' in pickup_res.data['standard_caption']
+    assert 'Small Watch Box (300 ETB)' in pickup_res.data['standard_caption']
+    assert '📍 Address: Shop pickup' in pickup_res.data['standard_caption']
+
+    api_client.force_authenticate(user=owner_user)
+    inshop_pickup = api_client.post('/api/v1/sales/in-shop-checkout/', {
+        'sales_channel': 'direct-shop',
+        'branch': str(branch.id),
+        'delivery_method': 'pickup',
+        'items': [{'product': str(watch.id), 'quantity': 1, 'unit_price': '6000.00', 'selected_options': [{'group_id': str(group.id), 'choice_id': str(small_box.id)}]}],
+    }, format='json')
+    assert inshop_pickup.status_code == 201, inshop_pickup.data
+
+    manual_pickup = api_client.post('/api/v1/sales/manual-entry/', {
+        'reseller': str(reseller_one.id),
+        'branch': str(branch.id),
+        'product_name': 'Unposted Band',
+        'quantity': 1,
+        'unit_price': '1500.00',
+        'wholesale_price': '1000.00',
+        'points_per_unit': 1,
+        'delivery_method': 'pickup',
+    }, format='json')
+    assert manual_pickup.status_code == 201, manual_pickup.data
+    assert manual_pickup.data['customer_name'] == ''
+    assert manual_pickup.data['customer_phone'] == ''
+
+    # 2. Delivery sale removes customer_name requirement; ONLY customer_phone is required
+    api_client.force_authenticate(user=reseller_one)
+    del_missing_phone = api_client.post('/api/v1/sales/', {
+        'product': str(watch.id),
+        'branch': str(branch.id),
+        'quantity': 1,
+        'unit_price': '6500.00',
+        'delivery_method': 'delivery',
+        'delivery_zone': str(zone.id),
+        'selected_options': [{'group_id': str(group.id), 'choice_id': str(small_box.id)}],
+    }, format='json')
+    assert del_missing_phone.status_code == 400
+    assert 'customer_phone' in str(del_missing_phone.data)
+
+    del_ok = api_client.post('/api/v1/sales/', {
+        'product': str(watch.id),
+        'branch': str(branch.id),
+        'quantity': 1,
+        'unit_price': '6500.00',
+        'customer_phone': '+251911445566',
+        'delivery_method': 'delivery',
+        'delivery_fee_method': 'separate',
+        'delivery_zone': str(zone.id),
+        'customer_address': 'Atlas Street 12',
+        'selected_options': [{'group_id': str(group.id), 'choice_id': str(small_box.id)}],
+    }, format='json')
+    assert del_ok.status_code == 201, del_ok.data
+    cap = del_ok.data['standard_caption']
+    assert 'Citizen Eco-Drive ×1' in cap
+    assert '📞 Phone: +251911445566' in cap
+    assert '💰 Price: 6,650 ETB (Item: 6,500 ETB · Box/Packaging: Watch Packaging: Small Watch Box (300 ETB) · Delivery: 150 ETB)' in cap
+    assert '📍 Address: Atlas Street 12 (Bole)' in cap
+    assert '👤 Customer:' not in cap
+
+    # 3. Telegram Webhook auto-discovers channels from my_chat_member + /integrations/telegram/detect-chats/
+    TelegramIdentity.objects.create(
+        user=owner_user, telegram_user_id=900100, chat_id=900100, username='owner_tg', notifications_enabled=True
+    )
+    wh_res = api_client.post(
+        '/api/v1/integrations/telegram/webhook/',
+        {
+            'update_id': 998877,
+            'my_chat_member': {
+                'chat': {'id': -1002198765432, 'title': 'MyGebeya Catalog', 'username': 'mygebeyacat', 'type': 'channel'},
+                'from': {'id': 900100, 'username': 'owner_tg'},
+                'new_chat_member': {'user': {'id': 999999, 'is_bot': True}, 'status': 'administrator', 'can_post_messages': True},
+            },
+        },
+        format='json',
+        HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN='webhook-secret-test-999',
+    )
+    assert wh_res.status_code == 200
+    disc = TelegramDiscoveredChat.objects.get(chat_id='-1002198765432')
+    assert disc.organization_id == org.id
+    assert disc.can_post_messages is True
+
+    class _FakeResp:
+        def __init__(self, status_code=200, payload=None):
+            self.status_code = status_code
+            self._payload = payload or {}
+            self.ok = 200 <= status_code < 300
+
+        def json(self):
+            return self._payload
+
+    def fake_tg_get(url, params=None, timeout=6):
+        if url.endswith('/getWebhookInfo'):
+            return _FakeResp(200, {'ok': True, 'result': {'url': 'https://api.example.com/webhook'}})
+        if url.endswith('/getMe'):
+            return _FakeResp(200, {'ok': True, 'result': {'id': 999999, 'username': 'MyGebeyaFixBot'}})
+        if url.endswith('/getChat'):
+            cid = str((params or {}).get('chat_id', ''))
+            if cid == '-1002198765432' or cid == '@mygebeyacat':
+                return _FakeResp(200, {'ok': True, 'result': {'id': -1002198765432, 'type': 'channel', 'title': 'MyGebeya Catalog', 'username': 'mygebeyacat'}})
+            return _FakeResp(400, {'ok': False, 'description': 'Bad Request: chat not found'})
+        if url.endswith('/getChatMember'):
+            return _FakeResp(200, {'ok': True, 'result': {'status': 'administrator', 'can_post_messages': True}})
+        return _FakeResp(200, {'ok': True, 'result': []})
+
+    api_client.force_authenticate(user=owner_user)
+    with patch('apps.integrations.telegram.requests.get', side_effect=fake_tg_get):
+        detect_res = api_client.post(
+            '/api/v1/integrations/telegram/detect-chats/',
+            {'chat_input': '2198765432', 'save_as_default': True},
+            format='json',
+        )
+    assert detect_res.status_code == 200, detect_res.data
+    assert detect_res.data['verification']['ok'] is True
+    assert detect_res.data['verification']['chat_id'] == '-1002198765432'
+    assert OrganizationSettings.objects.get(organization=org).telegram_posting_channel_id == '@mygebeyacat'
+
+    # 4. Invite links and unreachable phone/personal @username give clear chat-not-found guidance instead of raw failure
+    invite_err = api_client.post('/api/v1/integrations/telegram/send-photo/', {
+        'product': str(watch.id), 'destination': 'chat', 'chat_id': 'https://t.me/+SecretInvite123',
+    }, format='json')
+    assert invite_err.status_code == 400
+    assert 'chat not found' in str(invite_err.data).lower()
+
+    phone_err = api_client.post('/api/v1/integrations/telegram/send-photo/', {
+        'product': str(watch.id), 'destination': 'chat', 'chat_id': '0999887766',
+    }, format='json')
+    assert phone_err.status_code == 400
+    assert 'chat not found' in str(phone_err.data).lower()
+
+    # Sending to discovered @mygebeyacat or linked owner @owner_tg resolves numeric chat_id cleanly!
+    sent_calls = []
+
+    def fake_tg_post(url, data=None, json=None, files=None, timeout=12):
+        sent_calls.append((url, data))
+        return _FakeResp(200, {'ok': True, 'result': {'message_id': 5432}})
+
+    with patch('apps.integrations.telegram.requests.post', side_effect=fake_tg_post):
+        ok_chan = api_client.post('/api/v1/integrations/telegram/send-photo/', {
+            'product': str(watch.id), 'destination': 'chat', 'chat_id': '@mygebeyacat',
+        }, format='json')
+        ok_ident = api_client.post('/api/v1/integrations/telegram/send-photo/', {
+            'product': str(watch.id), 'destination': 'chat', 'chat_id': '@owner_tg',
+        }, format='json')
+    assert ok_chan.status_code == 200
+    assert ok_ident.status_code == 200
+    assert sent_calls[0][1]['chat_id'] == '-1002198765432'
+    assert sent_calls[1][1]['chat_id'] == '900100'
+
 
 

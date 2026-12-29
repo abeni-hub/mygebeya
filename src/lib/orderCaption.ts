@@ -1,6 +1,7 @@
 import { productTitle, primaryPhotoOf } from './product';
 import type {
   Branch,
+  DeliveryFeeMethod,
   DeliveryMethod,
   DeliveryZone,
   Order,

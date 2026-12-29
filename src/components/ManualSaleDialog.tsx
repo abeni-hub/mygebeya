@@ -34,7 +34,6 @@ export function ManualSaleDialog({
   const [feeMethod, setFeeMethod] = useState<DeliveryFeeMethod>('separate');
   const [zoneId, setZoneId] = useState('');
   const [deliveryFee, setDeliveryFee] = useState(0);
-  const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [packagingFee, setPackagingFee] = useState(0);
@@ -62,7 +61,6 @@ export function ManualSaleDialog({
     const z0 = zones[0];
     setZoneId(z0?.id ?? '');
     setDeliveryFee(0);
-    setCustomerName('');
     setCustomerPhone('');
     setCustomerAddress('');
     setPackagingFee(0);
@@ -90,7 +88,6 @@ export function ManualSaleDialog({
     if (!Number.isFinite(unitPrice) || unitPrice <= 0) return setError('Customer selling price must be greater than 0 ETB.');
     if (wholesaleInput.trim() !== '' && effWholesale < 0) return setError('Wholesale / owner cost cannot be negative.');
     if (deliveryMethod === 'delivery') {
-      if (!customerName.trim()) return setError('Customer name is required for delivery.');
       if (!customerPhone.trim()) return setError('Customer phone number is required for delivery.');
     }
 
@@ -106,8 +103,8 @@ export function ManualSaleDialog({
         wholesalePrice: effWholesale,
         buyingPrice,
         pointsPerUnit,
-        customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
+        customerName: '',
+        customerPhone: deliveryMethod === 'delivery' ? customerPhone.trim() : '',
         customerAddress: deliveryMethod === 'delivery' ? customerAddress.trim() : '',
         customerReference: note.trim(),
         deliveryMethod,
@@ -310,35 +307,26 @@ export function ManualSaleDialog({
                 />
               </Field>
             </div>
-            <Field label="Delivery address">
-              <input
-                className="input"
-                value={customerAddress}
-                onChange={(e) => setCustomerAddress(e.target.value)}
-                placeholder="Sub-city, street or landmark..."
-              />
-            </Field>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Customer phone *">
+                <input
+                  className="input"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="+251 9.. ... ..."
+                />
+              </Field>
+              <Field label="Delivery address">
+                <input
+                  className="input"
+                  value={customerAddress}
+                  onChange={(e) => setCustomerAddress(e.target.value)}
+                  placeholder="Sub-city, street or landmark..."
+                />
+              </Field>
+            </div>
           </div>
         )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label={deliveryMethod === 'delivery' ? 'Customer name *' : 'Customer name (optional)'}>
-            <input
-              className="input"
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="e.g. Walk-in customer"
-            />
-          </Field>
-          <Field label={deliveryMethod === 'delivery' ? 'Customer phone *' : 'Customer phone (optional)'}>
-            <input
-              className="input"
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="+251 9.. ... ..."
-            />
-          </Field>
-        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <Field label="Packaging deduction (ETB)">

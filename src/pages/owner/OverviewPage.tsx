@@ -250,7 +250,7 @@ export default function OverviewPage({ setPage }: { setPage: (p: string) => void
               <li key={r.id} className="px-5 py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-ink truncate">{products.find((p) => p.id === r.productId)?.name ?? 'Unknown'}</p>
-                  <p className="text-xs text-ink-muted">{r.customerName} · {r.quantity} unit{r.quantity > 1 ? 's' : ''}</p>
+                  <p className="text-xs text-ink-muted">{r.customerPhone ? `${r.customerPhone} · ` : ''}{r.quantity} unit{r.quantity > 1 ? 's' : ''}</p>
                 </div>
                 <ReservationBadge status={r.status} />
               </li>

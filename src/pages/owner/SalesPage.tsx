@@ -214,11 +214,13 @@ export default function SalesPage() {
                           {product?.name ?? s.productName ?? '—'} ×{s.quantity}
                         </button>
                         <p className="text-xs text-ink-muted mt-0.5 truncate">
-                          {s.resellerId ? (reseller?.name ?? s.resellerName ?? 'Reseller') : 'Direct Shop'} · {s.customerName}
+                          {s.resellerId ? (reseller?.name ?? s.resellerName ?? 'Reseller') : 'Direct Shop'}
                         </p>
-                        <p className="text-xs text-ink inline-flex items-center gap-1 mt-0.5">
-                          <Phone size={11} className="text-accent shrink-0" /> {s.customerPhone || 'Phone not provided'}
-                        </p>
+                        {s.customerPhone && (
+                          <p className="text-xs text-ink inline-flex items-center gap-1 mt-0.5 tabular-nums">
+                            <Phone size={11} className="text-accent shrink-0" /> {s.customerPhone}
+                          </p>
+                        )}
                         <p className="text-xs text-ink-secondary flex items-start gap-1 mt-0.5 break-words">
                           <MapPin size={11} className="text-accent shrink-0 mt-0.5" /> <span>{addrDisplay}</span>
                         </p>
@@ -339,9 +341,16 @@ export default function SalesPage() {
                           )}
                         </td>
                         <td className="table-td">
-                          <p className="font-medium">{s.customerName}</p>
-                          <p className="text-xs text-ink-muted">{s.customerPhone || 'no phone'}</p>
-                          {s.customerAddress && <p className="text-[11px] text-ink-muted truncate max-w-[180px]">{s.customerAddress}</p>}
+                          {s.customerPhone ? (
+                            <p className="text-xs font-medium text-ink tabular-nums">{s.customerPhone}</p>
+                          ) : (
+                            <p className="text-xs text-ink-muted">Shop pickup</p>
+                          )}
+                          {s.customerAddress ? (
+                            <p className="text-[11px] text-ink-muted truncate max-w-[180px]">{s.customerAddress}</p>
+                          ) : s.customerName ? (
+                            <p className="text-[11px] text-ink-muted truncate max-w-[180px]">{s.customerName}</p>
+                          ) : null}
                         </td>
                         <td className="table-td font-semibold">{formatETB(saleTotalOf(s))}</td>
                         <td className="table-td font-semibold text-accent tabular-nums">{formatETB(ownerProfitOf(s))}</td>
@@ -451,7 +460,7 @@ export default function SalesPage() {
                 <img src={detailPhoto} alt={detail.productName ?? ''} className="w-16 h-16 rounded-xl object-cover border border-edge shrink-0" />
                 <div className="min-w-0">
                   <p className="font-semibold text-ink">{detailProd?.name ?? detail.productName ?? 'Product'} ×{detail.quantity}</p>
-                  <p className="text-xs text-ink-secondary">{detail.customerName} · {detail.customerPhone || 'no phone'}</p>
+                  <p className="text-xs text-ink-secondary">{detail.customerPhone || (detail.deliveryMethod === 'pickup' ? 'Shop pickup' : 'Phone not set')}</p>
                   <p className="text-xs text-ink-muted break-words">{detail.customerAddress || (detail.branchName ? `Shop pickup — ${detail.branchName}` : 'Pickup')}</p>
                 </div>
               </div>
@@ -461,8 +470,7 @@ export default function SalesPage() {
               <Info label="Channel" value={CHANNEL_LABEL[detail.salesChannel ?? 'reseller-direct']} />
               <Info label="Attributed reseller" value={detail.resellerId ? (resellers.find((r) => r.id === detail.resellerId)?.name ?? detail.resellerName ?? '') : 'Direct Shop (None)'} />
               {detail.assistedByName && <Info label="Assisted by" value={detail.assistedByName} />}
-              <Info label="Customer" value={detail.customerName} />
-              <Info label="Phone" value={detail.customerPhone} />
+              {detail.customerPhone && <Info label="Phone" value={detail.customerPhone} />}
               <Info label="Delivery address" value={detail.customerAddress || (detail.deliveryMethod === 'pickup' ? `Shop pickup — ${detail.branchName ?? 'Main'}` : 'Address not provided')} />
               <Info label="Customer selling price" value={formatETB(detail.unitPrice)} />
               <Info label="Owner buying price" value={formatETB(detail.buyingPrice ?? 0)} />

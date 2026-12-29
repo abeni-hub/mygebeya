@@ -80,7 +80,6 @@ export default function InShopSalePage() {
   const [compareOpen, setCompareOpen] = useState(false);
 
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerReference, setCustomerReference] = useState('');
   const [deliveryMethod, setDeliveryMethod] = useState<'pickup' | 'delivery'>('pickup');
@@ -215,7 +214,6 @@ export default function InShopSalePage() {
       return setError('Select the referring reseller, or switch channel to Direct Shop Sale.');
     }
     if (cart.length === 0) return setError('Add at least one available product to the cart.');
-    if (!customerName.trim()) return setError('Enter the customer name.');
     if (deliveryMethod === 'delivery' && !customerPhone.trim()) {
       return setError('Customer phone number is required for delivery.');
     }
@@ -235,8 +233,8 @@ export default function InShopSalePage() {
         salesChannel,
         resellerId: salesChannel === 'direct-shop' ? null : resellerId,
         branchId: effectiveBranchId,
-        customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
+        customerName: '',
+        customerPhone: deliveryMethod === 'delivery' ? customerPhone.trim() : '',
         customerAddress: deliveryMethod === 'delivery' ? customerAddress.trim() : '',
         customerReference: customerReference.trim(),
         deliveryMethod,
@@ -262,7 +260,6 @@ export default function InShopSalePage() {
         attributedTo: salesChannel === 'direct-shop' ? 'Direct Shop Sale (no reseller)' : (selectedReseller?.name || 'Reseller'),
       });
       setCart([]);
-      setCustomerName('');
       setCustomerPhone('');
       setCustomerReference('');
       setCustomerAddress('');
@@ -664,24 +661,6 @@ export default function InShopSalePage() {
                 })}
 
                 <div className="border-t border-edge pt-3 space-y-3">
-                  <div className="grid sm:grid-cols-2 gap-3">
-                    <Field label="Customer name *">
-                      <input className="input" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Customer full name" />
-                    </Field>
-                    <Field label={deliveryMethod === 'delivery' ? 'Customer phone *' : 'Customer phone'}>
-                      <input className="input" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="+251 9..." />
-                    </Field>
-                  </div>
-
-                  <Field label="Customer reference / note (optional)">
-                    <input
-                      className="input"
-                      value={customerReference}
-                      onChange={(e) => setCustomerReference(e.target.value)}
-                      placeholder="e.g. Referred for Rolex, chose Seiko after in-shop comparison"
-                    />
-                  </Field>
-
                   <Field label="Handover">
                     <select
                       className="input"
@@ -695,6 +674,15 @@ export default function InShopSalePage() {
 
                   {deliveryMethod === 'delivery' && (
                     <div className="space-y-3 rounded-xl border border-edge bg-surface-muted p-3">
+                      <Field label="Customer phone *">
+                        <input
+                          className="input h-9 text-sm"
+                          required
+                          value={customerPhone}
+                          onChange={(e) => setCustomerPhone(e.target.value)}
+                          placeholder="+251 9..."
+                        />
+                      </Field>
                       <Field label="Delivery area *">
                         <select className="input h-9 text-sm" value={zoneId} onChange={(e) => handleZoneChange(e.target.value)}>
                           {zones.map((z) => (
@@ -721,6 +709,15 @@ export default function InShopSalePage() {
                       </Field>
                     </div>
                   )}
+
+                  <Field label="Reference / note (optional)">
+                    <input
+                      className="input"
+                      value={customerReference}
+                      onChange={(e) => setCustomerReference(e.target.value)}
+                      placeholder="Optional internal note..."
+                    />
+                  </Field>
 
                   <div className="rounded-xl bg-accent-soft border border-accent-border p-3.5 text-sm space-y-1">
                     <div className="flex justify-between">

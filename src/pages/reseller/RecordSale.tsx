@@ -110,7 +110,7 @@ function ProductPicker({ onPick }: { onPick: (p: Product) => void }) {
   );
 }
 
-const STEPS = ['Product & price', 'Pickup or delivery', 'Customer details', 'Review & submit'];
+const STEPS = ['Product & price', 'Pickup or delivery', 'Review & submit'];
 
 function SaleWizard({ product, onDone }: { product: Product; onDone: () => void }) {
   const { branches, zones, resellers, productOptionGroups, currentUser, recordSale } = useStore();
@@ -136,7 +136,6 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
   const [feeMethod, setFeeMethod] = useState<DeliveryFeeMethod>('separate');
   const [zoneId, setZoneId] = useState(zones[0]?.id ?? '');
   const [fee, setFee] = useState<number>(() => zones[0]?.estimatedFee ?? 0);
-  const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
@@ -184,13 +183,8 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
       if (zones.length > 0 && !zoneId) {
         return setError('Please select a delivery area.');
       }
-    }
-    if (step === 2) {
-      if (!customerName.trim()) {
-        return setError('Customer name is required.');
-      }
       if (!customerPhone.trim()) {
-        return setError('Customer phone number is required.');
+        return setError('Customer phone number is required for delivery.');
       }
     }
     setStep((s) => Math.min(STEPS.length - 1, s + 1));
@@ -200,8 +194,9 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
     setError('');
     const optErr = validatePackagingSelections(product, productOptionGroups, packaging);
     if (optErr) return setError(optErr);
-    if (!customerName.trim()) return setError('Customer name is required.');
-    if (!customerPhone.trim()) return setError('Customer phone number is required.');
+    if (method === 'delivery' && !customerPhone.trim()) {
+      return setError('Customer phone number is required for delivery.');
+    }
     setSubmitting(true);
     try {
       const saved = await recordSale({
@@ -209,8 +204,8 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
         branchId: branchId || undefined,
         quantity,
         unitPrice,
-        customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
+        customerName: '',
+        customerPhone: method === 'delivery' ? customerPhone.trim() : '',
         deliveryMethod: method,
         deliveryFeeMethod: method === 'pickup' ? 'included' : feeMethod,
         deliveryFee: deliveryFeeApplied,
@@ -255,10 +250,10 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
         packagingFee: packagingTotal,
       },
     ],
-    customerName: customerName.trim(),
-    customerPhone: customerPhone.trim(),
+    customerPhone: method === 'delivery' ? customerPhone.trim() : '',
     customerAddress: method === 'delivery' ? address.trim() : '',
     deliveryMethod: method,
+    deliveryFeeMethod: method === 'pickup' ? 'included' : feeMethod,
     deliveryZoneName: zone?.name ?? '',
     deliveryFee: deliveryFeeApplied,
     resellerName: currentUser?.full_name ?? '',
@@ -299,10 +294,10 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
             },
           ]}
           totalAmount={createdSale.unitPrice * createdSale.quantity}
-          customerName={createdSale.customerName}
           customerPhone={createdSale.customerPhone}
           customerAddress={createdSale.customerAddress}
           deliveryMethod={createdSale.deliveryMethod}
+          deliveryFeeMethod={createdSale.deliveryFeeMethod}
           deliveryZoneName={createdSale.deliveryZoneName || zone?.name}
           deliveryFee={createdSale.deliveryFee}
           branchName={createdSale.branchName || selectedBranchObj?.name}
@@ -346,7 +341,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
   return (
     <div>
       {/* Steps indicator */}
-      <ol className="grid grid-cols-4 gap-1.5 mb-5">
+      <ol className="grid grid-cols-3 gap-1.5 mb-5">
         {STEPS.map((label, i) => (
           <li key={label} className="min-w-0">
             <div className={cn('h-1.5 rounded-full transition-colors', i <= step ? 'bg-primary' : 'bg-surface-muted')} />
@@ -485,35 +480,34 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
                   </div>
                 )}
               </div>
+              <Field label="Customer phone *">
+                <input
+                  className="input"
+                  required
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="+251 9.. ... ..."
+                />
+              </Field>
+              <Field label="Delivery address" hint="Include sub-city, street, or landmark for the driver.">
+                <textarea
+                  className="input min-h-[80px] py-2"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="Sub-city, street, building..."
+                />
+              </Field>
             </>
+          )}
+          {method === 'pickup' && (
+            <div className="rounded-lg border border-edge bg-surface-muted px-3.5 py-3 text-xs text-ink-secondary">
+              Shop pickup{selectedBranchObj ? ` at ${selectedBranchObj.name}` : ''}. No customer name or phone number needed.
+            </div>
           )}
         </div>
       )}
 
       {step === 2 && (
-        <div className="space-y-4">
-          <p className="text-sm text-ink-muted">
-            {method === 'delivery'
-              ? 'Customer name and phone number are required to schedule delivery.'
-              : 'Enter customer name and phone number for this sale.'}
-          </p>
-          <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Customer name *">
-              <input className="input" required value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="e.g. Abebe Kebede" />
-            </Field>
-            <Field label="Customer phone *">
-              <input className="input" required value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="+251 9.. ... ..." />
-            </Field>
-          </div>
-          {method === 'delivery' && (
-            <Field label="Delivery address" hint="Include a street or landmark to help the driver.">
-              <textarea className="input min-h-[80px] py-2" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Sub-city, street, building..." />
-            </Field>
-          )}
-        </div>
-      )}
-
-      {step === 3 && (
         <div className="space-y-4">
           <div className="card p-4 space-y-3 text-sm">
             <div className="flex items-start gap-3 pb-3 border-b border-edge">
@@ -529,10 +523,12 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
                 <p className="font-semibold text-sm text-ink break-words">
                   {productTitle(product)} ×{quantity}
                 </p>
-                <p className="inline-flex items-center gap-1 text-ink-secondary">
-                  <Phone size={12} className="text-accent shrink-0" />
-                  <span>{customerName || 'Customer'} · {customerPhone || 'Not provided'}</span>
-                </p>
+                {method === 'delivery' && (
+                  <p className="inline-flex items-center gap-1 text-ink-secondary tabular-nums">
+                    <Phone size={12} className="text-accent shrink-0" />
+                    <span>{customerPhone.trim()}</span>
+                  </p>
+                )}
                 <p className="flex items-start gap-1 text-ink-secondary">
                   <MapPin size={12} className="text-accent shrink-0 mt-0.5" />
                   <span className="break-words">
@@ -544,15 +540,11 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
               </div>
             </div>
             <Row label="Product" value={`${productTitle(product)} ×${quantity}`} />
-            <Row label="Product code" value={product.code} />
-            <Row label="Customer price" value={`${formatETB(unitPrice)} / unit`} />
-            <Row label="Total sale" value={formatETB(total)} strong />
-            <Row label="Your cost" value={formatETB(effectiveBaseCost * quantity)} />
-            {packagingTotal > 0 && <Row label="Packaging & box deduction" value={`−${formatETB(packagingTotal)}`} />}
-            {additionalExpense > 0 && <Row label="Deduction" value={`−${formatETB(additionalExpense)}${expenseNote ? ` (${expenseNote})` : ''}`} />}
+            <Row label="Customer price (item)" value={formatETB(total)} />
+            {packagingTotal > 0 && <Row label="Box / packaging cost (deducted from margin)" value={`−${formatETB(packagingTotal)}`} />}
             {Object.values(packaging.choices).some((arr) => arr.length > 0) && (
               <Row
-                label="Packaging options"
+                label="Packaging selection"
                 value={serializePackagingSelections(product, productOptionGroups, packaging)
                   .map((sel) => {
                     const g = productOptionGroups.find((x) => x.id === sel.groupId);
@@ -567,20 +559,19 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
               />
             )}
             {packaging.notes && <Row label="Packaging note" value={packaging.notes} />}
+            <Row label="Your cost" value={formatETB(effectiveBaseCost * quantity)} />
+            {additionalExpense > 0 && <Row label="Deduction" value={`−${formatETB(additionalExpense)}${expenseNote ? ` (${expenseNote})` : ''}`} />}
             {method === 'pickup' ? (
               <Row label="Handover" value="Customer pickup" />
             ) : (
               <>
-                <Row label="Handover" value="Delivery" />
-                {zone && <Row label="Delivery area" value={`${zone.name} (${formatETB(zone.estimatedFee)})`} />}
+                <Row label="Delivery area" value={zone ? `${zone.name} (${formatETB(zone.estimatedFee)})` : 'Custom'} />
                 <Row label="Delivery fee" value={`${formatETB(fee)} (${feeMethod === 'included' ? 'included in price — deducted from earnings' : feeMethod === 'separate' ? 'charged separately to customer' : 'custom'})`} />
-                {customerDeliveryCharge > 0 && (
-                  <Row label="Total to collect from customer" value={formatETB(total + customerDeliveryCharge)} strong />
-                )}
+                <Row label="Phone number" value={customerPhone.trim()} />
                 {address && <Row label="Address" value={address} />}
               </>
             )}
-            {customerName && <Row label="Customer" value={`${customerName}${customerPhone ? ` · ${customerPhone}` : ''}`} />}
+            <Row label="Price to collect" value={formatETB(total + customerDeliveryCharge)} strong />
             <div className="pt-2 border-t border-edge flex flex-wrap gap-2 justify-end">
               <CopyOrderCaptionButton caption={previewCaption} size="sm" />
               <button
@@ -590,8 +581,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
                   setPhotoTarget({
                     product,
                     fallbackPhotoUrl: productPhotoUrl,
-                    customerName: customerName.trim(),
-                    customerPhone: customerPhone.trim(),
+                    customerPhone: method === 'delivery' ? customerPhone.trim() : '',
                     customerAddress: method === 'delivery' ? address.trim() : '',
                     defaultCaption: previewCaption,
                     title: 'Send product photo & order caption',
@@ -615,7 +605,7 @@ function SaleWizard({ product, onDone }: { product: Product; onDone: () => void 
         </div>
       )}
 
-      {error && step < 3 && <p className="alert-error mt-4" role="alert">{error}</p>}
+      {error && step < 2 && <p className="alert-error mt-4" role="alert">{error}</p>}
 
       <div className="flex justify-between mt-6 pt-4 border-t border-edge">
         <button className="btn-secondary" onClick={() => (step === 0 ? onDone() : setStep((s) => s - 1))}>

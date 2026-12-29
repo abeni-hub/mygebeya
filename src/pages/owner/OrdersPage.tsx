@@ -266,10 +266,13 @@ export default function OrdersPage() {
                           {o.assistedByName && <p className="text-[11px] text-ink-muted">By {o.assistedByName}</p>}
                         </td>
                         <td className="table-td max-w-[260px]">
-                          <p className="font-medium text-ink">{o.customerName}</p>
-                          <p className="text-xs text-ink inline-flex items-center gap-1 tabular-nums">
-                            <Phone size={11} className="text-accent shrink-0" /> {o.customerPhone || 'Phone not provided'}
-                          </p>
+                          {o.customerPhone ? (
+                            <p className="text-xs font-medium text-ink inline-flex items-center gap-1 tabular-nums">
+                              <Phone size={11} className="text-accent shrink-0" /> {o.customerPhone}
+                            </p>
+                          ) : o.deliveryMethod === 'delivery' ? (
+                            <p className="text-xs text-warning">Phone missing</p>
+                          ) : null}
                           <p className="text-xs text-ink-secondary flex items-start gap-1 mt-0.5 break-words">
                             <MapPin size={11} className="text-accent shrink-0 mt-0.5" /> <span>{displayAddr}</span>
                           </p>
@@ -490,9 +493,8 @@ function ReservationCard({
         <div className="shrink-0"><ReservationBadge status={r.status} /></div>
       </div>
       <div className="mt-3 text-sm">
-        <p className="font-medium text-ink break-words">{r.customerName}</p>
-        <p className="text-xs text-ink-muted">{r.customerPhone}</p>
-        {r.note && <p className="text-xs text-ink-muted mt-1.5 italic break-words">“{r.note}”</p>}
+        {r.customerPhone && <p className="text-xs font-medium text-ink tabular-nums">{r.customerPhone}</p>}
+        {r.note && <p className="text-xs text-ink-muted mt-1 italic break-words">“{r.note}”</p>}
       </div>
       <div className="mt-3 pt-3 border-t border-edge flex flex-wrap items-center justify-between gap-1 type-caption">
         <span>Requested {relativeTime(r.createdAt)}</span>
