@@ -186,10 +186,10 @@ BACKEND_URL = env('BACKEND_URL', default='http://localhost:8000')
 
 # AI Integration (Google Gemini Free Tier — https://aistudio.google.com/apikey)
 GEMINI_API_KEY = env('GEMINI_API_KEY', default='')
-GEMINI_MODEL = env('GEMINI_MODEL', default='gemini-2.5-flash')
+GEMINI_MODEL = env('GEMINI_MODEL', default='gemini-3.5-flash-lite')
 GEMINI_FALLBACK_MODELS = env.list(
     'GEMINI_FALLBACK_MODELS',
-    default=['gemini-2.5-flash-lite', 'gemini-2.0-flash'],
+    default=['gemini-4-hydrogen', 'gemini-3.8-flash'],
 )
 
 LOGGING = {

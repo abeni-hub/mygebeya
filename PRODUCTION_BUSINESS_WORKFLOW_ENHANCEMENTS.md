@@ -151,7 +151,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
 
 1. **Multimodal Provider Pipeline (`backend/apps/ai/`):**
    - Added a dedicated `apps.ai` Django app implementing direct Google Gemini REST integration (`generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`) via `requests` + `Pillow` (zero new Python dependencies) for learning and full transparency into `inlineData`, `generationConfig.responseSchema`, `x-goog-api-key` header auth, `usageMetadata` token counters, and latency telemetry.
-   - Normalizes uploaded images, catalog `ProductImage` rows (`image_id`), or public `http(s)` URLs (`image_url`) to `<=1024px` RGB JPEG (max 10 MB), enforces SSRF IP/loopback filtering on URLs, enforces strict `Product.Category` enum normalization (`Watches`, `Perfumes`, `Glasses`, `Accessories`, `Other`), strips markdown code fences, never leaks `buying_price` / wholesale costs or invents prices, and automatically falls back across `gemini-2.5-flash` -> `gemini-2.5-flash-lite` -> `gemini-2.0-flash` on `429`/`404`/`503` responses.
+   - Normalizes uploaded images, catalog `ProductImage` rows (`image_id`), or public `http(s)` URLs (`image_url`) to `<=1024px` RGB JPEG (max 10 MB), enforces SSRF IP/loopback filtering on URLs, enforces strict `Product.Category` enum normalization (`Watches`, `Perfumes`, `Glasses`, `Accessories`, `Other`), strips markdown code fences, never leaks `buying_price` / wholesale costs or invents prices, and automatically falls back across `gemini-3.5-flash-lite` -> `gemini-4-hydrogen` -> `gemini-3.8-flash` on `429`/`404`/`503` responses (removing deprecated `temperature` sampling fields).
 2. **Governance, Rate Limiting & Auditability:**
    - Scoped both `GET /api/v1/ai/status/` and `POST /api/v1/ai/draft-product/` to `IsBranchStaffOrAbove` (blocking `reseller` callers with `403`).
    - Added DRF `ScopedRateThrottle` (`'ai': '15/minute'`, matching Google AI Studio free-tier RPM) and recorded every generation to `AuditLog(action='ai.product_draft_generated')` with `provider`, `model`, `latency_ms`, and token counts (`prompt_tokens`, `output_tokens`, `total_tokens`).
@@ -263,7 +263,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final backend edit:
   - `No changes detected` (0 pending model migrations).
-  - **`47 passed, 47 warnings in 39.07s`** (`0` failed, `0` skipped) across all 10 test modules (existing suites + `backend/tests/test_production_enhancements.py` + `backend/tests/test_ai_product_draft.py`), including mocked Gemini Vision structured output (`x-goog-api-key` header check, bilingual prompt check, `AuditLog` telemetry), `429` model fallback, SSRF URL rejection, and RBAC permission enforcement.
+  - **`47 passed, 47 warnings in 7.38s`** (`0` failed, `0` skipped) across all 10 test modules (existing suites + `backend/tests/test_production_enhancements.py` + `backend/tests/test_ai_product_draft.py`), including mocked Gemini Vision structured output (`x-goog-api-key` header check, bilingual prompt check, `AuditLog` telemetry), `429` model fallback, SSRF URL rejection, and RBAC permission enforcement.
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
@@ -326,4 +326,4 @@ Before implementing changes, the existing backend apps and frontend workspace we
 4. **Scheduled Post Execution in Production:**
    - Due scheduled Telegram posts run automatically every 30 seconds via the web server background scheduler (`IntegrationsConfig.ready()`) and on catch-up when opening **Scheduled posts**. If needed as an external cron/one-off sweep, run `python manage.py process_scheduled_telegram_posts`.
 5. **Enable Google Gemini Free-Tier AI Photo Assistant:**
-   - Create a free API key at `https://aistudio.google.com/apikey` and set `GEMINI_API_KEY=<your-key>` (optional `GEMINI_MODEL=gemini-2.5-flash`) in `backend/.env` and Dokploy backend environment variables. (Automated test runs intentionally execute with mocked Gemini HTTP responses so CI stays deterministic with `GEMINI_API_KEY` unset.)
+   - Create a free API key at `https://aistudio.google.com/apikey` and set `GEMINI_API_KEY=<your-key>` (default `GEMINI_MODEL=gemini-3.5-flash-lite`, fallback `gemini-4-hydrogen,gemini-3.8-flash`) in `backend/.env` and Dokploy backend environment variables. (Automated test runs intentionally execute with mocked Gemini HTTP responses so CI stays deterministic with `GEMINI_API_KEY` unset.)

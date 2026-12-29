@@ -73,8 +73,8 @@ def test_ai_product_draft_gemini_vision_structured_output_and_audit(
 ):
     settings.MEDIA_ROOT = str(tmp_path)
     settings.GEMINI_API_KEY = 'AIzaFakeFreeTierKey'
-    settings.GEMINI_MODEL = 'gemini-2.5-flash'
-    settings.GEMINI_FALLBACK_MODELS = ['gemini-2.5-flash-lite', 'gemini-2.0-flash']
+    settings.GEMINI_MODEL = 'gemini-3.5-flash-lite'
+    settings.GEMINI_FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash']
 
     captured_calls = []
 
@@ -130,13 +130,13 @@ def test_ai_product_draft_gemini_vision_structured_output_and_audit(
     assert res.data['brand'] == 'Lattafa'
     assert res.data['tags'] == ['Arabic Perfumes', 'Original Perfumes']
     assert '5,200 ETB' in res.data['telegram_caption']
-    assert res.data['meta']['model'] == 'gemini-2.5-flash'
+    assert res.data['meta']['model'] == 'gemini-3.5-flash-lite'
     assert res.data['meta']['free_tier'] is True
     assert res.data['meta']['total_tokens'] == 420
 
     # Ensure key sent in header (never query string) & image normalized to JPEG + JSON schema used
     assert len(captured_calls) == 1
-    assert captured_calls[0]['url'].endswith('/models/gemini-2.5-flash:generateContent')
+    assert captured_calls[0]['url'].endswith('/models/gemini-3.5-flash-lite:generateContent')
     assert 'AIzaFakeFreeTierKey' not in captured_calls[0]['url']
     assert captured_calls[0]['headers']['x-goog-api-key'] == 'AIzaFakeFreeTierKey'
     parts = captured_calls[0]['json']['contents'][0]['parts']
@@ -153,8 +153,8 @@ def test_ai_gemini_free_tier_fallback_and_stored_image_id(
 ):
     settings.MEDIA_ROOT = str(tmp_path)
     settings.GEMINI_API_KEY = 'AIzaFakeFreeTierKey'
-    settings.GEMINI_MODEL = 'gemini-2.5-flash'
-    settings.GEMINI_FALLBACK_MODELS = ['gemini-2.5-flash-lite']
+    settings.GEMINI_MODEL = 'gemini-3.5-flash-lite'
+    settings.GEMINI_FALLBACK_MODELS = ['gemini-4-hydrogen']
 
     branch = branches['main']
     prod, _ = create_product(
@@ -180,7 +180,7 @@ def test_ai_gemini_free_tier_fallback_and_stored_image_id(
 
     def fallback_post(url, headers=None, json=None, timeout=25):
         attempts.append(url)
-        if 'gemini-2.5-flash:' in url:
+        if 'gemini-3.5-flash-lite:' in url:
             return _FakeGeminiResp(429, {'error': {'message': 'Quota exceeded'}})
         return _FakeGeminiResp(
             200,
@@ -214,7 +214,7 @@ def test_ai_gemini_free_tier_fallback_and_stored_image_id(
 
     assert res.status_code == 200, res.data
     assert len(attempts) == 2
-    assert res.data['meta']['model'] == 'gemini-2.5-flash-lite'
+    assert res.data['meta']['model'] == 'gemini-4-hydrogen'
     assert res.data['category'] == 'Other'
 
     # If all models return 429, surface clean 429 rate-limit error

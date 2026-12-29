@@ -23,7 +23,7 @@ class AIStatusView(APIView):
             {
                 'configured': bool(api_key),
                 'provider': 'google-gemini',
-                'model': models[0] if models else 'gemini-2.5-flash',
+                'model': models[0] if models else 'gemini-3.5-flash-lite',
                 'fallback_models': models[1:],
                 'free_tier': True,
                 'setup_url': 'https://aistudio.google.com/apikey',

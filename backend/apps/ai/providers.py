@@ -209,8 +209,8 @@ def _normalize_output(raw: dict) -> dict:
 
 
 def _candidate_models() -> list[str]:
-    primary = (getattr(settings, 'GEMINI_MODEL', 'gemini-2.5-flash') or 'gemini-2.5-flash').strip()
-    fallbacks = getattr(settings, 'GEMINI_FALLBACK_MODELS', ['gemini-2.5-flash-lite', 'gemini-2.0-flash'])
+    primary = (getattr(settings, 'GEMINI_MODEL', 'gemini-3.5-flash-lite') or 'gemini-3.5-flash-lite').strip()
+    fallbacks = getattr(settings, 'GEMINI_FALLBACK_MODELS', ['gemini-4-hydrogen', 'gemini-3.8-flash'])
     ordered: list[str] = []
     for m in [primary, *fallbacks]:
         clean = str(m or '').strip()
@@ -257,7 +257,6 @@ def generate_structured_product_draft(
             }
         ],
         'generationConfig': {
-            'temperature': 0.3,
             'responseMimeType': 'application/json',
             'responseSchema': PRODUCT_DRAFT_RESPONSE_SCHEMA,
         },
