@@ -136,6 +136,17 @@ Before implementing changes, the existing backend apps and frontend workspace we
    - Added `create_manual_sale()` (`POST /api/v1/sales/manual-entry/`, `IsBranchStaffOrAbove`, blocking resellers with `403`) to log unposted product sales directly to a reseller (optionally backdated via `sale_date` and auto-coded `MAN-...`), creating synchronized `Order`, `OrderItem`, `DeliveryRecord`, `Sale`, `SaleUnit`, points ledger entries, `all`-scope challenge credits, `AuditLog(action='sale.manual_entry')`, and reseller notifications while bypassing inventory stock mutations.
    - Because unposted manual sales persist `product_name_snapshot`, `product_code_snapshot`, `wholesale_price`, `buying_price`, `selling_price`, `reseller_earning`, and `points_earned` on `Sale`, they flow automatically into reseller **My Activities → Sales** ([ActivitiesPage.tsx](src/pages/reseller/ActivitiesPage.tsx)), **Overview** recent sales ([OverviewPage.tsx](src/pages/owner/OverviewPage.tsx)), **Sales** ([SalesPage.tsx](src/pages/owner/SalesPage.tsx)), **Weekly Commission Reports**, **Weekly Settlements**, and the **Reseller Leaderboard**, with **Manual sale entry** triggers added in [ManualSaleDialog.tsx](src/components/ManualSaleDialog.tsx), [SalesPage.tsx](src/pages/owner/SalesPage.tsx), [ResellersPage.tsx](src/pages/owner/ResellersPage.tsx), and [LeaderboardPage.tsx](src/pages/shared/LeaderboardPage.tsx).
 
+### I. Dynamic Telegram Chat Discovery, Chat-Not-Found Resolution & Streamlined 4-Item Order Format
+
+1. **Automatic Channel/Group Discovery & Chat Resolution (`backend/apps/integrations/`):**
+   - Added `TelegramDiscoveredChat` ([models.py](backend/apps/integrations/models.py), migration `integrations/0004_telegramdiscoveredchat.py`) populated automatically via `TelegramWebhookView` (`my_chat_member`, `channel_post`, and group updates) and on-demand `POST /api/v1/integrations/telegram/detect-chats/` (`sync_telegram_chats_for_org`, including read-only `getUpdates` scanning when webhooks are unset).
+   - Added `normalize_telegram_target_candidates()` and `format_telegram_api_error()` in [telegram.py](backend/apps/integrations/telegram.py): strips `t.me/` URLs, auto-tests `-100{id}` for positive bare channel IDs, resolves saved `TelegramIdentity` recipients by `@username` or phone number, resolves org `TelegramDiscoveredChat` handles to numeric IDs, and replaces opaque `"Bad Request: chat not found"` errors with actionable instructions for invite links (`t.me/+...`), unstarted `@username`s, or missing bot channel admin rights.
+   - Updated [TelegramPostSection.tsx](src/components/TelegramPostSection.tsx) and [SettingsPage.tsx](src/pages/owner/SettingsPage.tsx) with **Detect chats** and inline **Test & save** controls during product creation/editing so channels can be discovered and verified dynamically before posting.
+   - Updated [SendPhotoDialog.tsx](src/components/SendPhotoDialog.tsx) with an always-available **Send directly to customer in Telegram** launcher (phone/`@username` + clipboard/share sheet + `Open Telegram DM`) alongside bot delivery (`My Telegram chat`, `Owner Telegram group`, and `Channel / Bot-linked chat`).
+2. **4-Item Standard Order Format & Pickup / Delivery Field Rules:**
+   - Streamlined `build_standard_order_caption()` ([orders/services.py](backend/apps/orders/services.py)), `formatOrderCaption()` ([orderCaption.ts](src/lib/orderCaption.ts)), and [StandardOrderCard.tsx](src/components/StandardOrderCard.tsx) to strictly present the 4 essential shop items: **1. Item photo** (attached/thumbnail), **2. Phone number** (delivery only), **3. Price** (collect total + breakdown of Item, Box/Packaging, and Delivery fee), and **4. Address** (delivery address or Shop pickup branch).
+   - Removed customer name fields from buying, in-shop checkout, manual sale entry, and reservation dialogs ([RecordSale.tsx](src/pages/reseller/RecordSale.tsx), [InShopSalePage.tsx](src/pages/owner/InShopSalePage.tsx), [ManualSaleDialog.tsx](src/components/ManualSaleDialog.tsx), [FindProductsPage.tsx](src/pages/reseller/FindProductsPage.tsx)), removed customer phone from **Pickup** flows, and enforced **only `Customer phone` as required for Delivery** across frontend and backend (`orders/0005_alter_order_customer_name.py`, `sales/0006_alter_sale_customer_name_alter_saleunit_buyer_name.py`).
+
 ---
 
 ## 3. Database & API Changes
@@ -149,6 +160,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
 | `organizations` | `OrganizationSettings.telegram_owner_username` (default `'Aben14i'`) | `backend/apps/organizations/migrations/0003_organizationsettings_telegram_owner_username.py` |
 | `organizations` | `OrganizationSettings.telegram_posting_channel_id`, `telegram_posting_channel_title` | `backend/apps/organizations/migrations/0004_organizationsettings_telegram_posting_channel_id_and_more.py` |
 | `integrations` | `ScheduledTelegramPost` (`idx_tg_post_org_status_sched`) | `backend/apps/integrations/migrations/0003_scheduledtelegrampost.py` |
+| `integrations` | `TelegramDiscoveredChat` (auto-discovered bot channels & groups) | `backend/apps/integrations/migrations/0004_telegramdiscoveredchat.py` |
 | `inventory` | `ProductOptionGroup`, `ProductOptionChoice` | `backend/apps/inventory/migrations/0003_productoptiongroup_productoptionchoice.py` |
 | `inventory` | `ProductOptionChoice.price`, `allow_custom_price` + safe migration adding Small/Large Watch Box (`300`/`450 ETB`) defaults | `backend/apps/inventory/migrations/0004_productoptionchoice_allow_custom_price_and_more.py` |
 | `inventory` | Enforce `is_required=True` on existing `Watch Packaging` groups | `backend/apps/inventory/migrations/0005_watch_packaging_required.py` |
@@ -159,17 +171,20 @@ Before implementing changes, the existing backend apps and frontend workspace we
 | `orders` | `Order.sales_channel`, nullable `Order.reseller`, `Order.assisted_by`, `Order.customer_reference`, `OrderItem.selected_options`, `OrderItem.packaging_notes` | `backend/apps/orders/migrations/0002_order_assisted_by_order_customer_reference_and_more.py` |
 | `orders` | `OrderItem.packaging_fee` | `backend/apps/orders/migrations/0003_orderitem_packaging_fee.py` |
 | `orders` | Nullable `OrderItem.product` (`null=True, blank=True`) for unposted manual sales | `backend/apps/orders/migrations/0004_alter_orderitem_product.py` |
+| `orders` | `Order.customer_name` blank/default `''` | `backend/apps/orders/migrations/0005_alter_order_customer_name.py` |
 | `sales` | `Sale.order` converted to `ForeignKey`, nullable `Sale.reseller`, `sales_channel`, `assisted_by`, `customer_reference`, `additional_expense`, `expense_note`, `selected_options`, `packaging_notes` | `backend/apps/sales/migrations/0002_sale_additional_expense_sale_assisted_by_and_more.py` |
 | `sales` | `Sale.packaging_fee` | `backend/apps/sales/migrations/0003_sale_packaging_fee.py` |
 | `sales` | `Sale.buying_price`, `selling_price`, `owner_profit` + `SaleUnit` model & backfill | `backend/apps/sales/migrations/0004_sale_buying_price_sale_owner_profit_and_more.py` |
 | `sales` | `Sale.is_manual`, nullable `Sale.product` and nullable `SaleUnit.product` for unposted manual sales | `backend/apps/sales/migrations/0005_sale_is_manual_alter_sale_product_and_more.py` |
+| `sales` | `Sale.customer_name` and `SaleUnit.buyer_name` blank/default `''` | `backend/apps/sales/migrations/0006_alter_sale_customer_name_alter_saleunit_buyer_name.py` |
 | `settlements` | `WeeklyCommissionReport`, `WeeklyCommissionReportItem` with `uniq_commission_report_revision` & `uniq_latest_commission_report` | `backend/apps/settlements/migrations/0002_weeklycommissionreport_weeklycommissionreportitem_and_more.py` |
 | `settlements` | `WeeklyCommissionReport.Destination.OWNER_USERNAME` (`'owner-username'`) | `backend/apps/settlements/migrations/0003_alter_weeklycommissionreport_submission_destination.py` |
 
 ### New / Extended API Endpoints
 
-- **Telegram Direct Photo Sending (`/api/v1/integrations/telegram/send-photo/`):**
-  - `POST /api/v1/integrations/telegram/send-photo/` (`HasOrganization`) — sends a posted product/watch photo (with standardized order or product caption) via Bot API `sendPhoto` to `my-telegram`, `owner-group` (staff/owner), or a specified `@username`/`@channel`/chat ID, enforcing organization and reseller-exclusivity rules.
+- **Telegram Direct Photo Sending & Channel Detection (`/api/v1/integrations/telegram/`):**
+  - `POST /api/v1/integrations/telegram/send-photo/` (`HasOrganization`) — sends a posted product/watch photo (with standardized order or product caption) via Bot API `sendPhoto` to `my-telegram`, `owner-group` (staff/owner), or a channel/bot-linked chat (resolving `@username` / phone via org `TelegramIdentity` or `TelegramDiscoveredChat` and auto-testing `-100...` prefixes cleanly).
+  - `GET / POST /api/v1/integrations/telegram/detect-chats/` (`IsBranchStaffOrAbove`) — scans webhook / `getUpdates` channels & groups, tests candidate channel/group permissions, and optionally saves the owner's default posting channel or group.
 - **Packaging Options (`/api/v1/product-options/`):**
   - `GET / POST / PATCH / DELETE /api/v1/product-options/` (role-filtered: resellers read active groups cleanly; owners manage configuration).
   - `POST /api/v1/product-options/seed-defaults/` (`IsOwner`) — seeds standard Watch, Perfume, Glasses, and Gift Wrapping groups.
@@ -234,14 +249,14 @@ Before implementing changes, the existing backend apps and frontend workspace we
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final backend edit:
   - `No changes detected` (0 pending model migrations).
-  - **`42 passed, 42 warnings in 44.28s`** (`0` failed, `0` skipped) across all 9 test modules (existing suites + `backend/tests/test_production_enhancements.py`), including `test_phase4_customer_promotions_happy_hour_and_custom_bundles`, `test_phase4_sales_challenges_weekly_daily_single_order_and_prizes`, and `test_phase5_manual_sale_entry_and_reseller_leaderboard` (verifying `403` reseller guard, unposted manual sales with `product=None`, points & `all`-scope challenge credits, weekly commission inclusion, timeframe `week`/`month`/`all` and `revenue`/`sales`/`items`/`points` leaderboard rankings, and reseller phone/commission privacy).
+  - **`43 passed, 43 warnings in 28.20s`** (`0` failed, `0` skipped) across all 9 test modules (existing suites + `backend/tests/test_production_enhancements.py`), including `test_phase4_customer_promotions_happy_hour_and_custom_bundles`, `test_phase4_sales_challenges_weekly_daily_single_order_and_prizes`, `test_phase5_manual_sale_entry_and_reseller_leaderboard`, and `test_telegram_chat_discovery_and_streamlined_order_validation`.
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final frontend edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0`.
   - `eslint .`: exited `0` (`0 errors, 11 warnings` — pre-existing `react-refresh/only-export-components` helper/hook warnings).
-  - `vite build`: built in `22.05s` (`dist/assets/index-BBupqFuF.js 670.55 kB`, `dist/assets/index-8cL52-BG.css 42.82 kB`, `dist/index.html 2.14 kB`).
+  - `vite build`: built in `7.52s` (`dist/assets/index-C68IRSsn.js 677.90 kB`, `dist/assets/index-C9yfPqRb.css 42.89 kB`, `dist/index.html 2.14 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
@@ -260,7 +275,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `ownerReconciliationTab`: `PASSED` (**Weekly Settlements → Commission reports** tab renders without overflow).
   - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge, `OWNER PROFIT`, and `1,500 ETB` cleanly).
   - `ownerConfirmedOrdersStandardized`: `PASSED` (**Orders & Reservations → Confirmed orders** displays item photo, customer phone, pickup/delivery address, Copy, and Photo actions without overflow at `1280px` and `360px`).
-  - `ownerInventoryProfitAndUnitHistory`: `PASSED` (**Inventory** shows `OWNER PROFIT` & `1,500 ETB`, and clicking `History` opens **Unit Sales History (1 piece)** with `Walkin Test Customer`, `Selam Bekele`, and `Realized Owner Profit: 1,500 ETB`, verified at `1280px` and `360px`).
+  - `ownerInventoryProfitAndUnitHistory`: `PASSED` (**Inventory** shows `OWNER PROFIT` & `1,500 ETB`, and clicking `History` opens **Unit Sales History (1 piece)** with `Selam Bekele` and `Realized Owner Profit: 1,500 ETB`, verified at `1280px` and `360px`).
   - `ownerPromotionsAndChallenges`: `PASSED` (owner **Promotions & Challenges** creates single-product `-400 ETB` customer promo on `Noir Oud` (`Live now`) and `Daily 2 Items Sprint` (`+25 pts`), verified at `1280px` and `360px` without overflow).
   - `ownerManualSaleEntry`: `PASSED` (owner **Sales → Manual sale entry** logs unposted product sales `"Unposted Leather Strap"` for Dawit Mengistu and backdated `"Unposted Velvet Pouch"` for Selam Bekele, displaying `Unposted` / `Manual / Unposted` badges with zero overflow at `1280px`).
   - `ownerLeaderboard`: `PASSED` (owner **Leaderboard** ranks resellers across `This week`, `This month`, and `All time`, updates ranking order via `Rank: Points earned`, and displays `1 unposted` / `1 manual` cleanly at `1280px` and `360px`).
@@ -268,8 +283,8 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `ownerUsernameRedirect`: `PASSED` (clicking **Send to Owner (@Aben14i)** invokes `openTelegramLink("https://t.me/Aben14i?text=...")` and marks report `Submitted via @Aben14i`).
   - `resellerWeeklyReport`: `PASSED` (`390px` and `360px` Telegram Dark Mode **Weekly Commission Report** shows `5625 - 4500 - 650 = 475` in the preview alongside saved bank account details).
   - `deliveryAreaAutoFee`: `PASSED` (`390px` **Record Sale** Step 1 removes `"Who pays the delivery fee?"`, selects `Piassa`, auto-populates `150 ETB`, and updates `Total to collect from customer` to `6,000 ETB`).
-  - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** enforces required Watch Packaging, updates Estimated earnings dynamically from `1,350 ETB` to `1,050 ETB` for `Small Watch Box`, and requires `Customer name *` and `Customer phone *` before Step 3 review).
-  - `resellerOrderCreatedCardAndPhotoDialog`: `PASSED` (submitting a reseller delivery order at `390px` renders the standardized **Order ORD-... created!** card with photo, customer phone, delivery address `Bole Atlas, House 22`, **Copy Order Caption**, and opens `SendPhotoDialog` pre-filled with the exact order caption).
+  - `resellerRecordSalePackaging`: `PASSED` (`390px` **Record Sale** hides Customer name & phone during Pickup, enforces required Watch Packaging, updates Estimated earnings dynamically from `1,350 ETB` to `1,050 ETB` for `Small Watch Box`, and requires only `Customer phone *` for Delivery).
+  - `resellerOrderCreatedCardAndPhotoDialog`: `PASSED` (submitting a reseller delivery order at `390px` renders the standardized **Order ORD-... created!** card with photo, customer phone, price total `6,000 ETB`, delivery address `Bole Atlas, House 22`, **Copy Order Caption**, and opens `SendPhotoDialog` displaying **Send directly to customer in Telegram**, **Channel / Bot-linked chat**, and the clean 4-item caption).
   - `resellerProductSendPhoto`: `PASSED` (`390px` **Find Products** shows **Send photo to customer** and active promo pricing `2,000 ETB` alongside strikethrough `2,400 ETB` on `Noir Oud` without overflow).
   - `resellerPromoPricingAndChallenges`: `PASSED` (`390px` Telegram Dark Mode **My Points** & **Home** render **Active Sales Challenges** (`Daily 2 Items Sprint`, `1 / 2 items` progress bar) and **Live promotions** cleanly with zero horizontal overflow).
   - `resellerAttributedSaleAndOptions`: `PASSED` (`390px` **My Activities → Orders** & **Sales** display standardized cards with item photo, phone, delivery address, **Copy Order Caption**, `In-shop assisted sale`, `Assisted by Kidus Haile`, `5,625 ETB`, commission `475 ETB`, `+3 pts`, `Large Watch Box`, `Gift wrapped`, plus backdated manual sale `"Unposted Velvet Pouch"` with `Manual / Unposted` badge).
