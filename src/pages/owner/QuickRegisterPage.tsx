@@ -3,6 +3,7 @@ import { CheckCircle2, Lock, Package, Plus, RotateCcw, Save, Users } from 'lucid
 import { useStore } from '@/lib/store';
 import { PageHeader, SectionCard } from '@/components/ui';
 import { Field } from '@/components/Dialog';
+import { AiDraftAssistant } from '@/components/AiDraftAssistant';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
 import { ProductTagsInput } from '@/components/ProductTagsInput';
 import {
@@ -37,6 +38,14 @@ export default function QuickRegisterPage() {
   const [isResellerExclusive, setIsResellerExclusive] = useState(false);
   const [telegramPost, setTelegramPost] = useState<ProductTelegramPostInput>(() => createInitialTelegramPostState(savedChannelId));
   const [captionCustomized, setCaptionCustomized] = useState(false);
+  const [aiPrevSnapshot, setAiPrevSnapshot] = useState<{
+    name: string;
+    description: string;
+    brand: string;
+    tags: string[];
+    caption: string;
+    captionCustomized: boolean;
+  } | null>(null);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Product | null>(null);
   const [saving, setSaving] = useState(false);
@@ -78,6 +87,7 @@ export default function QuickRegisterPage() {
     setAssignedResellerIds([]);
     setIsResellerExclusive(false);
     setCaptionCustomized(false);
+    setAiPrevSnapshot(null);
     setTelegramPost(createInitialTelegramPostState(savedChannelId));
     setError('');
   };
@@ -205,14 +215,60 @@ export default function QuickRegisterPage() {
         </SectionCard>
 
         <SectionCard title="Photos" description="Select cover image and reorder photos.">
-          <ImageUploadGallery
-            photos={photos}
-            onChange={setPhotos}
-            samplePhotos={SAMPLE_PHOTOS}
-            showAnglePicker={false}
-            uploadLabel="Take or upload photos"
-            uploadVariant="primary"
-          />
+          <div className="space-y-4">
+            <ImageUploadGallery
+              photos={photos}
+              onChange={setPhotos}
+              samplePhotos={SAMPLE_PHOTOS}
+              showAnglePicker={false}
+              uploadLabel="Take or upload photos"
+              uploadVariant="primary"
+            />
+            <AiDraftAssistant
+              photos={photos}
+              hintName={form.name}
+              sellingPrice={form.sellingPrice > 0 ? form.sellingPrice : undefined}
+              canUndo={aiPrevSnapshot !== null}
+              onBeforeApply={() =>
+                setAiPrevSnapshot({
+                  name: form.name,
+                  description: form.description,
+                  brand,
+                  tags,
+                  caption: telegramPost.caption,
+                  captionCustomized,
+                })
+              }
+              onApply={(draft) => {
+                setForm((prev) => ({
+                  ...prev,
+                  name: draft.name || prev.name,
+                  description: draft.description || prev.description,
+                }));
+                if (draft.brand) setBrand(draft.brand);
+                if (draft.tags.length > 0) {
+                  setTags((prev) => Array.from(new Set([...prev, ...draft.tags])));
+                }
+                if (draft.telegramCaption) {
+                  setCaptionCustomized(true);
+                  setTelegramPost((prev) => ({ ...prev, caption: draft.telegramCaption }));
+                }
+              }}
+              onUndo={() => {
+                if (!aiPrevSnapshot) return;
+                setForm((prev) => ({
+                  ...prev,
+                  name: aiPrevSnapshot.name,
+                  description: aiPrevSnapshot.description,
+                }));
+                setBrand(aiPrevSnapshot.brand);
+                setTags(aiPrevSnapshot.tags);
+                setCaptionCustomized(aiPrevSnapshot.captionCustomized);
+                setTelegramPost((prev) => ({ ...prev, caption: aiPrevSnapshot.caption }));
+                setAiPrevSnapshot(null);
+              }}
+            />
+          </div>
         </SectionCard>
 
         <SectionCard title="Price & stock" description="Set buying cost, selling price, branch, and opening quantity.">

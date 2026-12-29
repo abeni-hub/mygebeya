@@ -850,3 +850,35 @@ export interface ManualSaleEntryInput {
   completeImmediately: boolean;
   saleDate?: string;
 }
+
+export type AiProductDraftLanguage = 'en' | 'bilingual' | 'am';
+
+export interface AiDraftTelemetry {
+  provider: string;
+  model: string;
+  freeTier: boolean;
+  latencyMs: number;
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface AiProductDraftResult {
+  name: string;
+  category: ProductCategory;
+  brand: string;
+  tags: string[];
+  description: string;
+  telegramCaption: string;
+  meta: AiDraftTelemetry;
+}
+
+export interface AiStatusData {
+  configured: boolean;
+  provider: string;
+  model: string;
+  fallbackModels: string[];
+  freeTier: boolean;
+  setupUrl: string;
+  setupHint: string;
+}

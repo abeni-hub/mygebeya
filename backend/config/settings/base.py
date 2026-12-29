@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'apps.notifications',
     'apps.integrations',
     'apps.audit',
+    'apps.ai',
 ]
 
 MIDDLEWARE = [
@@ -144,6 +145,7 @@ REST_FRAMEWORK = {
         'anon': '60/minute',
         'user': '1200/minute',
         'auth': '15/minute',
+        'ai': '15/minute',
     },
 }
 
@@ -181,6 +183,14 @@ TELEGRAM_WEBAPP_AUTH_MAX_AGE_SECONDS = TELEGRAM_AUTH_MAX_AGE
 TELEGRAM_WEBHOOK_URL = env('TELEGRAM_WEBHOOK_URL', default='')
 FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:5173')
 BACKEND_URL = env('BACKEND_URL', default='http://localhost:8000')
+
+# AI Integration (Google Gemini Free Tier — https://aistudio.google.com/apikey)
+GEMINI_API_KEY = env('GEMINI_API_KEY', default='')
+GEMINI_MODEL = env('GEMINI_MODEL', default='gemini-2.5-flash')
+GEMINI_FALLBACK_MODELS = env.list(
+    'GEMINI_FALLBACK_MODELS',
+    default=['gemini-2.5-flash-lite', 'gemini-2.0-flash'],
+)
 
 LOGGING = {
     'version': 1,

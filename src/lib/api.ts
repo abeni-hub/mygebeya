@@ -1,6 +1,9 @@
 import { optimizeImageForUpload } from './image';
 import type {
   ActiveCustomerPromotion,
+  AiProductDraftLanguage,
+  AiProductDraftResult,
+  AiStatusData,
   AppNotification,
   AppSettings,
   Branch,
@@ -1385,4 +1388,79 @@ export async function submitManualSaleEntry(input: ManualSaleEntryInput) {
       ...(input.saleDate ? { sale_date: input.saleDate } : {}),
     }),
   });
+}
+
+export async function fetchAiStatus(): Promise<AiStatusData> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const res = await apiRequest<any>('/ai/status/');
+  return {
+    configured: Boolean(res?.configured),
+    provider: String(res?.provider ?? 'google-gemini'),
+    model: String(res?.model ?? 'gemini-2.5-flash'),
+    fallbackModels: Array.isArray(res?.fallback_models) ? res.fallback_models.map(String) : [],
+    freeTier: Boolean(res?.free_tier ?? true),
+    setupUrl: String(res?.setup_url ?? 'https://aistudio.google.com/apikey'),
+    setupHint: String(res?.setup_hint ?? ''),
+  };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function generateAiProductDraft(input: {
+  photo: ProductPhoto;
+  hintName?: string;
+  sellingPrice?: number;
+  language?: AiProductDraftLanguage;
+}): Promise<AiProductDraftResult> {
+  const { photo, hintName, sellingPrice, language = 'en' } = input;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let raw: any;
+
+  if (photo.file) {
+    const file = await optimizeImageForUpload(photo.file);
+    const formData = new FormData();
+    formData.append('image', file);
+    if (hintName?.trim()) formData.append('hint_name', hintName.trim());
+    if (sellingPrice !== undefined && sellingPrice > 0) {
+      formData.append('selling_price', sellingPrice.toFixed(2));
+    }
+    formData.append('language', language);
+    raw = await apiRequest('/ai/draft-product/', { method: 'POST', body: formData });
+  } else {
+    const payload: Record<string, unknown> = { language };
+    if (UUID_RE.test(photo.id)) {
+      payload.image_id = photo.id;
+    } else if (photo.url && /^https?:\/\//i.test(photo.url)) {
+      payload.image_url = photo.url;
+    } else {
+      throw new Error('Selected photo is local-only and cannot be sent to AI.');
+    }
+    if (hintName?.trim()) payload.hint_name = hintName.trim();
+    if (sellingPrice !== undefined && sellingPrice > 0) {
+      payload.selling_price = sellingPrice.toFixed(2);
+    }
+    raw = await apiRequest('/ai/draft-product/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  const m = raw?.meta ?? {};
+  return {
+    name: String(raw?.name ?? ''),
+    category: (raw?.category || 'Other') as ProductCategory,
+    brand: String(raw?.brand ?? ''),
+    tags: Array.isArray(raw?.tags) ? raw.tags.map(String) : [],
+    description: String(raw?.description ?? ''),
+    telegramCaption: String(raw?.telegram_caption ?? ''),
+    meta: {
+      provider: String(m.provider ?? 'google-gemini'),
+      model: String(m.model ?? 'gemini-2.5-flash'),
+      freeTier: Boolean(m.free_tier ?? true),
+      latencyMs: Number(m.latency_ms ?? 0),
+      promptTokens: Number(m.prompt_tokens ?? 0),
+      outputTokens: Number(m.output_tokens ?? 0),
+      totalTokens: Number(m.total_tokens ?? 0),
+    },
+  };
 }

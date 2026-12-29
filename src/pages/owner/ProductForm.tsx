@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Lock, Users } from 'lucide-react';
 import { PRODUCT_CATEGORIES, type Product, type ProductCategory, type ProductTelegramPostInput } from '@/types';
 import { Dialog, Field, FormActions } from '@/components/Dialog';
+import { AiDraftAssistant } from '@/components/AiDraftAssistant';
 import { ImageUploadGallery } from '@/components/ImageUploadGallery';
 import { ProductTagsInput } from '@/components/ProductTagsInput';
 import { PromoBadge } from '@/components/PromoPriceTag';
@@ -45,6 +46,15 @@ export function ProductFormDialog({
   const [isResellerExclusive, setIsResellerExclusive] = useState(false);
   const [telegramPost, setTelegramPost] = useState<ProductTelegramPostInput>(() => createInitialTelegramPostState());
   const [captionCustomized, setCaptionCustomized] = useState(false);
+  const [aiPrevSnapshot, setAiPrevSnapshot] = useState<{
+    name: string;
+    description: string;
+    category: string;
+    brand: string;
+    tags: string[];
+    caption: string;
+    captionCustomized: boolean;
+  } | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -57,6 +67,7 @@ export function ProductFormDialog({
     if (!open) return;
     setError('');
     setCaptionCustomized(false);
+    setAiPrevSnapshot(null);
     if (initial) {
       setName(initial.name);
       setDescription(initial.description ?? '');
@@ -218,6 +229,48 @@ export function ProductFormDialog({
             uploadLabel="Upload photos"
           />
         </Field>
+
+        <AiDraftAssistant
+          photos={photos}
+          hintName={name}
+          sellingPrice={Number.isFinite(parsedSelling) && parsedSelling > 0 ? parsedSelling : undefined}
+          canUndo={aiPrevSnapshot !== null}
+          onBeforeApply={() =>
+            setAiPrevSnapshot({
+              name,
+              description,
+              category,
+              brand,
+              tags,
+              caption: telegramPost.caption,
+              captionCustomized,
+            })
+          }
+          onApply={(draft) => {
+            if (draft.name) setName(draft.name);
+            if (draft.category) setCategory(draft.category);
+            if (draft.brand) setBrand(draft.brand);
+            if (draft.tags.length > 0) {
+              setTags((prev) => Array.from(new Set([...prev, ...draft.tags])));
+            }
+            if (draft.description) setDescription(draft.description);
+            if (draft.telegramCaption) {
+              setCaptionCustomized(true);
+              setTelegramPost((prev) => ({ ...prev, caption: draft.telegramCaption }));
+            }
+          }}
+          onUndo={() => {
+            if (!aiPrevSnapshot) return;
+            setName(aiPrevSnapshot.name);
+            setDescription(aiPrevSnapshot.description);
+            setCategory(aiPrevSnapshot.category);
+            setBrand(aiPrevSnapshot.brand);
+            setTags(aiPrevSnapshot.tags);
+            setCaptionCustomized(aiPrevSnapshot.captionCustomized);
+            setTelegramPost((prev) => ({ ...prev, caption: aiPrevSnapshot.caption }));
+            setAiPrevSnapshot(null);
+          }}
+        />
 
         <Field label="Product name *">
           <input

@@ -147,6 +147,17 @@ Before implementing changes, the existing backend apps and frontend workspace we
    - Streamlined `build_standard_order_caption()` ([orders/services.py](backend/apps/orders/services.py)), `formatOrderCaption()` ([orderCaption.ts](src/lib/orderCaption.ts)), and [StandardOrderCard.tsx](src/components/StandardOrderCard.tsx) to strictly present the 4 essential shop items: **1. Item photo** (attached/thumbnail), **2. Phone number** (delivery only), **3. Price** (collect total + breakdown of Item, Box/Packaging, and Delivery fee), and **4. Address** (delivery address or Shop pickup branch).
    - Removed customer name fields from buying, in-shop checkout, manual sale entry, and reservation dialogs ([RecordSale.tsx](src/pages/reseller/RecordSale.tsx), [InShopSalePage.tsx](src/pages/owner/InShopSalePage.tsx), [ManualSaleDialog.tsx](src/components/ManualSaleDialog.tsx), [FindProductsPage.tsx](src/pages/reseller/FindProductsPage.tsx)), removed customer phone from **Pickup** flows, and enforced **only `Customer phone` as required for Delivery** across frontend and backend (`orders/0005_alter_order_customer_name.py`, `sales/0006_alter_sale_customer_name_alter_saleunit_buyer_name.py`).
 
+### J. Step 1 AI Integration: Multimodal Product Photo Assistant (Google Gemini Free Tier)
+
+1. **Multimodal Provider Pipeline (`backend/apps/ai/`):**
+   - Added a dedicated `apps.ai` Django app implementing direct Google Gemini REST integration (`generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`) via `requests` + `Pillow` (zero new Python dependencies) for learning and full transparency into `inlineData`, `generationConfig.responseSchema`, `x-goog-api-key` header auth, `usageMetadata` token counters, and latency telemetry.
+   - Normalizes uploaded images, catalog `ProductImage` rows (`image_id`), or public `http(s)` URLs (`image_url`) to `<=1024px` RGB JPEG (max 10 MB), enforces SSRF IP/loopback filtering on URLs, enforces strict `Product.Category` enum normalization (`Watches`, `Perfumes`, `Glasses`, `Accessories`, `Other`), strips markdown code fences, never leaks `buying_price` / wholesale costs or invents prices, and automatically falls back across `gemini-2.5-flash` -> `gemini-2.5-flash-lite` -> `gemini-2.0-flash` on `429`/`404`/`503` responses.
+2. **Governance, Rate Limiting & Auditability:**
+   - Scoped both `GET /api/v1/ai/status/` and `POST /api/v1/ai/draft-product/` to `IsBranchStaffOrAbove` (blocking `reseller` callers with `403`).
+   - Added DRF `ScopedRateThrottle` (`'ai': '15/minute'`, matching Google AI Studio free-tier RPM) and recorded every generation to `AuditLog(action='ai.product_draft_generated')` with `provider`, `model`, `latency_ms`, and token counts (`prompt_tokens`, `output_tokens`, `total_tokens`).
+3. **Human-in-the-Loop Catalog & Bilingual Caption UI (`src/components/AiDraftAssistant.tsx`):**
+   - Embedded `<AiDraftAssistant />` inside [ProductForm.tsx](src/pages/owner/ProductForm.tsx) (Add / Edit Product) and [QuickRegisterPage.tsx](src/pages/owner/QuickRegisterPage.tsx) (Quick Register) with 3 language modes (`English`, `EN + አማርኛ`, `አማርኛ`), one-click **Auto-fill with Gemini AI**, live telemetry display, **Undo** snapshot restoration, and a non-blocking setup card pointing to `https://aistudio.google.com/apikey` when `GEMINI_API_KEY` is unset.
+
 ---
 
 ## 3. Database & API Changes
@@ -216,6 +227,9 @@ Before implementing changes, the existing backend apps and frontend workspace we
 - **User & Profile Updates:**
   - `PATCH /api/v1/auth/me/` accepts `bank_name`, `bank_account_number`, `bank_account_name`.
   - `GET /api/v1/users/?role=reseller` allows `IsBranchStaffOrAbove` read-only lookup for referring resellers while `ResellerProfileSerializer` hides bank details from non-owners.
+- **AI Product Photo Assistant (`/api/v1/ai/`):**
+  - `GET /api/v1/ai/status/` (`IsBranchStaffOrAbove`) — reports free-tier provider/model config status and `aistudio.google.com/apikey` setup hint without exposing secrets.
+  - `POST /api/v1/ai/draft-product/` (`IsBranchStaffOrAbove`, `ScopedRateThrottle` `ai`: `15/minute`) — analyzes `image`, catalog `image_id`, or public `image_url` via Google Gemini Vision structured output (`name`, `category`, `brand`, `tags`, `description`, `telegram_caption`) and logs telemetry to `AuditLog`.
 
 ---
 
@@ -249,19 +263,19 @@ Before implementing changes, the existing backend apps and frontend workspace we
   `python -m pytest tests -q --ds=config.settings.test`
 - Observed Result after final backend edit:
   - `No changes detected` (0 pending model migrations).
-  - **`43 passed, 43 warnings in 28.20s`** (`0` failed, `0` skipped) across all 9 test modules (existing suites + `backend/tests/test_production_enhancements.py`), including `test_phase4_customer_promotions_happy_hour_and_custom_bundles`, `test_phase4_sales_challenges_weekly_daily_single_order_and_prizes`, `test_phase5_manual_sale_entry_and_reseller_leaderboard`, and `test_telegram_chat_discovery_and_streamlined_order_validation`.
+  - **`47 passed, 47 warnings in 39.07s`** (`0` failed, `0` skipped) across all 10 test modules (existing suites + `backend/tests/test_production_enhancements.py` + `backend/tests/test_ai_product_draft.py`), including mocked Gemini Vision structured output (`x-goog-api-key` header check, bilingual prompt check, `AuditLog` telemetry), `429` model fallback, SSRF URL rejection, and RBAC permission enforcement.
 
 ### B. Frontend Typecheck, Lint & Production Build
 - Commands: `npm run typecheck`, `npm run lint`, `npm run build`
 - Observed Result after final frontend edit:
   - `tsc --noEmit -p tsconfig.app.json`: exited `0`.
   - `eslint .`: exited `0` (`0 errors, 11 warnings` — pre-existing `react-refresh/only-export-components` helper/hook warnings).
-  - `vite build`: built in `7.52s` (`dist/assets/index-C68IRSsn.js 677.90 kB`, `dist/assets/index-C9yfPqRb.css 42.89 kB`, `dist/index.html 2.14 kB`).
+  - `vite build`: transformed `1629 modules`, built in `25.03s` (`dist/assets/index-DVdJvU4a.js 684.47 kB`, `dist/assets/index-Cn6ZVudN.css 42.92 kB`, `dist/index.html 2.14 kB`).
 
 ### C. End-to-End Headless Chromium & Telegram WebView Verification
 - Script executed against live Django runserver + Vite dev server: `verify_production_workflows.py`
 - Viewports & Modes Verified: Desktop (`1280x820`) and Telegram Mini App Mobile Dark Mode (`390x740` and `360x740`)
-- Observed Result (`status: "ALL_PASSED"` across all 27 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
+- Observed Result (`status: "ALL_PASSED"` across all 28 checks, `0` runtime console exceptions, `0` HTTP `>= 500` responses, `0` horizontal overflows):
   - `packagingTemplates`: `PASSED` (owner **Products → Packaging options** displays Small/Large Watch Box and Perfume/Glasses/Gift templates without horizontal overflow).
   - `productPricingAndResellerTag`: `PASSED` (editing **Fossil Grant Chronograph** displays live `Owner profit` `1,500 ETB` when setting `buying_price = 3,000 ETB` and tags `Primary: Selam Bekele`).
   - `productStockInHistory`: `PASSED` (opening `View & History`, logging `+2 pcs` stock-in increments total stock-in from `8 pcs` to `10 pcs` with zero overflow at `1280px`).
@@ -271,6 +285,7 @@ Before implementing changes, the existing backend apps and frontend workspace we
   - `inShopAssistedCheckout`: `PASSED` (owner **In-Shop Sales** compares products side-by-side, selects referring reseller, picks `Large Watch Box` + `Gift wrapped`, records sale atomically with attribution confirmation, verified at `1280px` and `360px`).
   - `inShopStandardOrderCard`: `PASSED` (post-checkout confirmation renders standardized `StandardOrderCard` with item photo, phone, pickup/delivery address, **Copy Order Caption**, and **Send photo** actions).
   - `ownerSettingsTelegram`: `PASSED` (**Settings → Telegram Weekly Commission Delivery** saves `Default Product Posting Channel` `@mygebeya_test`, enables **Check bot channel permissions**, and verifies `owner-settings-1280` overflow-free).
+  - `aiPhotoAssistantUi`: `PASSED` (`AI Photo Assistant`, `Gemini Free Tier`, `EN + አማርኛ` toggle, `Auto-fill with Gemini AI`, and `GEMINI_API_KEY` setup hint render cleanly with zero horizontal overflow in **Edit Product** at `1280px` and **Quick Register** at `1280px` and `360px`).
   - `telegramPostScheduling`: `PASSED` (editing **Fossil Grant Chronograph** toggles **Also post to Telegram** with prefilled `@mygebeya_test`, selects **Schedule for Later → Tomorrow 9:00 AM**, verifies `Scheduled posts (1)` banner/queue modal, edits caption cleanly, cancels post into **All (1) / Cancelled**, and verifies **Quick Register** Telegram scheduler with zero overflow at `1280px` and `360px`).
   - `ownerReconciliationTab`: `PASSED` (**Weekly Settlements → Commission reports** tab renders without overflow).
   - `ownerSalesChannelVisible`: `PASSED` (**Sales** displays `In-Shop Assisted` badge, `OWNER PROFIT`, and `1,500 ETB` cleanly).
@@ -310,3 +325,5 @@ Before implementing changes, the existing backend apps and frontend workspace we
    - Ensure the owner has sent `/start` once to the bot in private chat so private report delivery is ready.
 4. **Scheduled Post Execution in Production:**
    - Due scheduled Telegram posts run automatically every 30 seconds via the web server background scheduler (`IntegrationsConfig.ready()`) and on catch-up when opening **Scheduled posts**. If needed as an external cron/one-off sweep, run `python manage.py process_scheduled_telegram_posts`.
+5. **Enable Google Gemini Free-Tier AI Photo Assistant:**
+   - Create a free API key at `https://aistudio.google.com/apikey` and set `GEMINI_API_KEY=<your-key>` (optional `GEMINI_MODEL=gemini-2.5-flash`) in `backend/.env` and Dokploy backend environment variables. (Automated test runs intentionally execute with mocked Gemini HTTP responses so CI stays deterministic with `GEMINI_API_KEY` unset.)
